@@ -271,6 +271,7 @@ pub enum AppSource {
 #[serde(deny_unknown_fields)]
 pub struct App {
     pub name: String,
+    pub desc: String,
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<AppSource>,
