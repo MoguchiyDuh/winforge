@@ -121,7 +121,14 @@ impl App {
         let packs = Arc::new(packs);
         let evaluator: Arc<dyn status::Evaluator> =
             Arc::new(status::RealEvaluator::new(Arc::clone(&packs)));
-        return App::assemble(packs, evaluator, sys::current_os(), sys::current_build());
+        let jobs = Jobs::start(Arc::clone(&packs));
+        return App::assemble(
+            packs,
+            evaluator,
+            sys::current_os(),
+            sys::current_build(),
+            jobs,
+        );
     }
 
     fn assemble(
@@ -129,9 +136,9 @@ impl App {
         evaluator: Arc<dyn status::Evaluator>,
         os: Option<Os>,
         build: Option<Build>,
+        jobs: Jobs,
     ) -> App {
         let (service, status_rx) = status::Service::start(evaluator);
-        let jobs = Jobs::start(Arc::clone(&packs));
         let mut app = App {
             packs,
             os,
@@ -553,7 +560,10 @@ impl App {
             return;
         }
         for app in apps {
-            self.jobs.submit(Request::App { app, task });
+            self.jobs.submit(Request::App {
+                app: Box::new(app),
+                task,
+            });
         }
     }
 
@@ -676,7 +686,8 @@ impl App {
                 Err(_) => break,
             }
         }
-        for event in self.jobs.poll() {
+        let job_events = self.jobs.poll();
+        for event in job_events {
             self.handle_job_event(event);
         }
     }
@@ -967,7 +978,10 @@ impl App {
             }
             Plan::App { apps, task, .. } => {
                 for app in apps {
-                    self.jobs.submit(Request::App { app, task });
+                    self.jobs.submit(Request::App {
+                        app: Box::new(app),
+                        task,
+                    });
                 }
             }
             Plan::Cancel => {
@@ -1093,6 +1107,10 @@ impl App {
         return theme::spinner(self.tick);
     }
 
+    fn shutdown(&mut self) {
+        self.jobs.shutdown();
+    }
+
     pub fn checking(&self) -> (u64, usize) {
         return (self.service.generation(), self.service.pending());
     }
@@ -1197,6 +1215,7 @@ pub fn run() {
     }
     let _ = execute!(io::stdout(), DisableMouseCapture);
     let _ = ratatui::try_restore();
+    app.shutdown();
 }
 
 fn pause() {
@@ -1310,6 +1329,7 @@ reset = 1
             Arc::new(Noop),
             Some(Os::Win11),
             build,
+            Jobs::headless(),
         );
         app.evals.insert(
             String::from("telemetry-policy"),

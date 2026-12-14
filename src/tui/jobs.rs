@@ -1,34 +1,23 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 
 use crate::action::Outcome;
-use crate::engine;
+use crate::executor::{self, AppOp, JobId, Target};
 use crate::schema::{App, Pack};
 use crate::sys;
 use crate::tui::model::TweakRef;
-use crate::winget::{self, AppEvent, AppTask, OpResult, ScanReport, WingetStatus};
+use crate::winget::{self, AppTask, OpResult, ScanReport, WingetStatus};
 
 #[derive(Debug, Clone)]
 pub enum Request {
     Tweaks { apply: bool, items: Vec<TweakRef> },
-    App { app: App, task: AppTask },
+    App { app: Box<App>, task: AppTask },
     Repair,
     Scan,
     Probe,
     Mas,
-}
-
-impl Request {
-    pub fn ids(&self) -> Vec<String> {
-        return match self {
-            Request::Tweaks { items, .. } => items.iter().map(|item| item.id.clone()).collect(),
-            Request::App { app, .. } => vec![app.id.clone()],
-            Request::Repair | Request::Scan | Request::Probe | Request::Mas => Vec::new(),
-        };
-    }
-
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,8 +52,27 @@ pub enum Event {
     Finished(RunSummary),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Service {
+    Repair,
+    Scan,
+    Probe,
+    Mas,
+    Refresh,
+}
+
+fn service_of(request: &Request) -> Option<Service> {
+    return match request {
+        Request::Repair => Some(Service::Repair),
+        Request::Scan => Some(Service::Scan),
+        Request::Probe => Some(Service::Probe),
+        Request::Mas => Some(Service::Mas),
+        Request::Tweaks { .. } | Request::App { .. } => None,
+    };
+}
+
 struct Lane {
-    queue: Mutex<VecDeque<Request>>,
+    queue: Mutex<VecDeque<Service>>,
     signal: Condvar,
 }
 
@@ -76,18 +84,18 @@ impl Lane {
         });
     }
 
-    fn push(&self, request: Request) {
+    fn push(&self, service: Service) {
         let mut queue = lock(&self.queue);
-        queue.push_back(request);
+        queue.push_back(service);
         drop(queue);
         self.signal.notify_one();
     }
 
-    fn pop(&self) -> Request {
+    fn pop(&self) -> Service {
         let mut queue = lock(&self.queue);
         loop {
-            if let Some(request) = queue.pop_front() {
-                return request;
+            if let Some(service) = queue.pop_front() {
+                return service;
             }
             queue = self
                 .signal
@@ -96,7 +104,7 @@ impl Lane {
         }
     }
 
-    fn drain(&self) -> Vec<Request> {
+    fn drain(&self) -> Vec<Service> {
         let mut queue = lock(&self.queue);
         return queue.drain(..).collect();
     }
@@ -110,66 +118,173 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     return mutex.lock().unwrap_or_else(|err| err.into_inner());
 }
 
+struct Tracked {
+    kind: Kind,
+    label: String,
+    ids: Vec<String>,
+    done: usize,
+    skipped: usize,
+    failed: usize,
+}
+
 pub struct Jobs {
-    jobs: Arc<Lane>,
-    scans: Arc<Lane>,
+    executor: Option<executor::Executor>,
+    packs: Arc<Vec<Pack>>,
+    services: Arc<Lane>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
+    jobs: HashMap<JobId, Tracked>,
 }
 
 impl Jobs {
     pub fn start(packs: Arc<Vec<Pack>>) -> Jobs {
-        let jobs = Lane::new();
-        let scans = Lane::new();
+        return Jobs::assemble(packs, executor::Options::default());
+    }
+
+    fn assemble(packs: Arc<Vec<Pack>>, options: executor::Options) -> Jobs {
+        let services = Lane::new();
         let (tx, rx) = mpsc::channel();
         {
-            let lane = Arc::clone(&jobs);
+            let lane = Arc::clone(&services);
             let tx = tx.clone();
-            let packs = Arc::clone(&packs);
-            thread::spawn(move || run_lane(lane, tx, move |request, tx| {
-                execute_tweak_or_app(request, tx, &packs);
-            }));
+            thread::spawn(move || run_lane(lane, tx));
         }
-        {
-            let lane = Arc::clone(&scans);
-            let tx = tx.clone();
-            thread::spawn(move || run_lane(lane, tx, execute_scan));
-        }
+        let executor = match executor::Executor::start(Arc::clone(&packs), options) {
+            Ok(executor) => Some(executor),
+            Err(message) => {
+                sys::log(&format!("executor unavailable: {message}"));
+                let _ = tx.send(Event::Note(format!("executor unavailable: {message}")));
+                None
+            }
+        };
         return Jobs {
-            jobs,
-            scans,
+            executor,
+            packs,
+            services,
             tx,
             rx,
+            jobs: HashMap::new(),
         };
     }
 
-    pub fn submit(&self, request: Request) {
-        let lane = match request {
-            Request::Scan | Request::Probe => &self.scans,
-            _ => &self.jobs,
+    #[cfg(test)]
+    pub fn headless() -> Jobs {
+        let (tx, rx) = mpsc::channel();
+        return Jobs {
+            executor: None,
+            packs: Arc::new(Vec::new()),
+            services: Lane::new(),
+            tx,
+            rx,
+            jobs: HashMap::new(),
         };
-        let ids = request.ids();
-        lane.push(request);
-        if !ids.is_empty() {
-            let _ = self.tx.send(Event::Queued { ids });
+    }
+
+    pub fn submit(&mut self, request: Request) {
+        match request {
+            Request::Tweaks { apply, items } => self.submit_tweaks(apply, &items),
+            Request::App { app, task } => self.submit_app(*app, task),
+            other => {
+                if let Some(service) = service_of(&other) {
+                    self.services.push(service);
+                }
+            }
         }
     }
 
-    pub fn cancel_pending(&self) {
-        for lane in [&self.jobs, &self.scans] {
-            let drained = lane.drain();
-            let ids: Vec<String> = drained.iter().flat_map(Request::ids).collect();
-            if !ids.is_empty() {
-                let _ = self.tx.send(Event::Cancelled { ids });
+    fn submit_tweaks(&mut self, apply: bool, items: &[TweakRef]) {
+        let targets = targets_of(&self.packs, items);
+        let ids: Vec<String> = targets
+            .iter()
+            .map(|target| self.packs[target.pack].tweak[target.tweak].id.clone())
+            .collect();
+        let label = String::from(if apply { "apply" } else { "undo" });
+        let _ = self.tx.send(Event::Queued { ids: ids.clone() });
+        let mode = if apply {
+            executor::Mode::Apply
+        } else {
+            executor::Mode::Reset
+        };
+        match self.executor.as_ref() {
+            Some(executor) if !targets.is_empty() => {
+                let job = executor.submit(mode, &targets);
+                self.jobs.insert(
+                    job,
+                    Tracked {
+                        kind: Kind::Tweaks,
+                        label,
+                        ids,
+                        done: 0,
+                        skipped: 0,
+                        failed: 0,
+                    },
+                );
+            }
+            _ => {
+                let _ = self.tx.send(Event::Finished(RunSummary {
+                    kind: Kind::Tweaks,
+                    label,
+                    touched: ids,
+                    done: 0,
+                    skipped: 0,
+                    failed: 0,
+                }));
+            }
+        }
+    }
+
+    fn submit_app(&mut self, app: App, task: AppTask) {
+        let id = app.id.clone();
+        let label = format!("{} {}", task.verb(), app.name);
+        let _ = self.tx.send(Event::Queued {
+            ids: vec![id.clone()],
+        });
+        match self.executor.as_ref() {
+            Some(executor) => {
+                let job = executor.submit_apps(&[AppOp { app, task }]);
+                self.jobs.insert(
+                    job,
+                    Tracked {
+                        kind: Kind::App,
+                        label,
+                        ids: vec![id],
+                        done: 0,
+                        skipped: 0,
+                        failed: 0,
+                    },
+                );
+            }
+            None => {
+                let _ = self.tx.send(Event::Finished(RunSummary {
+                    kind: Kind::App,
+                    label,
+                    touched: vec![id],
+                    done: 0,
+                    skipped: 0,
+                    failed: 1,
+                }));
+            }
+        }
+    }
+
+    pub fn cancel_pending(&mut self) {
+        let drained = self.services.drain();
+        if !drained.is_empty() {
+            let _ = self.tx.send(Event::Cancelled { ids: Vec::new() });
+        }
+        if let Some(executor) = self.executor.as_ref() {
+            for job in self.jobs.keys() {
+                executor.cancel(*job);
             }
         }
     }
 
     pub fn pending(&self) -> usize {
-        return self.jobs.pending() + self.scans.pending();
+        return self.jobs.len() + self.services.pending();
     }
 
-    pub fn poll(&self) -> Vec<Event> {
+    pub fn poll(&mut self) -> Vec<Event> {
+        self.drain_executor();
         let mut events = Vec::new();
         loop {
             match self.rx.try_recv() {
@@ -180,188 +295,233 @@ impl Jobs {
         }
         return events;
     }
-}
 
-fn run_lane<F>(lane: Arc<Lane>, tx: Sender<Event>, mut execute: F)
-where
-    F: FnMut(Request, &Sender<Event>),
-{
-    loop {
-        let request = lane.pop();
-        execute(request, &tx);
+    pub fn shutdown(&mut self) {
+        if let Some(executor) = self.executor.take()
+            && let Err(message) = executor.shutdown()
+        {
+            sys::log(&format!("executor shutdown failed: {message}"));
+        }
     }
-}
 
-fn execute_tweak_or_app(request: Request, tx: &Sender<Event>, packs: &Arc<Vec<Pack>>) {
-    match request {
-        Request::Tweaks { apply, items } => {
-            let label = if apply { "apply" } else { "undo" }.to_string();
-            let mut summary = RunSummary {
-                kind: Kind::Tweaks,
-                label,
-                touched: items.iter().map(|item| item.id.clone()).collect(),
-                done: 0,
-                skipped: 0,
-                failed: 0,
-            };
-            for item in &items {
-                let Some(pack) = packs.get(item.pack) else {
-                    continue;
-                };
-                let _ = tx.send(Event::TweakStarted {
-                    id: item.id.clone(),
-                });
-                let ids = [item.id.clone()];
-                let report = if apply {
-                    engine::apply_tweaks(pack, &ids)
-                } else {
-                    engine::reset_tweaks(pack, &ids)
-                };
-                summary.done += report.done;
-                summary.skipped += report.skipped;
-                summary.failed += report.failed;
-                let outcome = if report.failed > 0 {
-                    Outcome::Failed(report.failures.join("; "))
-                } else if report.done == 0 && report.skipped > 0 {
-                    Outcome::Skipped
-                } else {
-                    Outcome::Done
-                };
-                let _ = tx.send(Event::TweakFinished {
-                    id: item.id.clone(),
-                    outcome,
+    fn drain_executor(&mut self) {
+        let mut raw = Vec::new();
+        if let Some(executor) = self.executor.as_ref() {
+            while let Some(event) = executor.try_recv() {
+                raw.push(event);
+            }
+        }
+        for event in raw {
+            self.translate(event);
+        }
+    }
+
+    fn translate(&mut self, event: executor::Event) {
+        match event {
+            executor::Event::TweakStarted { target, .. } => {
+                if let Some(id) = self.id_of(target) {
+                    let _ = self.tx.send(Event::TweakStarted { id });
+                }
+            }
+            executor::Event::TweakFinished { job, result } => {
+                if let Some(tracked) = self.jobs.get_mut(&job) {
+                    tracked.done += result.done;
+                    tracked.skipped += result.skipped;
+                    tracked.failed += result.failed;
+                }
+                let _ = self.tx.send(Event::TweakFinished {
+                    id: result.tweak,
+                    outcome: result.outcome,
                 });
             }
-            if summary.done > 0 {
-                refresh();
-            }
-            let _ = tx.send(Event::Finished(summary));
-        }
-        Request::App { app, task } => {
-            let id = app.id.clone();
-            let result = winget::run(&app, task, &mut |event| {
-                let mapped = match event {
-                    AppEvent::Started { id, task } => Event::AppStarted { id, task },
-                    AppEvent::Finished { id, task, result } => Event::AppFinished {
-                        id,
-                        task,
-                        result: result.label(),
-                    },
-                };
-                let _ = tx.send(mapped);
-            });
-            let label = format!("{} {}", task.verb(), app.name);
-            let log_label = label.clone();
-            let mut summary = RunSummary {
-                kind: Kind::App,
-                label,
-                touched: vec![id.clone()],
-                done: 0,
-                skipped: 0,
-                failed: 0,
-            };
-            match &result {
-                OpResult::Ok | OpResult::AlreadyPresent | OpResult::NoUpdate | OpResult::RebootRequired => {
-                    summary.done += 1;
-                }
-                OpResult::Failed(message) => {
-                    summary.failed += 1;
-                    sys::log(&format!("apps: {} {log_label} failed: {message}", app.id));
-                }
-            }
-            let _ = tx.send(Event::Finished(summary));
-        }
-        Request::Repair => {
-            if !winget::available() {
-                let _ = tx.send(Event::Note(String::from(
-                    "winget missing; installing it (needs internet)",
-                )));
-                if let Err(message) = winget::ensure() {
-                    sys::log(&format!("winget: bootstrap failed: {message}"));
-                }
-            }
-            let mut summary = RunSummary {
-                kind: Kind::Repair,
-                label: String::from("repair winget"),
-                touched: Vec::new(),
-                done: 0,
-                skipped: 0,
-                failed: 0,
-            };
-            match winget::repair() {
-                Ok(text) => {
-                    sys::log(&format!("winget: {text}"));
-                    let _ = tx.send(Event::Note(text));
-                    summary.done += 1;
-                }
-                Err(message) => {
-                    sys::log(&format!("winget: repair failed: {message}"));
-                    let _ = tx.send(Event::Note(format!("repair failed: {message}")));
-                    summary.failed += 1;
-                }
-            }
-            let _ = tx.send(Event::Finished(summary));
-        }
-        Request::Mas => {
-            let mut summary = RunSummary {
-                kind: Kind::Mas,
-                label: String::from("open activation"),
-                touched: Vec::new(),
-                done: 0,
-                skipped: 0,
-                failed: 0,
-            };
-            match crate::mas::run() {
-                Ok(()) => {
-                    summary.done += 1;
-                    let _ = tx.send(Event::Note(String::from(
-                        "activation window opened; nothing is changed here",
-                    )));
-                }
-                Err(message) => {
-                    summary.failed += 1;
-                    sys::log(&format!("mas: {message}"));
-                    let _ = tx.send(Event::Note(format!("activation failed: {message}")));
-                }
-            }
-            let _ = tx.send(Event::Finished(summary));
-        }
-        Request::Scan | Request::Probe => {}
-    }
-}
-
-fn execute_scan(request: Request, tx: &Sender<Event>) {
-    match request {
-        Request::Probe => {
-            let _ = tx.send(Event::WingetReady(winget::winget_status()));
-        }
-        Request::Scan => {
-            let _ = tx.send(Event::Note(String::from("scanning installed apps")));
-            let apps = crate::catalog::app_groups()
-                .into_iter()
-                .flat_map(|group| group.app)
-                .collect::<Vec<_>>();
-            match winget::scan(&apps) {
-                Ok(report) => {
-                    for error in &report.errors {
-                        sys::log(&format!("apps: scan: {error}"));
+            executor::Event::TweakCancelled { job, target } => {
+                if let Some(id) = self.id_of(target) {
+                    if let Some(tracked) = self.jobs.get_mut(&job) {
+                        tracked.ids.retain(|tracked| tracked != &id);
                     }
-                    let _ = tx.send(Event::ScanFinished {
-                        report: Some(report),
-                        failed: false,
-                    });
-                }
-                Err(message) => {
-                    sys::log(&format!("apps: scan failed: {message}"));
-                    let _ = tx.send(Event::ScanFinished {
-                        report: None,
-                        failed: true,
-                    });
+                    let _ = self.tx.send(Event::Cancelled { ids: vec![id] });
                 }
             }
+            executor::Event::AppStarted { id, task, .. } => {
+                let _ = self.tx.send(Event::AppStarted { id, task });
+            }
+            executor::Event::AppFinished {
+                job, id, task, result,
+            } => {
+                if let Some(tracked) = self.jobs.get_mut(&job) {
+                    if matches!(result, OpResult::Failed(_)) {
+                        tracked.failed += 1;
+                    } else {
+                        tracked.done += 1;
+                    }
+                }
+                let _ = self.tx.send(Event::AppFinished {
+                    id,
+                    task,
+                    result: result.label(),
+                });
+            }
+            executor::Event::AppCancelled { id, .. } => {
+                let _ = self.tx.send(Event::Cancelled { ids: vec![id] });
+            }
+            executor::Event::JobFinished { job, post } => {
+                let Some(tracked) = self.jobs.remove(&job) else {
+                    return;
+                };
+                for line in post {
+                    if line.warn {
+                        let _ = self.tx.send(Event::Note(line.text));
+                    }
+                }
+                if tracked.kind == Kind::Tweaks && tracked.done > 0 {
+                    self.services.push(Service::Refresh);
+                }
+                let _ = self.tx.send(Event::Finished(RunSummary {
+                    kind: tracked.kind,
+                    label: tracked.label,
+                    touched: tracked.ids,
+                    done: tracked.done,
+                    skipped: tracked.skipped,
+                    failed: tracked.failed,
+                }));
+            }
+            executor::Event::JobQueued { .. }
+            | executor::Event::JobStarted { .. }
+            | executor::Event::TweakQueued { .. }
+            | executor::Event::ActionDone { .. } => {}
         }
-        _ => {}
     }
+
+    fn id_of(&self, target: Target) -> Option<String> {
+        return Some(
+            self.packs
+                .get(target.pack)?
+                .tweak
+                .get(target.tweak)?
+                .id
+                .clone(),
+        );
+    }
+}
+
+fn targets_of(packs: &[Pack], items: &[TweakRef]) -> Vec<Target> {
+    let mut targets: Vec<Target> = Vec::new();
+    for item in items {
+        let Some(pack) = packs.get(item.pack) else {
+            continue;
+        };
+        let Some(index) = pack.tweak.iter().position(|tweak| tweak.id == item.id) else {
+            continue;
+        };
+        let target = Target {
+            pack: item.pack,
+            tweak: index,
+        };
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    return targets;
+}
+
+fn run_lane(lane: Arc<Lane>, tx: Sender<Event>) {
+    loop {
+        let service = lane.pop();
+        match service {
+            Service::Probe => {
+                let _ = tx.send(Event::WingetReady(winget::winget_status()));
+            }
+            Service::Scan => scan(&tx),
+            Service::Repair => repair(&tx),
+            Service::Mas => mas(&tx),
+            Service::Refresh => refresh(),
+        }
+    }
+}
+
+fn scan(tx: &Sender<Event>) {
+    let _ = tx.send(Event::Note(String::from("scanning installed apps")));
+    let apps = crate::catalog::app_groups()
+        .into_iter()
+        .flat_map(|group| group.app)
+        .collect::<Vec<_>>();
+    match winget::scan(&apps) {
+        Ok(report) => {
+            for error in &report.errors {
+                sys::log(&format!("apps: scan: {error}"));
+            }
+            let _ = tx.send(Event::ScanFinished {
+                report: Some(report),
+                failed: false,
+            });
+        }
+        Err(message) => {
+            sys::log(&format!("apps: scan failed: {message}"));
+            let _ = tx.send(Event::ScanFinished {
+                report: None,
+                failed: true,
+            });
+        }
+    }
+}
+
+fn repair(tx: &Sender<Event>) {
+    if !winget::available() {
+        let _ = tx.send(Event::Note(String::from(
+            "winget missing; installing it (needs internet)",
+        )));
+        if let Err(message) = winget::ensure() {
+            sys::log(&format!("winget: bootstrap failed: {message}"));
+        }
+    }
+    let mut done = 0;
+    let mut failed = 0;
+    match winget::repair() {
+        Ok(text) => {
+            sys::log(&format!("winget: {text}"));
+            let _ = tx.send(Event::Note(text));
+            done += 1;
+        }
+        Err(message) => {
+            sys::log(&format!("winget: repair failed: {message}"));
+            let _ = tx.send(Event::Note(format!("repair failed: {message}")));
+            failed += 1;
+        }
+    }
+    let _ = tx.send(Event::Finished(RunSummary {
+        kind: Kind::Repair,
+        label: String::from("repair winget"),
+        touched: Vec::new(),
+        done,
+        skipped: 0,
+        failed,
+    }));
+}
+
+fn mas(tx: &Sender<Event>) {
+    let mut done = 0;
+    let mut failed = 0;
+    match crate::mas::run() {
+        Ok(()) => {
+            done += 1;
+            let _ = tx.send(Event::Note(String::from(
+                "activation window opened; nothing is changed here",
+            )));
+        }
+        Err(message) => {
+            failed += 1;
+            sys::log(&format!("mas: {message}"));
+            let _ = tx.send(Event::Note(format!("activation failed: {message}")));
+        }
+    }
+    let _ = tx.send(Event::Finished(RunSummary {
+        kind: Kind::Mas,
+        label: String::from("open activation"),
+        touched: Vec::new(),
+        done,
+        skipped: 0,
+        failed,
+    }));
 }
 
 fn refresh() {
@@ -383,35 +543,124 @@ fn refresh() {
 mod tests {
     use super::*;
 
-    fn item(id: &str) -> TweakRef {
+    fn item(pack: usize, id: &str) -> TweakRef {
         return TweakRef {
-            pack: 0,
+            pack,
             tweak: 0,
             id: id.to_string(),
         };
     }
 
+    struct Fake;
+
+    impl executor::Backend for Fake {
+        fn capture(&self, _action: &crate::schema::Action) -> Result<Option<crate::journal::State>, String> {
+            return Ok(None);
+        }
+
+        fn ensure_target(&self, _action: &crate::schema::Action) -> Result<Option<Vec<String>>, String> {
+            return Ok(None);
+        }
+
+        fn apply(&self, _action: &crate::schema::Action) -> Outcome {
+            return Outcome::Skipped;
+        }
+
+        fn reset(&self, _action: &crate::schema::Action) -> Outcome {
+            return Outcome::Skipped;
+        }
+
+        fn restore(&self, _action: &crate::schema::Action, _state: &crate::journal::State) -> Option<Outcome> {
+            return None;
+        }
+    }
+
+    fn temp_journal(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|diff| diff.as_nanos())
+            .unwrap_or(0);
+        return std::env::temp_dir().join(format!(
+            "winforge-jobs-{tag}-{}-{nanos}.json",
+            std::process::id()
+        ));
+    }
+
+    fn offline(packs: Arc<Vec<Pack>>, tag: &str) -> Jobs {
+        return Jobs::assemble(
+            packs,
+            executor::Options {
+                jobs: 2,
+                journal: Some(temp_journal(tag)),
+                backend: Arc::new(Fake),
+                post: Arc::new(executor::NoPost),
+            },
+        );
+    }
+
+    fn packs() -> Arc<Vec<Pack>> {
+        let text = r#"
+meta = { id = "privacy", title = "Privacy", description = "privacy" }
+
+[[tweak]]
+id = "a"
+name = "A"
+group = "g"
+desc = "d"
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "A"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak]]
+id = "b"
+name = "B"
+group = "g"
+desc = "d"
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "B"
+regtype = "dword"
+apply = 1
+reset = 0
+"#;
+        return Arc::new(vec![toml::from_str::<Pack>(text).unwrap()]);
+    }
+
     #[test]
-    fn request_ids_and_labels() {
-        let apply = Request::Tweaks {
-            apply: true,
-            items: vec![item("a"), item("b")],
-        };
-        assert_eq!(apply.ids(), vec!["a", "b"]);
-        assert!(Request::Scan.ids().is_empty());
-        assert_eq!(Request::Mas.ids(), Vec::<String>::new());
+    fn services_are_mapped_from_requests() {
+        assert_eq!(service_of(&Request::Scan), Some(Service::Scan));
+        assert_eq!(service_of(&Request::Probe), Some(Service::Probe));
+        assert_eq!(service_of(&Request::Repair), Some(Service::Repair));
+        assert_eq!(service_of(&Request::Mas), Some(Service::Mas));
+        assert_eq!(
+            service_of(&Request::Tweaks {
+                apply: true,
+                items: vec![item(0, "a")],
+            }),
+            None
+        );
     }
 
     #[test]
     fn lane_runs_fifo_and_drains_on_cancel() {
         let lane = Lane::new();
-        lane.push(Request::Repair);
-        lane.push(Request::Probe);
+        lane.push(Service::Repair);
+        lane.push(Service::Probe);
         assert_eq!(lane.pending(), 2);
         let drained = lane.drain();
         assert_eq!(drained.len(), 2);
         assert_eq!(lane.pending(), 0);
-        assert!(matches!(drained[0], Request::Repair));
+        assert_eq!(drained[0], Service::Repair);
+        assert_eq!(drained[1], Service::Probe);
     }
 
     #[test]
@@ -421,41 +670,39 @@ mod tests {
             let lane = Arc::clone(&lane);
             thread::spawn(move || lane.pop())
         };
-        lane.push(Request::Probe);
-        assert!(matches!(handle.join().unwrap(), Request::Probe));
+        lane.push(Service::Probe);
+        assert_eq!(handle.join().unwrap(), Service::Probe);
     }
 
     #[test]
-    fn queued_ids_are_reported_before_cancelling() {
-        let packs = Arc::new(Vec::new());
-        let jobs = Jobs::start(packs);
-        jobs.submit(Request::Tweaks {
-            apply: true,
-            items: vec![item("queued-row")],
-        });
-        thread::sleep(std::time::Duration::from_millis(200));
-        jobs.cancel_pending();
-        thread::sleep(std::time::Duration::from_millis(50));
-        let events = jobs.poll();
-        let queued = events
-            .iter()
-            .any(|event| matches!(event, Event::Queued { ids } if ids == &vec![String::from("queued-row")]));
-        assert!(queued, "{events:?}");
+    fn targets_follow_the_catalog_and_drop_duplicates() {
+        let packs = packs();
+        let targets = targets_of(
+            &packs,
+            &[item(0, "b"), item(0, "a"), item(0, "b"), item(9, "a"), item(0, "nope")],
+        );
+        assert_eq!(
+            targets,
+            vec![
+                Target { pack: 0, tweak: 1 },
+                Target { pack: 0, tweak: 0 },
+            ]
+        );
     }
 
     #[test]
-    fn unknown_pack_items_finish_without_work() {
-        let jobs = Jobs::start(Arc::new(Vec::new()));
+    fn a_tweak_job_with_no_valid_targets_finishes_without_work() {
+        let mut jobs = offline(Arc::new(Vec::new()), "empty");
         jobs.submit(Request::Tweaks {
             apply: true,
-            items: vec![item("missing")],
+            items: vec![item(0, "missing")],
         });
         let mut finished = false;
         for _ in 0..50 {
-            thread::sleep(std::time::Duration::from_millis(20));
             for event in jobs.poll() {
                 if let Event::Finished(summary) = event {
-                    assert_eq!(summary.touched, vec![String::from("missing")]);
+                    assert_eq!(summary.kind, Kind::Tweaks);
+                    assert!(summary.touched.is_empty());
                     assert_eq!(summary.done, 0);
                     finished = true;
                 }
@@ -463,7 +710,74 @@ mod tests {
             if finished {
                 break;
             }
+            thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(finished);
+        jobs.shutdown();
+    }
+
+    fn wait_for_finished(jobs: &mut Jobs) -> (Vec<Event>, RunSummary) {
+        let mut seen = Vec::new();
+        for _ in 0..200 {
+            for event in jobs.poll() {
+                if let Event::Finished(summary) = event.clone() {
+                    seen.push(event);
+                    return (seen, summary);
+                }
+                seen.push(event);
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("job never finished: {seen:?}");
+    }
+
+    #[test]
+    fn a_tweak_job_reports_every_tweak_and_its_counts() {
+        let mut jobs = offline(packs(), "tweaks");
+        jobs.submit(Request::Tweaks {
+            apply: true,
+            items: vec![item(0, "a"), item(0, "b")],
+        });
+        let (events, summary) = wait_for_finished(&mut jobs);
+        assert_eq!(summary.kind, Kind::Tweaks);
+        assert_eq!(summary.label, "apply");
+        assert_eq!(summary.touched, vec!["a", "b"]);
+        assert_eq!(summary.done, 0);
+        assert_eq!(summary.skipped, 2);
+        assert_eq!(summary.failed, 0);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Queued { ids } if ids == &vec![String::from("a"), String::from("b")]))
+        );
+        let started: Vec<&Event> = events
+            .iter()
+            .filter(|event| matches!(event, Event::TweakStarted { .. }))
+            .collect();
+        assert_eq!(started.len(), 2);
+        let finished: Vec<&Event> = events
+            .iter()
+            .filter(|event| matches!(event, Event::TweakFinished { .. }))
+            .collect();
+        assert_eq!(finished.len(), 2);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            Event::TweakFinished { id, outcome } if id == "a" && *outcome == Outcome::Skipped
+        )));
+        assert_eq!(jobs.pending(), 0);
+        jobs.shutdown();
+    }
+
+    #[test]
+    fn undo_reports_the_undo_label() {
+        let mut jobs = offline(packs(), "undo");
+        jobs.submit(Request::Tweaks {
+            apply: false,
+            items: vec![item(0, "a")],
+        });
+        let (_, summary) = wait_for_finished(&mut jobs);
+        assert_eq!(summary.label, "undo");
+        assert_eq!(summary.touched, vec!["a"]);
+        jobs.shutdown();
     }
 }
