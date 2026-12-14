@@ -40,3 +40,33 @@ name = "Wintoys"
 desc = "Windows tweaks and app manager from the Store"
 id = "9N0DW3H4QR9W"
 source = "msstore"
+[[app]]
+name = "Sysinternals Suite"
+desc = "Sysinternals suite: Process Explorer, Autoruns, PsTools"
+id = "Microsoft.Sysinternals.Suite"
+
+[[app]]
+name = "Display Driver Uninstaller"
+desc = "Clean GPU driver removal (DDU)"
+id = "Wagnardsoft.DisplayDriverUninstaller"
+
+[[app]]
+name = "MSI Afterburner"
+desc = "GPU overclocking and monitoring"
+id = "Guru3D.Afterburner"
+
+[[app]]
+name = "Ventoy"
+desc = "Bootable USB creator that runs ISO files directly"
+id = "Ventoy.Ventoy"
+
+[[app]]
+name = "NVCleanstall"
+desc = "Custom NVIDIA driver installer with bloat removed"
+id = "TechPowerUp.NVCleanstall"
+
+[[app]]
+name = "WinDirStat"
+desc = "Disk usage statistics viewer"
+id = "WinDirStat.WinDirStat"
+

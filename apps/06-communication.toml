@@ -9,3 +9,8 @@ id = "Discord.Discord"
 name = "Telegram"
 desc = "Telegram desktop messenger"
 id = "Telegram.TelegramDesktop"
+[[app]]
+name = "Vesktop"
+desc = "Discord desktop client with Vencord plugins"
+id = "Vencord.Vesktop"
+

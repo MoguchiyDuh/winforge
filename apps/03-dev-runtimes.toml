@@ -19,6 +19,7 @@ id = "astral-sh.uv"
 name = "Node.js LTS"
 desc = "Node.js long-term support runtime with npm"
 id = "OpenJS.NodeJS.LTS"
+post = ["npm install -g typescript typescript-language-server"]
 
 [[app]]
 name = "Lua"
@@ -29,6 +30,7 @@ id = "DEVCOM.Lua"
 name = "Rustup"
 desc = "Rust toolchain installer and version manager"
 id = "Rustlang.Rustup"
+post = ["rustup component add rust-analyzer"]
 
 [[app]]
 name = "MSYS2"
@@ -60,3 +62,104 @@ id = "Oracle.VirtualBox"
 name = "Ubuntu 24.04 (WSL)"
 desc = "Ubuntu 24.04 LTS for Windows Subsystem for Linux"
 id = "Canonical.Ubuntu.2404"
+[[app]]
+name = "LLVM"
+desc = "LLVM compiler infrastructure with clang and lld"
+id = "LLVM.LLVM"
+
+[[app]]
+name = "Meson"
+desc = "Meson build system for C/C++ projects"
+id = "mesonbuild.meson"
+
+[[app]]
+name = "Go"
+desc = "Go programming language toolchain"
+id = "GoLang.Go"
+post = [
+  "go install golang.org/x/tools/gopls@latest",
+  "go install github.com/go-delve/delve/cmd/dlv@latest",
+]
+
+[[app]]
+name = "ruff"
+desc = "Fast Python linter and formatter"
+id = "astral-sh.ruff"
+
+[[app]]
+name = "ty"
+desc = "Fast Python type checker from Astral"
+id = "astral-sh.ty"
+
+[[app]]
+name = "pnpm"
+desc = "Fast disk-efficient Node.js package manager"
+id = "pnpm.pnpm"
+
+[[app]]
+name = "Biome"
+desc = "Rust-based JavaScript and TypeScript toolchain"
+id = "BiomeJS.Biome"
+
+[[app]]
+name = "Temurin JDK 25"
+desc = "Adoptium Temurin JDK 25 (OpenJDK LTS)"
+id = "EclipseAdoptium.Temurin.25.JDK"
+
+[[app]]
+name = "Lua Language Server"
+desc = "Lua language server for editors"
+id = "LuaLS.lua-language-server"
+
+[[app]]
+name = "StyLua"
+desc = "Opinionated Lua code formatter"
+id = "JohnnyMorganz.StyLua"
+
+[[app]]
+name = "SQLite"
+desc = "SQLite command-line shell and development headers"
+id = "SQLite.SQLite"
+
+[[app]]
+name = "hyperfine"
+desc = "Command-line benchmarking tool with statistics"
+id = "sharkdp.hyperfine"
+
+[[app]]
+name = "Docker Desktop"
+desc = "Docker Engine, CLI and Desktop UI for Windows"
+id = "Docker.DockerDesktop"
+
+[[app]]
+name = "lazydocker"
+desc = "Terminal UI for Docker containers and compose"
+id = "JesseDuffield.Lazydocker"
+
+[[app]]
+name = "CUDA Toolkit"
+desc = "NVIDIA CUDA toolkit, compiler and libraries"
+id = "Nvidia.CUDA"
+
+[[app]]
+name = "Kotlin compiler"
+desc = "Kotlin compiler and standard library (kotlinc)"
+id = "JetBrains/kotlin"
+source = "github"
+repo = "JetBrains/kotlin"
+asset = "kotlin-compiler-*.zip"
+asset_exclude = "*graalvm*"
+portable = true
+bin = "kotlinc/bin"
+
+[[app]]
+name = "ktlint"
+desc = "Kotlin linter and formatter"
+id = "pinterest/ktlint"
+source = "github"
+repo = "pinterest/ktlint"
+asset = "ktlint_windows-x86-64.exe"
+portable = true
+bin_name = "ktlint.exe"
+bin = "."
+
