@@ -2,17 +2,18 @@ use super::{Outcome, Status};
 use crate::schema::CommandAction;
 use crate::sys;
 
-pub fn status(act: &CommandAction) -> Status {
-    let out = match sys::run_script(&act.check, sys::TIMEOUT_SCRIPT) {
+pub fn current(act: &CommandAction) -> (Status, String) {
+    let out = match sys::run_script_scan(&act.check, sys::TIMEOUT_SCRIPT) {
         Ok(out) => out,
-        Err(_) => return Status::Unknown,
+        Err(_) => return (Status::Unknown, String::from("unknown")),
     };
     let code = out.status.code().unwrap_or(-1);
-    return match code {
+    let status = match code {
         0 => Status::Applied,
         1 => Status::Default,
         _ => Status::Unknown,
     };
+    return (status, format!("rc {code}"));
 }
 
 pub fn apply(act: &CommandAction) -> Outcome {
@@ -20,7 +21,7 @@ pub fn apply(act: &CommandAction) -> Outcome {
     if outcome != Outcome::Done {
         return outcome;
     }
-    return match status(act) {
+    return match current(act).0 {
         Status::Applied => Outcome::Done,
         Status::Default => Outcome::Failed("applied, but check still reports default".into()),
         _ => Outcome::Failed("applied, but check could not confirm".into()),

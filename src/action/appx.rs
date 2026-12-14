@@ -14,9 +14,9 @@ static CACHE: Mutex<Option<PkgList>> = Mutex::new(None);
 
 const MARKER: &str = "---WINFORGE-PROVISIONED---";
 
-pub fn status(act: &AppxAction) -> Status {
+pub fn current(act: &AppxAction) -> (Status, String) {
     let Some(list) = installed_list() else {
-        return Status::Unknown;
+        return (Status::Unknown, String::from("unknown"));
     };
     if list
         .installed
@@ -24,9 +24,9 @@ pub fn status(act: &AppxAction) -> Status {
         .chain(list.provisioned.iter())
         .any(|name| pattern_matches(&act.pattern, name))
     {
-        return Status::Default;
+        return (Status::Default, String::from("present"));
     }
-    return Status::Applied;
+    return (Status::Applied, String::from("absent"));
 }
 
 pub fn apply(act: &AppxAction) -> Outcome {
@@ -82,7 +82,7 @@ fn installed_list() -> Option<PkgList> {
 
 fn probe() -> Option<PkgList> {
     let script = "try { Get-AppxPackage -AllUsers -ErrorAction Stop | Select-Object -ExpandProperty Name } catch { try { Get-AppxPackage -ErrorAction Stop | Select-Object -ExpandProperty Name } catch { exit 1 } }\nWrite-Output '---WINFORGE-PROVISIONED---'\ntry { Get-AppxProvisionedPackage -Online -ErrorAction Stop | Select-Object -ExpandProperty DisplayName } catch { }\n";
-    let out = sys::run_script(script, sys::TIMEOUT_PROBE).ok()?;
+    let out = sys::run_script_scan(script, sys::TIMEOUT_PROBE).ok()?;
     if !out.status.success() {
         return None;
     }
