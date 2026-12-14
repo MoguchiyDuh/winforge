@@ -3,3 +3,7 @@ target = "x86_64-pc-windows-gnu"
 
 [target.x86_64-pc-windows-gnu]
 rustflags = ["-C", "target-feature=+crt-static"]
+runner = "wine"
+
+[env]
+WINEDEBUG = "-all"
