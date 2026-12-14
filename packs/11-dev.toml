@@ -1,10 +1,10 @@
-meta = { id = "dev", title = "Dev & services", description = "WSL2 features and default version 2, OpenSSH server capability and config, Win32 long paths; needs internet" }
+meta = { id = "dev", title = "Dev & services", description = "Developer machine setup, hand-picked only, never in a preset: WSL 2 features and its default version, the OpenSSH server capability with auto-start and firewall, and Win32 long paths" }
 
 [[tweak]]
 id = "wsl2-features"
-name = "WSL2: enable Subsystem and Virtual Machine Platform (reboot)"
-group = "Dev setup"
-desc = "Turns on the Windows Subsystem for Linux and Virtual Machine Platform features that WSL 2 needs, downloading them from Windows Update. Requires internet and a reboot before WSL 2 works; Virtual Machine Platform adds a Hyper-V layer that conflicts with some anti-cheat and other hypervisors."
+name = "WSL 2 features on"
+group = "WSL 2"
+desc = "Turns on the Windows Subsystem for Linux and Virtual Machine Platform features that WSL 2 needs, downloading them from Windows Update. Requires internet and a reboot; the virtual machine layer conflicts with some anti-cheat and other hypervisors."
 needs = "reboot"
 preset = "manual"
 
@@ -44,27 +44,26 @@ exit 2
 
 [[tweak]]
 id = "wsl2-default-version"
-name = "WSL2: update kernel and set default version 2"
-group = "Dev setup"
-desc = "Downloads the current WSL 2 kernel and makes version 2 the default for new Linux distributions. Needs internet and hardware virtualization turned on; existing distributions keep the version they were created with."
+name = "WSL 2 kernel updated, version 2 default"
+group = "WSL 2"
+desc = "Downloads the current WSL 2 kernel and makes version 2 the default for new Linux distributions. Fails when WSL is not enabled yet or the download fails; existing distributions keep the version they were created with."
 preset = "manual"
 
 [[tweak.action]]
 type = "command"
 apply = '''
 $ErrorActionPreference = 'Stop'
-cmd /c 'wsl.exe --status >nul 2>&1'
-if ($LASTEXITCODE -ne 0) { Write-Output 'wsl not installed yet (enable features + reboot first)'; exit 0 }
-wsl.exe --update --web-download 2>$null
-$out = wsl.exe --set-default-version 2 2>&1
+& wsl.exe --status *> $null
+if ($LASTEXITCODE -ne 0) { Write-Output 'WSL is not enabled yet: enable the WSL feature and reboot first'; exit 1 }
+& wsl.exe --update --web-download
+if ($LASTEXITCODE -ne 0) { Write-Output 'wsl --update failed'; exit 1 }
+$out = & wsl.exe --set-default-version 2 2>&1
 if ($LASTEXITCODE -ne 0) { Write-Output $out; exit 1 }
+exit 0
 '''
 reset = '''
-$ErrorActionPreference = 'Stop'
-cmd /c 'wsl.exe --status >nul 2>&1'
-if ($LASTEXITCODE -ne 0) { Write-Output 'wsl not installed'; exit 0 }
-$out = wsl.exe --set-default-version 1 2>&1
-if ($LASTEXITCODE -ne 0) { Write-Output $out; exit 1 }
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -Name DefaultVersion -ErrorAction SilentlyContinue
+exit 0
 '''
 check = '''
 $v = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -Name DefaultVersion -ErrorAction SilentlyContinue).DefaultVersion
@@ -75,9 +74,9 @@ exit 2
 
 [[tweak]]
 id = "ssh-server-capability"
-name = "OpenSSH: install server capability (internet)"
-group = "Dev setup"
-desc = "Installs the OpenSSH server so the PC can accept incoming SSH connections. Needs internet to fetch the package from Windows Update; it does not start the service, open the firewall or change the login shell."
+name = "OpenSSH server installed"
+group = "OpenSSH"
+desc = "Installs the OpenSSH server so this PC can accept incoming SSH connections. Needs internet to fetch the package from Windows Update; it does not start the service, open the firewall or change the login shell."
 preset = "manual"
 
 [[tweak.action]]
@@ -106,9 +105,9 @@ exit 2
 
 [[tweak]]
 id = "ssh-server-config"
-name = "OpenSSH: auto-start service, firewall port 22, PowerShell shell"
-group = "Dev setup"
-desc = "Sets the OpenSSH server to start automatically, opens TCP port 22 in the firewall and makes PowerShell the default login shell. Remote logins work once the service runs; port 22 is then reachable from the network, so use key authentication and strong passwords."
+name = "OpenSSH server auto-start, port 22, PowerShell shell"
+group = "OpenSSH"
+desc = "Makes the OpenSSH server start automatically, opens TCP port 22 in the firewall and sets PowerShell as the login shell. Once it runs, SSH is reachable from the network, so use key authentication and strong passwords."
 needs = "reboot"
 preset = "manual"
 
@@ -153,8 +152,8 @@ reset = { delete = true }
 
 [[tweak]]
 id = "filesystem-long-paths"
-name = "Storage: Win32 long paths enabled"
-group = "Dev setup"
+name = "Win32 long paths on"
+group = "Filesystem"
 desc = "Lifts the old 260-character path limit for programs built to support long paths. Needs a reboot; apps that were not built for long paths still fail on very deep folders, and some older tools mishandle them."
 needs = "reboot"
 preset = "manual"

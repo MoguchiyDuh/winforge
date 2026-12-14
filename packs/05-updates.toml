@@ -1,10 +1,10 @@
-meta = { id = "updates", title = "Windows Update", description = "Insider builds off, driver updates excluded, automatic updates off in max, Delivery Optimization peer downloads off" }
+meta = { id = "updates", title = "Windows Update", description = "Insider builds off, feature updates held for a year and pinned to the installed release, driver installs off, the legacy automatic-update stop with the 2038 pause, a 35-day pause, 30-day quality deferral, Windows Update settings access off, Store app updates off, Delivery Optimization peering off" }
 
 [[tweak]]
 id = "wu-insider-off"
 name = "Updates: Insider preview builds off"
+desc = "Blocks joining the Windows Insider Program, so preview builds cannot be offered or installed. Regular updates are unaffected."
 group = "Updates"
-desc = "Blocks enrolling this PC in the Windows Insider Program, so preview builds cannot be offered or installed. Regular updates are unaffected."
 preset = "min"
 
 [[tweak.action]]
@@ -16,51 +16,97 @@ apply = 0
 reset = { delete = true }
 
 [[tweak]]
-id = "wu-drivers-off"
-name = "Updates: no driver installs from Windows Update"
+id = "wu-defer-feature-365"
+name = "Updates: feature updates held for a year"
+desc = "New Windows feature updates are held back for up to a year instead of arriving as soon as they are released. Security updates keep installing on their normal schedule."
 group = "Updates"
-desc = "Stops Windows Update from finding and installing device drivers and device metadata. New hardware needs a driver from the manufacturer or Device Manager, and device-specific apps or icons delivered with downloaded metadata may be missing."
 preset = "std"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKCU\Software\Policies\Microsoft\Windows\DriverSearching'
-name = "DontSearchWindowsUpdate"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DeferFeatureUpdates"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKCU\Software\Policies\Microsoft\Windows\DriverSearching'
-name = "DriverUpdateWizardWuSearchEnabled"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DeferFeatureUpdatesPeriodInDays"
 regtype = "dword"
-apply = 0
+apply = 365
 reset = { delete = true }
+
+[[tweak]]
+id = "wu-target-release"
+name = "Updates: pin feature updates to this version"
+desc = "Pins feature updates to the Windows version already installed, so a newer release is never offered even after the deferral ends. You stay on that version until you undo this or it reaches end of service."
+group = "Updates"
+preset = "std"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+$cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$dv = (Get-ItemProperty -LiteralPath $cv -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
+$cb = (Get-ItemProperty -LiteralPath $cv -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
+if (-not $dv -or -not $cb) { exit 1 }
+$pv = if ([int]$cb -ge 22000) { 'Windows 11' } else { 'Windows 10' }
+New-Item -Path $k -Force | Out-Null
+New-ItemProperty -LiteralPath $k -Name TargetReleaseVersion -Value 1 -PropertyType DWord -Force | Out-Null
+New-ItemProperty -LiteralPath $k -Name ProductVersion -Value $pv -PropertyType String -Force | Out-Null
+New-ItemProperty -LiteralPath $k -Name TargetReleaseVersionInfo -Value $dv -PropertyType String -Force | Out-Null
+exit 0
+'''
+reset = '''
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+foreach ($n in @('TargetReleaseVersion', 'ProductVersion', 'TargetReleaseVersionInfo')) {
+    Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue
+}
+exit 0
+'''
+check = '''
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+$p = Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue
+$dv = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
+$tr = if ($p) { $p.TargetReleaseVersion } else { $null }
+$ti = if ($p) { $p.TargetReleaseVersionInfo } else { $null }
+if ($tr -eq 1 -and $null -ne $ti -and $ti -eq $dv) { exit 0 }
+if ($null -eq $tr -and $null -eq $ti) { exit 1 }
+exit 2
+'''
+
+[[tweak]]
+id = "wu-defer-quality-30"
+name = "Updates: security updates delayed 30 days"
+desc = "Delays every monthly security update by 30 days. That is 30 extra days of exposure to already-patched vulnerabilities, and the delay applies to each quality update until you undo it."
+group = "Updates"
+preset = "manual"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKCU\Software\Policies\Microsoft\Windows\DriverSearching'
-name = "DontPromptForWindowsUpdate"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DeferQualityUpdates"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
-name = "DontPromptForWindowsUpdate"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DeferQualityUpdatesPeriodInDays"
 regtype = "dword"
-apply = 1
+apply = 30
 reset = { delete = true }
 
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
-name = "SearchOrderConfig"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
+[[tweak]]
+id = "wu-drivers-off"
+name = "Updates: no driver installs from Windows Update"
+desc = "Windows Update stops installing device drivers and driver metadata. New hardware then needs a driver from the manufacturer or Device Manager, and device apps or icons delivered with downloaded metadata may be missing."
+group = "Updates"
+preset = "std"
 
 [[tweak.action]]
 type = "registry"
@@ -90,6 +136,46 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\DriverSearching'
+name = "DontSearchWindowsUpdate"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\DriverSearching'
+name = "DriverUpdateWizardWuSearchEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
+name = "DontSearchWindowsUpdate"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
+name = "DriverUpdateWizardWuSearchEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'
+name = "SearchOrderConfig"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
 path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata'
 name = "PreventDeviceMetadataFromNetwork"
 regtype = "dword"
@@ -104,27 +190,11 @@ regtype = "dword"
 apply = 1
 reset = { delete = true }
 
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'
-name = "SearchOrderConfig"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'
-name = "DontSearchWindowsUpdate"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
 [[tweak]]
 id = "wu-auto-updates-off"
-name = "Updates: automatic updates off (manual Check for updates still works)"
+name = "Updates: automatic updates off, paused until 2038"
+desc = "Stops Windows Update downloading and installing on its own with the legacy policy and marks updates paused until 2038. Windows 11 24H2 and later may ignore both, security updates and Defender definitions can still install, and checking by hand still works."
 group = "Updates"
-desc = "Stops Windows Update from downloading and installing updates on its own, and on Windows 10 marks updates paused until 2038. Checking for updates by hand still works. The policy is legacy and Windows 11 may ignore it, so security updates and Defender definitions can still install."
 preset = "max"
 
 [[tweak.action]]
@@ -137,7 +207,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-os = "10"
 path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
 name = "FlightSettingsMaxPauseDays"
 regtype = "dword"
@@ -146,7 +215,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-os = "10"
 path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
 name = "PauseFeatureUpdatesStartTime"
 regtype = "sz"
@@ -155,7 +223,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-os = "10"
 path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
 name = "PauseFeatureUpdatesEndTime"
 regtype = "sz"
@@ -164,7 +231,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-os = "10"
 path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
 name = "PauseQualityUpdatesStartTime"
 regtype = "sz"
@@ -173,7 +239,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-os = "10"
 path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
 name = "PauseQualityUpdatesEndTime"
 regtype = "sz"
@@ -182,7 +247,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-os = "10"
 path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
 name = "PauseUpdatesStartTime"
 regtype = "sz"
@@ -191,7 +255,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-os = "10"
 path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
 name = "PauseUpdatesExpiryTime"
 regtype = "sz"
@@ -199,10 +262,80 @@ apply = "2038-01-19T03:14:07Z"
 reset = { delete = true }
 
 [[tweak]]
+id = "wu-pause-window"
+name = "Updates: pause updates for 35 days"
+desc = "Pauses feature and quality updates for 35 days from today, then Windows Update resumes by itself. Security updates are held during that time; applying it again restarts the window."
+group = "Updates"
+preset = "manual"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+$s = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+New-Item -Path $k -Force | Out-Null
+New-ItemProperty -LiteralPath $k -Name 'PauseFeatureUpdatesStartTime' -Value $s -PropertyType String -Force | Out-Null
+New-ItemProperty -LiteralPath $k -Name 'PauseQualityUpdatesStartTime' -Value $s -PropertyType String -Force | Out-Null
+exit 0
+'''
+reset = '''
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+foreach ($n in @('PauseFeatureUpdatesStartTime', 'PauseQualityUpdatesStartTime')) {
+    Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue
+}
+exit 0
+'''
+check = '''
+$p = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -ErrorAction SilentlyContinue
+$f = if ($p) { $p.PauseFeatureUpdatesStartTime } else { $null }
+$q = if ($p) { $p.PauseQualityUpdatesStartTime } else { $null }
+if (-not $f -and -not $q) { exit 1 }
+$now = (Get-Date).ToUniversalTime()
+$live = 0
+foreach ($t in @($f, $q)) {
+    if (-not $t) { continue }
+    try { $d = ([datetime]$t).ToUniversalTime() } catch { continue }
+    if ($d.AddDays(35) -gt $now) { $live++ }
+}
+if ($live -ge 1) { exit 0 }
+exit 2
+'''
+
+[[tweak]]
+id = "wu-ux-access-off"
+name = "Updates: Windows Update settings access off"
+desc = "Removes Check for updates and the rest of the Windows Update controls from Settings while automatic updates keep running. Undoing this is the only way back, so a PC that stops updating cannot be fixed from Settings."
+group = "Updates"
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "SetDisableUXWUAccess"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "store-autoupdate-off"
+name = "Updates: Microsoft Store app updates off"
+desc = "Stops the Microsoft Store downloading and installing app updates on its own; you update apps yourself from the Store Library page. The Store's manual update check keeps working."
+group = "Updates"
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsStore'
+name = "AutoDownload"
+regtype = "dword"
+apply = 2
+reset = { delete = true }
+
+[[tweak]]
 id = "delivery-optimization"
-name = "Telemetry: Delivery Optimization P2P off"
+name = "Delivery Optimization: no sharing with other PCs"
+desc = "Stops Windows sharing updates and Store downloads with other PCs and stops fetching them from Microsoft's cloud cache, so downloads come straight from Microsoft. Updates can be slower when several PCs on one connection update at once."
 group = "Delivery Optimization"
-desc = "Stops Windows sharing updates and Store downloads with other PCs and fetching them from Microsoft's cloud cache, so downloads come straight from Microsoft. Updates can be slower when several PCs on one connection update at once."
 preset = "min"
 
 [[tweak.action]]
@@ -210,5 +343,5 @@ type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
 name = "DODownloadMode"
 regtype = "dword"
-apply = 0
+apply = 99
 reset = { delete = true }

@@ -1,10 +1,10 @@
-meta = { id = "performance", title = "Performance", description = "Power throttling and IFEO priorities, memory compression and svchost split, GPU scheduling and Game DVR, visual effects, network throttling, search indexing and mitigations" }
+meta = { id = "performance", title = "Performance", description = "CPU and multimedia priorities, memory compression, SysMain, svchost splitting, Game DVR, GPU scheduling, visual effects, network throttling, search indexing, background maintenance and CPU mitigations. Max removes background CPU, memory and GPU cost regardless of consequences; the risky knobs stay manual." }
 
 [[tweak]]
 id = "power-throttling-off"
-name = "Performance: power throttling off"
+name = "Power throttling off"
 group = "CPU & scheduling"
-desc = "Stops Windows quietly slowing background programs to save power, so downloads, builds and encodes keep full CPU speed while you use the PC. Costs battery life and makes the machine run hotter; foreground programs gain nothing."
+desc = "Windows stops quietly slowing background programs to save power, so downloads, builds and encodes keep full CPU speed while you use the PC. The CPU runs hotter and a laptop lasts less on battery; foreground programs gain little."
 needs = "reboot"
 preset = "max"
 
@@ -18,9 +18,9 @@ reset = { delete = true }
 
 [[tweak]]
 id = "ifeo-perfoptions"
-name = "Performance: IFEO CPU and IO priority classes"
+name = "Lower priority for indexing and shell helpers"
 group = "CPU & scheduling"
-desc = "Runs the search indexer, text input and shell helper processes at lower CPU and disk priority so foreground programs get served first. The new priorities apply the next time each of those processes starts."
+desc = "Windows Search indexing and two background shell processes run at lower CPU and disk priority so foreground programs are served first. Applies when each process next starts; searching and folder windows can feel slower while indexing runs."
 needs = "logoff"
 preset = "max"
 
@@ -42,22 +42,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\ctfmon.exe\PerfOptions'
-name = "CpuPriorityClass"
-regtype = "dword"
-apply = 5
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\ctfmon.exe\PerfOptions'
-name = "IoPriority"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
 path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\fontdrvhost.exe\PerfOptions'
 name = "CpuPriorityClass"
 regtype = "dword"
@@ -89,17 +73,75 @@ apply = 0
 reset = { delete = true }
 
 [[tweak]]
+id = "mmcss-games-profile"
+name = "Multimedia Games profile at High priority"
+group = "CPU & scheduling"
+desc = "Audio, video and game threads that register with the multimedia scheduler get the High priority band and High disk priority instead of Medium. Only those registered threads change, so expect no gain in programs that do not use the Games profile."
+needs = "reboot"
+preset = "max"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
+name = "Priority"
+regtype = "dword"
+apply = 6
+reset = 2
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
+name = "Scheduling Category"
+regtype = "sz"
+apply = 'High'
+reset = 'Medium'
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
+name = "SFIO Priority"
+regtype = "sz"
+apply = 'High'
+reset = 'Normal'
+
+[[tweak]]
+id = "timer-resolution-global"
+name = "Global timer resolution requests"
+group = "CPU & scheduling"
+desc = "Lets a program that asks for a 1 ms timer raise the timer resolution for the whole system again, the way older Windows versions behaved. Helps some input-latency tuning tools and costs idle power and battery. Windows 11 only."
+needs = "reboot"
+os = "11"
+preset = "max"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
+name = "GlobalTimerResolutionRequests"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
 id = "advanced-memory-compression-off"
-name = "Advanced: memory compression off (16GB+ RAM)"
+name = "Memory compression off (16GB+ RAM)"
 group = "Memory"
-desc = "Stops Windows compressing idle memory pages, so the CPU does less compression work at the cost of using more RAM. Only applies on machines with 16 GB of RAM or more; on smaller machines it skips without changing anything."
+desc = "Windows stops compressing idle memory pages, so the CPU does less compression work at the cost of using more RAM. Only runs on machines with 16 GB of RAM or more; smaller machines skip it without changing anything."
 needs = "reboot"
 preset = "max"
 
 [[tweak.action]]
 type = "command"
-apply = 'if ((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory -ge 16GB) { Disable-MMAgent -mc } else { exit 3 }'
-reset = 'Enable-MMAgent -mc'
+apply = '''
+$cs = Get-CimInstance Win32_ComputerSystem
+if ($null -eq $cs) { exit 2 }
+if ($cs.TotalPhysicalMemory -lt 16GB) { exit 3 }
+Disable-MMAgent -mc -ErrorAction Stop
+exit 0
+'''
+reset = '''
+Enable-MMAgent -mc -ErrorAction Stop
+exit 0
+'''
 check = '''
 try { $mm = Get-MMAgent -ErrorAction Stop } catch { exit 2 }
 if ($mm.MemoryCompression -eq $false) { exit 0 }
@@ -108,10 +150,32 @@ exit 2
 '''
 
 [[tweak]]
-id = "svchost-split"
-name = "Performance: svchost split threshold sized to RAM"
+id = "sysmain-off"
+name = "SysMain and prefetch off"
 group = "Memory"
-desc = "Stops Windows giving every service its own svchost.exe process, so dozens of background service processes collapse into a few shared ones and use less memory. One service crashing can then take the others sharing its process down with it."
+desc = "Stops the SysMain service that preloads programs you are likely to open and disables prefetching with it. Frees memory and background disk work on an SSD, but programs start colder; keep it on a machine with a hard disk."
+needs = "reboot"
+preset = "max"
+
+[[tweak.action]]
+type = "service"
+name = "SysMain"
+apply = "disabled"
+reset = "auto"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters'
+name = "EnablePrefetcher"
+regtype = "dword"
+apply = 0
+reset = 3
+
+[[tweak]]
+id = "svchost-split"
+name = "svchost split threshold sized to RAM"
+group = "Memory"
+desc = "Sets the service-splitting threshold to the installed RAM so Windows stops giving every service its own process and collapses dozens of background hosts into a few. Saves memory, but one crashed service can take the others in its process down."
 needs = "reboot"
 preset = "max"
 
@@ -119,7 +183,9 @@ preset = "max"
 type = "command"
 apply = '''
 $m = (Get-CimInstance Win32_PhysicalMemory | Measure-Object Capacity -Sum).Sum / 1KB
-New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name SvcHostSplitThresholdInKB -PropertyType DWord -Value ([int]$m) -Force | Out-Null
+if (-not $m -or [uint32]$m -eq 0) { exit 3 }
+New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name SvcHostSplitThresholdInKB -PropertyType DWord -Value ([uint32]$m) -Force | Out-Null
+exit 0
 '''
 reset = '''
 New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name SvcHostSplitThresholdInKB -PropertyType DWord -Value 3670016 -Force | Out-Null
@@ -127,17 +193,21 @@ exit 0
 '''
 check = '''
 $v = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name SvcHostSplitThresholdInKB -ErrorAction SilentlyContinue).SvcHostSplitThresholdInKB
+if ($null -eq $v) { exit 2 }
 $m = (Get-CimInstance Win32_PhysicalMemory | Measure-Object Capacity -Sum).Sum / 1KB
-if ([int]$v -eq [int]$m) { exit 0 }
-exit 1
+if (-not $m) { exit 2 }
+if ([uint32]$v -eq [uint32]$m) { exit 0 }
+if ([uint32]$v -eq 3670016) { exit 1 }
+exit 2
 '''
 
 [[tweak]]
 id = "pagefile-off"
-name = "Storage: automatic pagefile off (16GB+ RAM)"
+name = "Page file off (16GB+ RAM)"
 group = "Memory"
-desc = "Removes the page file, so Windows has no swap space on disk and frees several GB; only runs on machines with 16 GB of RAM or more. Programs hit out-of-memory errors when memory demand exceeds RAM, and no crash dump can be written."
+desc = "Deletes the page file on machines with 16 GB of RAM or more, freeing disk space and keeping all memory in RAM. Programs fail with out-of-memory when RAM runs short and no crash dump can be written. Do not use on a work machine."
 needs = "reboot"
+conflicts = ["pagefile-system-managed"]
 preset = "manual"
 danger = true
 
@@ -146,29 +216,33 @@ type = "command"
 apply = '''
 $cs = Get-CimInstance Win32_ComputerSystem
 if ($null -eq $cs) { exit 2 }
-if ($cs.TotalPhysicalMemory -lt 16GB) { Write-Output 'skip: needs 16GB+ RAM'; exit 3 }
+if ($cs.TotalPhysicalMemory -lt 16GB) { exit 3 }
 try {
     Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $false } -ErrorAction Stop
-    Get-CimInstance -Query 'SELECT * FROM Win32_PageFileSetting' -ErrorAction SilentlyContinue | Remove-CimInstance -ErrorAction SilentlyContinue
-} catch { exit 3 }
-Write-Output 'pagefile disabled, reboot to take effect'
+    Get-CimInstance -Query 'SELECT * FROM Win32_PageFileSetting' -ErrorAction Stop | Remove-CimInstance -ErrorAction Stop
+} catch { exit 1 }
+exit 0
 '''
 reset = '''
 $cs = Get-CimInstance Win32_ComputerSystem
-if ($null -ne $cs) { Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true } -ErrorAction SilentlyContinue }
+if ($null -eq $cs) { exit 1 }
+Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true } -ErrorAction Stop
 exit 0
 '''
 check = '''
 $cs = Get-CimInstance Win32_ComputerSystem
 if ($null -eq $cs) { exit 2 }
-if ($cs.AutomaticManagedPagefile -eq $false) { exit 0 }
-if ($cs.AutomaticManagedPagefile -eq $true) { exit 1 }
-exit 2
+if ($cs.AutomaticManagedPagefile -eq $false) {
+    $f = @(Get-CimInstance -Query 'SELECT * FROM Win32_PageFileSetting' -ErrorAction SilentlyContinue)
+    if ($f.Count -eq 0) { exit 0 }
+    exit 2
+}
+exit 1
 '''
 
 [[tweak]]
 id = "hags"
-name = "Performance: hardware accelerated GPU scheduling on"
+name = "Hardware accelerated GPU scheduling on"
 group = "GPU & display"
 desc = "Hands GPU scheduling to the graphics driver instead of the Windows scheduler, which can cut frame latency on supported cards. Needs a WDDM 2.7 or newer driver and GPU; most systems see little change and a few cards get worse frame pacing."
 needs = "reboot"
@@ -184,9 +258,9 @@ reset = { delete = true }
 
 [[tweak]]
 id = "game-dvr-off"
-name = "Performance: Game DVR and Game Bar capture off"
+name = "Game DVR and Game Bar capture off"
 group = "GPU & display"
-desc = "Turns off Game Bar capture and background recording, so the DVR no longer records gameplay or keeps capture processes running. You lose instant replay and saving the last few minutes of play; the Game Bar overlay itself still works."
+desc = "Turns off Game Bar capture and background recording, so nothing records gameplay or keeps the capture process running. Instant replay and saving the last minutes are gone; Game Mode and the overlay itself still work."
 needs = "logoff"
 preset = "std"
 
@@ -194,14 +268,6 @@ preset = "std"
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR'
 name = "AllowGameDVR"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR'
-name = "AllowGameCapture"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
@@ -216,8 +282,26 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "10"
 path = 'HKCU\System\GameConfigStore'
 name = "GameDVR_Enabled"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKCU\System\GameConfigStore'
+name = "GameDVR_Enabled"
+regtype = "dword"
+apply = 0
+reset = 0
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter'
+name = "ActivationType"
 regtype = "dword"
 apply = 0
 reset = 1
@@ -226,9 +310,10 @@ reset = 1
 id = "visual-effects-performance"
 name = "Visual effects: best performance preset"
 group = "GPU & display"
-desc = "Turns off most animations and visual effects, roughly the Adjust for best performance preset: window, menu and taskbar animation, fades, drag contents, icon-label shadows and Aero Peek. Font smoothing and thumbnails stay on, so the setting shows as Custom. Menu delay drops to 200 ms."
+desc = "Turns off most animations and visual effects, roughly the Adjust for best performance preset: window, menu and taskbar animation, fades, drag contents, icon-label shadows and Aero Peek. Font smoothing and thumbnails stay, so Settings shows Custom; menu delay drops to 200 ms."
 needs = "logoff"
-preset = "std"
+conflicts = ["animations-off"]
+preset = "max"
 
 [[tweak.action]]
 type = "registry"
@@ -259,7 +344,7 @@ type = "registry"
 path = 'HKCU\Control Panel\Desktop'
 name = "UserPreferencesMask"
 regtype = "binary"
-apply = [144, 18, 3, 128, 16, 0, 0, 0]
+apply = [144, 18, 7, 128, 16, 0, 0, 0]
 reset = [158, 30, 7, 128, 18, 0, 0, 0]
 
 [[tweak.action]]
@@ -304,9 +389,9 @@ reset = 1
 
 [[tweak]]
 id = "advanced-mpo-off"
-name = "Advanced: multi-plane overlay (MPO) off"
+name = "Multi-plane overlay (MPO) off"
 group = "GPU & display"
-desc = "Turns off multi-plane overlays, the GPU compositing shortcuts that some graphics drivers handle badly. Stops flicker and black-screen flashes on affected cards, but can raise GPU power use and break some screen recording and capture tools."
+desc = "Turns off multi-plane overlays, the GPU compositing shortcut some drivers handle badly. Can stop flicker and black-screen flashes on affected cards; raises idle GPU power and can break screen recording and capture tools."
 needs = "reboot"
 preset = "manual"
 
@@ -327,10 +412,33 @@ apply = 1
 reset = { delete = true }
 
 [[tweak]]
+id = "fso-off"
+name = "Fullscreen optimizations off"
+group = "GPU & display"
+desc = "Makes games use classic exclusive fullscreen instead of Windows fullscreen optimisations when they ask for it. Can remove stutter or input lag in older titles; some games lose fast alt-tab and HDR stays tied to the desktop."
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\System\GameConfigStore'
+name = "GameDVR_FSEBehaviorMode"
+regtype = "dword"
+apply = 2
+reset = 2
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\System\GameConfigStore'
+name = "GameDVR_HonorUserFSEBehaviorMode"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak]]
 id = "network-throttling-off"
-name = "Performance: multimedia network throttling off"
+name = "Multimedia network throttling off"
 group = "Network"
-desc = "Lifts the limit Windows puts on ordinary network traffic while audio or video plays, so downloads and games are not held back during media playback. Microsoft no longer documents the setting and no measurement shows a benefit; it does nothing on an idle network."
+desc = "Lifts the limit Windows puts on ordinary network traffic while audio or video plays. Microsoft no longer documents the setting and no measurement shows a benefit; nothing changes on an idle network."
 needs = "reboot"
 preset = "max"
 
@@ -344,9 +452,9 @@ reset = 10
 
 [[tweak]]
 id = "nagle-off"
-name = "Performance: Nagle off, low-latency TCP (per interface)"
+name = "Nagle off, low-latency TCP per adapter"
 group = "Network"
-desc = "Makes Windows acknowledge every network packet immediately instead of batching acknowledgements, cutting latency for games and small requests on links with a slow round trip. Sends more packets and uses more CPU; Microsoft advises against changing it. Adapters added later keep the default."
+desc = "Makes Windows acknowledge every network packet immediately instead of batching acknowledgements, cutting round-trip latency in games and small requests. Sends more packets and uses more CPU, Microsoft advises against it, and adapters added later keep the default."
 needs = "reboot"
 preset = "manual"
 
@@ -357,18 +465,19 @@ $ti = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces'
 $fail = 0
 foreach ($k in @(Get-ChildItem -Path $ti -ErrorAction SilentlyContinue)) {
     $ip = (Get-ItemProperty -LiteralPath $k.PSPath -Name DhcpIPAddress -ErrorAction SilentlyContinue).DhcpIPAddress
-    $ifaceAddrs = (Get-ItemProperty -LiteralPath $k.PSPath -Name IPAddress -ErrorAction SilentlyContinue).IPAddress
-    if (-not $ip -and -not $ifaceAddrs) { continue }
-    foreach ($n in @('TcpAckFrequency', 'TCPNoDelay', 'TcpDelAckTicks')) {
+    $addr = (Get-ItemProperty -LiteralPath $k.PSPath -Name IPAddress -ErrorAction SilentlyContinue).IPAddress
+    if (-not $ip -and -not $addr) { continue }
+    foreach ($n in @('TcpAckFrequency', 'TCPNoDelay')) {
         try { New-ItemProperty -LiteralPath $k.PSPath -Name $n -Value 1 -PropertyType DWord -Force -ErrorAction Stop | Out-Null } catch { $fail++ }
     }
 }
 if ($fail -gt 0) { exit 1 }
+exit 0
 '''
 reset = '''
 $ti = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces'
 foreach ($k in @(Get-ChildItem -Path $ti -ErrorAction SilentlyContinue)) {
-    foreach ($n in @('TcpAckFrequency', 'TCPNoDelay', 'TcpDelAckTicks')) { Remove-ItemProperty -LiteralPath $k.PSPath -Name $n -ErrorAction SilentlyContinue }
+    foreach ($n in @('TcpAckFrequency', 'TCPNoDelay')) { Remove-ItemProperty -LiteralPath $k.PSPath -Name $n -ErrorAction SilentlyContinue }
 }
 exit 0
 '''
@@ -379,14 +488,13 @@ $applied = 0
 $default = 0
 foreach ($k in @(Get-ChildItem -Path $ti -ErrorAction SilentlyContinue)) {
     $ip = (Get-ItemProperty -LiteralPath $k.PSPath -Name DhcpIPAddress -ErrorAction SilentlyContinue).DhcpIPAddress
-    $ifaceAddrs = (Get-ItemProperty -LiteralPath $k.PSPath -Name IPAddress -ErrorAction SilentlyContinue).IPAddress
-    if (-not $ip -and -not $ifaceAddrs) { continue }
+    $addr = (Get-ItemProperty -LiteralPath $k.PSPath -Name IPAddress -ErrorAction SilentlyContinue).IPAddress
+    if (-not $ip -and -not $addr) { continue }
     $cand++
     $v1 = (Get-ItemProperty -LiteralPath $k.PSPath -Name TcpAckFrequency -ErrorAction SilentlyContinue).TcpAckFrequency
     $v2 = (Get-ItemProperty -LiteralPath $k.PSPath -Name TCPNoDelay -ErrorAction SilentlyContinue).TCPNoDelay
-    $v3 = (Get-ItemProperty -LiteralPath $k.PSPath -Name TcpDelAckTicks -ErrorAction SilentlyContinue).TcpDelAckTicks
-    if ($v1 -eq 1 -and $v2 -eq 1 -and $v3 -eq 1) { $applied++ }
-    elseif ($null -eq $v1 -and $null -eq $v2 -and $null -eq $v3) { $default++ }
+    if ($v1 -eq 1 -and $v2 -eq 1) { $applied++ }
+    elseif ($null -eq $v1 -and $null -eq $v2) { $default++ }
     else { exit 2 }
 }
 if ($cand -eq 0) { exit 2 }
@@ -396,10 +504,26 @@ exit 2
 '''
 
 [[tweak]]
+id = "ipv6-prefer-v4"
+name = "Prefer IPv4 over IPv6"
+group = "Network"
+desc = "Makes Windows prefer IPv4 addresses where a name has both, without turning IPv6 off. Can fix slow connects on mixed networks; hides real IPv6 problems rather than solving them."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters'
+name = "DisabledComponents"
+regtype = "dword"
+apply = 0x20
+reset = { delete = true }
+
+[[tweak]]
 id = "search-indexing-off"
-name = "Performance: Windows Search indexing service off"
+name = "Windows Search indexing off"
 group = "Search"
-desc = "Stops the Windows Search indexer so Windows no longer crawls file contents in the background. File Explorer, Start menu and Outlook searches become slower and find little beyond file names. Existing index data stays on disk."
+desc = "Stops the Windows Search indexer so Windows no longer crawls file contents in the background. File Explorer, Start menu and Outlook searches become much slower and find little beyond file names."
 needs = "reboot"
 preset = "max"
 
@@ -410,10 +534,57 @@ apply = "disabled"
 reset = "delayed"
 
 [[tweak]]
+id = "maintenance-off"
+name = "Automatic maintenance off"
+group = "Background work"
+desc = "Stops Windows running its idle-time maintenance: defrag and TRIM, scheduled antivirus scans, update installation windows and disk checks. Those jobs no longer run on their own, so run them by hand."
+preset = "max"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\Maintenance'
+name = "MaintenanceDisabled"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "background-apps-off"
+name = "Store apps in background off"
+group = "Background work"
+desc = "Stops Store apps running in the background. Notifications, alarms, background mail sync and live tiles stop updating until you open the app, and Windows cannot re-enable it per app while this policy is set."
+needs = "logoff"
+preset = "max"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsRunInBackground"
+regtype = "dword"
+apply = 2
+reset = { delete = true }
+
+[[tweak]]
+id = "push-cloud-notifications-off"
+name = "Cloud push notifications off"
+group = "Background work"
+desc = "Blocks cloud push notifications, the channel apps and management tools use for server-sent alerts. Local notifications keep working; Store apps stop receiving pushes and management push stops."
+needs = "logoff"
+preset = "max"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications'
+name = "NoCloudApplicationNotification"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
 id = "vbs-hvci-off"
-name = "VBS/HVCI: hypervisor and Memory Integrity off"
+name = "VBS and Memory Integrity off"
 group = "Mitigations"
-desc = "Turns off virtualization-based security and Memory Integrity and stops the hypervisor starting at boot. Frees the overhead for VMs and some anti-cheat tools but breaks WSL2, Hyper-V, Windows Sandbox and Credential Guard. Removes the protection that keeps malicious drivers out of the kernel."
+desc = "Turns off virtualization-based security, Memory Integrity and the hypervisor at boot. Frees a few percent of CPU in some games but breaks WSL2, Hyper-V, Windows Sandbox and Credential Guard, and removes the protection that keeps malicious drivers out of the kernel. Some anti-cheat needs it on."
 needs = "reboot"
 preset = "manual"
 danger = true
@@ -421,18 +592,16 @@ danger = true
 [[tweak.action]]
 type = "command"
 apply = 'bcdedit /set hypervisorlaunchtype off'
-reset = 'bcdedit /set hypervisorlaunchtype auto'
+reset = 'bcdedit /deletevalue hypervisorlaunchtype'
 check = '''
 $f = Join-Path $env:TEMP 'wf-bcd.txt'
 & "$env:SystemRoot\System32\bcdedit.exe" /enum '{current}' | Set-Content -LiteralPath $f
-$out = Get-Content -LiteralPath $f
+$out = @(Get-Content -LiteralPath $f)
 Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
-if ($LASTEXITCODE -ne 0) { exit 2 }
 $line = @($out | Where-Object { $_ -match 'hypervisorlaunchtype\s+(\S+)' })[0]
 if (-not $line) { exit 1 }
 if ($line -match 'hypervisorlaunchtype\s+off\s*$') { exit 0 }
-if ($line -match 'hypervisorlaunchtype\s+(auto|on)\s*$') { exit 1 }
-exit 2
+exit 1
 '''
 
 [[tweak.action]]
@@ -457,4 +626,29 @@ path = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEn
 name = "Enabled"
 regtype = "dword"
 apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "spectre-meltdown-off"
+name = "Spectre and Meltdown mitigations off"
+group = "Mitigations"
+desc = "Removes the Spectre and Meltdown kernel mitigations. Gains a few percent on some older CPUs and loses on others; leaves the PC open to these CPU attacks, so only for a machine that never runs untrusted code."
+needs = "reboot"
+preset = "manual"
+danger = true
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management'
+name = "FeatureSettingsOverride"
+regtype = "dword"
+apply = 3
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management'
+name = "FeatureSettingsOverrideMask"
+regtype = "dword"
+apply = 3
 reset = { delete = true }

@@ -1,13 +1,14 @@
-meta = { id = "ai", title = "AI & Copilot", description = "Recall and AI inbox apps off, Copilot blocked from installing, the AI service disabled and the Copilot apps removed in max" }
+meta = { id = "ai", title = "AI & Copilot", description = "Recall and Click to Do off at policy level and removable as a feature, Copilot install blocked through Edge Update and the Copilot app removed, Ask Copilot removed from search, AI features stripped from Notepad, Paint, Office and Edge, Windows AI service off" }
 
 [[tweak]]
 id = "ai-recall-off"
-name = "AI: Recall and Click to Do off"
+name = "Recall: snapshots, Click to Do and Settings agent off"
 group = "Recall"
-desc = "Turns off Recall so Windows stops saving screenshots of your screen and deletes the snapshots it has already saved. Also turns off Click to Do, the Copilot agent in Settings and Copilot agent connectors. Needs Windows 11 24H2 with a mid-2025 update or later; older builds ignore it."
+desc = "Turns Recall off so Windows stops saving screenshots of your screen and deletes the snapshots it already stored, and turns off Click to Do and the Copilot agent inside Settings. Needs Windows 11 24H2 with the mid-2025 update (26100.3915) or later; older builds ignore it."
 needs = "reboot"
 preset = "min"
 os = "11"
+build = "26100.3915"
 
 [[tweak.action]]
 type = "registry"
@@ -35,14 +36,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKCU\Software\Policies\Microsoft\Windows\WindowsAI'
-name = "DisableAIDataAnalysis"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
 name = "DisableSettingsAgent"
 regtype = "dword"
@@ -51,83 +44,80 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
-name = "DisableAgentConnectors"
+path = 'HKCU\Software\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableAIDataAnalysis"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
-name = "DisableAgentWorkspaces"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
-name = "DisableRemoteAgentConnectors"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\Shell\ClickToDo'
+path = 'HKCU\Software\Policies\Microsoft\Windows\WindowsAI'
 name = "DisableClickToDo"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
 
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\SettingSync\WindowsSettingHandlers'
-name = "A9HomeContentEnabled"
-regtype = "dword"
-apply = 0
-reset = 1
+[[tweak]]
+id = "recall-remove-feature"
+name = "Recall: feature and snapshot store removed"
+group = "Recall"
+desc = "Removes the Recall component and its snapshot store from Windows, so Recall cannot be turned back on without reinstalling the feature. Saved snapshots are deleted. Needs a restart and a 24H2-or-later build."
+needs = "reboot"
+preset = "std"
+os = "11"
+build = "26100"
 
 [[tweak.action]]
 type = "command"
 apply = '''
-$name = 'winforge-ai-tasks'
-$cmd = "Get-ScheduledTask -TaskPath '*WindowsAI*' -ErrorAction SilentlyContinue | Disable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null; Get-ScheduledTask -TaskName '*Office Actions Server*' -ErrorAction SilentlyContinue | Disable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null"
-$enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc"
-$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Force | Out-Null
-Start-ScheduledTask -TaskName $name
-$deadline = (Get-Date).AddSeconds(60)
-while ((Get-ScheduledTask -TaskName $name).State -eq 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
-Unregister-ScheduledTask -TaskName $name -Confirm:$false
+$f = Get-WindowsOptionalFeature -Online -FeatureName Recall -ErrorAction SilentlyContinue
+if (-not $f) { exit 3 }
+if ($f.State -eq 'DisabledWithPayloadRemoved') { exit 0 }
+try { Disable-WindowsOptionalFeature -Online -FeatureName Recall -Remove -NoRestart -ErrorAction Stop | Out-Null } catch { exit 1 }
 exit 0
 '''
 reset = '''
-$name = 'winforge-ai-tasks'
-$cmd = "Get-ScheduledTask -TaskPath '*WindowsAI*' -ErrorAction SilentlyContinue | Enable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null; Get-ScheduledTask -TaskName '*Office Actions Server*' -ErrorAction SilentlyContinue | Enable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null"
-$enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc"
-$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Force | Out-Null
-Start-ScheduledTask -TaskName $name
-$deadline = (Get-Date).AddSeconds(60)
-while ((Get-ScheduledTask -TaskName $name).State -eq 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
-Unregister-ScheduledTask -TaskName $name -Confirm:$false
+$f = Get-WindowsOptionalFeature -Online -FeatureName Recall -ErrorAction SilentlyContinue
+if (-not $f) { exit 0 }
+try { Enable-WindowsOptionalFeature -Online -FeatureName Recall -NoRestart -ErrorAction Stop | Out-Null } catch { exit 1 }
 exit 0
 '''
 check = '''
-$t = @(Get-ScheduledTask -TaskPath '*WindowsAI*' -ErrorAction SilentlyContinue) + @(Get-ScheduledTask -TaskName '*Office Actions Server*' -ErrorAction SilentlyContinue)
-if ($t | Where-Object { $_.State -ne 'Disabled' }) { exit 1 }
-exit 0
+$f = Get-WindowsOptionalFeature -Online -FeatureName Recall -ErrorAction SilentlyContinue
+if (-not $f) { exit 1 }
+if ($f.State -eq 'Disabled' -or $f.State -eq 'DisabledWithPayloadRemoved') { exit 0 }
+exit 1
 '''
 
 [[tweak]]
-id = "ai-ask-copilot-off"
-name = "AI: Ask Copilot in taskbar search off"
+id = "copilot-block-install"
+name = "Copilot: app install and update blocked"
 group = "Copilot"
-desc = "Removes the Ask Copilot entry from the taskbar search box and blocks its context-menu entry. Local search results and the rest of the search menu are unchanged."
+desc = "Blocks the Copilot app from being installed or updated through Microsoft Edge Update. A Copilot app that is already installed keeps working until it is removed."
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate'
+name = "Install{C50565E9-CCCF-44B4-BA15-5AC5C6569197}"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate'
+name = "Update{C50565E9-CCCF-44B4-BA15-5AC5C6569197}"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "ai-ask-copilot-off"
+name = "Copilot: Ask Copilot in taskbar search off"
+group = "Copilot"
+desc = "Removes the Ask Copilot entry from the taskbar search box. Local search results and the rest of the search menu are unchanged."
 needs = "explorer"
 preset = "min"
 os = "11"
@@ -138,44 +128,32 @@ path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
 name = "TaskbarCompanion"
 regtype = "dword"
 apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
-name = "{CB3B0003-8088-4EDE-8769-8B354AB2FF8C}"
-regtype = "sz"
-apply = 'Ask Copilot'
 reset = { delete = true }
 
 [[tweak]]
 id = "copilot-remove-app"
-name = "Appx: Copilot apps"
+name = "Copilot: app and Windows AI core package removed"
 group = "Copilot"
-desc = "Removes the Copilot app, the Microsoft Copilot package and the Copilot provider used by Windows AI surfaces. The taskbar Copilot button stops working and the app only comes back through the Store. Cannot be undone."
+desc = "Removes the Copilot app and the Windows AI core package for every user, including the staged copies that feature updates install from. Copilot and the AI features that depend on the core package stop working. Cannot be undone."
+needs = "logoff"
 preset = "max"
 oneway = true
 
 [[tweak.action]]
 type = "appx"
-pattern = 'Microsoft.Copilot'
+pattern = '*Copilot*'
 apply = "both"
 
 [[tweak.action]]
 type = "appx"
-pattern = 'Microsoft.MicrosoftCopilot'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.Windows.Ai.Copilot.Provider'
+pattern = 'MicrosoftWindows.Client.CoreAI'
 apply = "both"
 
 [[tweak]]
 id = "ai-inbox-apps-off"
-name = "AI: Notepad and Paint AI features off"
+name = "AI in apps: Notepad and Paint AI features off"
 group = "AI in apps"
-desc = "Removes AI features from Notepad and Paint: no Rewrite or Summarize in Notepad, and no Cocreator, Image Creator, generative fill or erase, or background removal in Paint. The rest of both apps works as before."
+desc = "Removes the AI features from Notepad and Paint: no Rewrite or Summarize in Notepad, and no Cocreator, Image Creator, generative fill or erase, or background removal in Paint. The rest of both apps works as before."
 preset = "min"
 os = "11"
 
@@ -229,7 +207,7 @@ reset = { delete = true }
 
 [[tweak]]
 id = "ai-office-off"
-name = "AI: Office AI training, content safety and connected content off"
+name = "AI in apps: Office AI training and content safety off"
 group = "AI in apps"
 desc = "Stops Office apps from using your documents to train Microsoft's AI models and from checking prompts, images and documents against its cloud content-safety service. Office features that send your content to Microsoft for AI help stop working."
 preset = "min"
@@ -323,10 +301,113 @@ apply = 1
 reset = { delete = true }
 
 [[tweak]]
+id = "edge-ai-policies"
+name = "AI in apps: Copilot and AI features in Edge off"
+group = "AI in apps"
+desc = "Removes Copilot and the AI extras from Edge: the sidebar, the Copilot toolbar button, page-context sharing, AI history search, inline Compose, AI themes and Edge's built-in AI APIs. Normal browsing and Edge updates are unaffected."
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "HubsSidebarEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "Microsoft365CopilotChatIconEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "CopilotPageContext"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "CopilotCDPPageContext"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "EdgeEntraCopilotPageContext"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "EdgeHistoryAISearchEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "ComposeInlineEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "NewTabPageBingChatEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "BuiltInAIAPIsEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "AIGenThemesEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "ShareBrowsingHistoryWithCopilotSearchAllowed"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "GenAILocalFoundationalModelSettings"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
 id = "ai-services-off"
-name = "AI: Windows AI service (WSAIFabricSvc) disabled"
+name = "AI service: Windows AI Fabric service off"
 group = "AI service"
-desc = "Stops the Windows AI service that hosts on-device AI features from starting at boot. Apps that rely on it lose those features until the service is started again."
+desc = "Stops the Windows AI service that hosts on-device AI features from starting at boot. Apps and features that rely on it lose their AI functions until the service is started again."
 needs = "reboot"
 preset = "std"
 os = "11"
@@ -335,4 +416,4 @@ os = "11"
 type = "service"
 name = "WSAIFabricSvc"
 apply = "disabled"
-reset = "manual"
+reset = "auto"

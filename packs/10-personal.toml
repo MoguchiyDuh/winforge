@@ -1,10 +1,10 @@
-meta = { id = "personal", title = "Personal", description = "Hand-picked look and layout: theme, accent, wallpaper, cursor, animations, taskbar and Start layout, input, clipboard; never in a preset" }
+meta = { id = "personal", title = "Personal", description = "Hand-picked look and input preferences, never part of a preset: dark theme, Iris Pastel accent, black wallpaper, black cursors, animations off, taskbar and Start layout, mouse and keyboard feel, NumLock, clipboard history, hidden files, snapping and toasts" }
 
 [[tweak]]
 id = "dark-theme"
-name = "Appearance: dark theme, no auto colorization"
+name = "Dark theme, accent tint on"
 group = "Theme & colour"
-desc = "Windows and apps switch to the dark theme, and the accent color tints the Start menu, taskbar and window title bars. The accent color is no longer picked automatically from the wallpaper."
+desc = "Windows and apps switch to the dark theme, and the accent colour tints the Start menu, taskbar and window title bars. The accent colour is no longer picked automatically from the wallpaper."
 preset = "manual"
 
 [[tweak.action]]
@@ -39,19 +39,11 @@ regtype = "dword"
 apply = 0
 reset = { delete = true }
 
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\DWM'
-name = "ColorPrevalence"
-regtype = "dword"
-apply = 0
-reset = 0
-
 [[tweak]]
 id = "transparency-on"
-name = "Appearance: transparency effects on"
+name = "Transparency effects on"
 group = "Theme & colour"
-desc = "Turns transparency effects back on, so the Start menu, taskbar and window frames get a blurred translucent background. No visible change if transparency was already on."
+desc = "Puts transparency effects back to the Windows default, so the Start menu, taskbar and window frames get a blurred see-through background. No visible change if transparency is already on."
 preset = "manual"
 
 [[tweak.action]]
@@ -64,9 +56,9 @@ reset = 1
 
 [[tweak]]
 id = "accent-iris"
-name = "Appearance: Iris Pastel accent 8764B8"
+name = "Iris Pastel accent colour"
 group = "Theme & colour"
-desc = "Sets a soft purple accent color for the Start menu, taskbar, window title bars and highlight palette. The Colors page in Settings may not show this swatch as selected until you pick a color there once."
+desc = "Sets a soft purple accent colour for the Start menu, taskbar, title bars and highlight palette. The Colors page may not show this swatch as selected until you pick a colour there once."
 needs = "logoff"
 preset = "manual"
 
@@ -220,9 +212,9 @@ reset = 0
 
 [[tweak]]
 id = "wallpaper-black"
-name = "Appearance: pure black wallpaper desktop + lock"
+name = "Black wallpaper on desktop and lock screen"
 group = "Wallpaper"
-desc = "Uses a pure black image as the desktop wallpaper and the lock screen background, so the screen is black behind icons and at sign-in. The lock screen part applies to every account on the PC."
+desc = "Uses a pure black image as the desktop wallpaper and as the lock screen background, so the screen is black behind icons and at sign-in. The lock screen part applies to every account on the PC."
 needs = "logoff"
 preset = "manual"
 
@@ -237,7 +229,7 @@ path = 'HKCU\Control Panel\Desktop'
 name = "WallPaper"
 regtype = "sz"
 apply = 'C:\Windows\Web\Wallpaper\winforge\black.bmp'
-reset = 'C:\Windows\Web\Wallpaper\Windows\img0.jpg'
+reset = 'C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\DesktopSpotlight\Assets\Images\image_1.jpg'
 
 [[tweak.action]]
 type = "registry"
@@ -278,7 +270,7 @@ reset = '''
 $tf = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes' -Name CurrentTheme -ErrorAction SilentlyContinue).CurrentTheme
 if ($tf -and (Test-Path -LiteralPath $tf)) {
     $txt = Get-Content -LiteralPath $tf -Raw
-    $new = [regex]::Replace($txt, '(?m)^Wallpaper=.*$', 'Wallpaper=C:\Windows\Web\Wallpaper\Windows\img0.jpg')
+    $new = [regex]::Replace($txt, '(?m)^Wallpaper=.*$', 'Wallpaper=C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\DesktopSpotlight\Assets\Images\image_1.jpg')
     if ($new -ne $txt) { Set-Content -LiteralPath $tf -Value $new -Encoding UTF8 }
 }
 exit 0
@@ -290,13 +282,28 @@ $line = Get-Content -LiteralPath $tf -ErrorAction SilentlyContinue | Where-Objec
 if (-not $line) { exit 1 }
 $v = ($line -replace '^(?i)Wallpaper=', '').Trim()
 if ($v -ieq 'C:\Windows\Web\Wallpaper\winforge\black.bmp') { exit 0 }
-if ($v -ieq 'C:\Windows\Web\Wallpaper\Windows\img0.jpg') { exit 1 }
+if ($v -ieq 'C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\DesktopSpotlight\Assets\Images\image_1.jpg') { exit 1 }
 exit 2
 '''
 
 [[tweak]]
+id = "wallpaper-jpeg-quality"
+name = "Wallpaper JPEG quality kept at 100"
+group = "Wallpaper"
+desc = "Windows stops recompressing desktop images at 85 percent quality, so large photos stay sharp on the desktop. Re-apply the wallpaper once after this is on."
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Control Panel\Desktop'
+name = "JPEGImportQuality"
+regtype = "dword"
+apply = 100
+reset = { delete = true }
+
+[[tweak]]
 id = "cursor-black"
-name = "Appearance: Windows Black cursor scheme"
+name = "Windows Black cursor scheme"
 group = "Cursor & animations"
 desc = "The mouse pointer uses the built-in Windows Black scheme: black arrows with white outlines that stay visible on light and dark backgrounds. Appears at the next sign-in."
 needs = "logoff"
@@ -340,6 +347,7 @@ reset = "Windows Default"
 
 [[tweak.action]]
 type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "Arrow"
 regtype = "expandsz"
@@ -348,6 +356,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "Arrow"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\arrow_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_arrow.cur'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "Help"
 regtype = "expandsz"
@@ -356,6 +374,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "Help"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\help_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_helpsel.cur'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "AppStarting"
 regtype = "expandsz"
@@ -364,6 +392,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "AppStarting"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\wait_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_working.ani'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "Wait"
 regtype = "expandsz"
@@ -372,6 +410,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "Wait"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\busy_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_busy.ani'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "IBeam"
 regtype = "expandsz"
@@ -380,6 +428,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "IBeam"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\beam_r.cur'
+reset = ''
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "NWPen"
 regtype = "expandsz"
@@ -388,6 +446,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "NWPen"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\pen_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_pen.cur'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "No"
 regtype = "expandsz"
@@ -396,6 +464,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "No"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\no_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_unavail.cur'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "SizeNS"
 regtype = "expandsz"
@@ -404,6 +482,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "SizeNS"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\size4_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_ns.cur'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "SizeWE"
 regtype = "expandsz"
@@ -412,6 +500,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "SizeWE"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\size3_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_ew.cur'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "SizeNWSE"
 regtype = "expandsz"
@@ -420,6 +518,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "SizeNWSE"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\size2_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_nwse.cur'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "SizeNESW"
 regtype = "expandsz"
@@ -428,6 +536,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "SizeNESW"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\size1_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_nesw.cur'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "SizeAll"
 regtype = "expandsz"
@@ -436,6 +554,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "SizeAll"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\move_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_move.cur'
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "UpArrow"
 regtype = "expandsz"
@@ -444,14 +572,16 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
 path = 'HKCU\Control Panel\Cursors'
-name = "Pin"
+name = "UpArrow"
 regtype = "expandsz"
-apply = '%SystemRoot%\cursors\pin_r.cur'
-reset = { delete = true }
+apply = '%SystemRoot%\cursors\up_r.cur'
+reset = 'C:\WINDOWS\cursors\aero_up.cur'
 
 [[tweak.action]]
 type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "Person"
 regtype = "expandsz"
@@ -460,19 +590,65 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "Person"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\person_r.cur'
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKCU\Control Panel\Cursors'
+name = "Pin"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\pin_r.cur'
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "Pin"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\pin_r.cur'
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
 path = 'HKCU\Control Panel\Cursors'
 name = "Crosshair"
 regtype = "expandsz"
 apply = '%SystemRoot%\cursors\cross_r.cur'
 reset = { delete = true }
 
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKCU\Control Panel\Cursors'
+name = "Crosshair"
+regtype = "expandsz"
+apply = '%SystemRoot%\cursors\cross_r.cur'
+reset = ''
+
 [[tweak]]
 id = "animations-off"
-name = "Appearance: all shell animations off"
+name = "All shell animations off"
 group = "Cursor & animations"
 desc = "Windows stops animating minimize, maximize and restore, taskbar buttons no longer slide or fade, and hovering the taskbar no longer previews windows (Aero Peek). Menus and windows still open, just without motion."
 needs = "logoff"
+conflicts = ["visual-effects-performance"]
 preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Control Panel\Desktop\WindowMetrics'
+name = "MinAnimate"
+regtype = "sz"
+apply = '0'
+reset = '1'
 
 [[tweak.action]]
 type = "registry"
@@ -480,7 +656,7 @@ os = "10"
 path = 'HKCU\Control Panel\Desktop'
 name = "UserPreferencesMask"
 regtype = "binary"
-apply = [144, 18, 3, 128, 16, 0, 0, 0]
+apply = [144, 18, 7, 128, 16, 0, 0, 0]
 reset = [158, 62, 7, 128, 18, 0, 0, 0]
 
 [[tweak.action]]
@@ -489,17 +665,33 @@ os = "11"
 path = 'HKCU\Control Panel\Desktop'
 name = "UserPreferencesMask"
 regtype = "binary"
-apply = [144, 18, 3, 128, 16, 0, 0, 0]
+apply = [144, 18, 7, 128, 16, 0, 0, 0]
 reset = [158, 30, 7, 128, 18, 0, 0, 0]
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarAnimations"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\DWM'
+name = "EnableAeroPeek"
+regtype = "dword"
+apply = 0
+reset = 1
 
 [[tweak]]
 id = "taskbar-align-left"
-name = "Taskbar: icons aligned left"
+name = "Taskbar icons aligned left"
 group = "Taskbar & Start layout"
-desc = "Taskbar buttons and the Start button line up from the left edge instead of sitting in the center. Windows 11 only."
+desc = "Taskbar buttons and the Start button line up from the left edge instead of sitting in the centre. Windows 11 only."
 needs = "explorer"
-preset = "manual"
 os = "11"
+preset = "manual"
 
 [[tweak.action]]
 type = "registry"
@@ -511,23 +703,16 @@ reset = { delete = true }
 
 [[tweak]]
 id = "taskbar-search-box"
-name = "Taskbar: hide search box"
+name = "Taskbar search box hidden"
 group = "Taskbar & Start layout"
-desc = "Removes the search box and magnifier from the taskbar so app buttons get the space; Win+S still opens Windows search. On Windows 11 the taskbar search setting then turns grey."
+desc = "Removes the search box from the taskbar so app buttons get the space. On Windows 11 24H2 and later the taskbar search setting then turns grey; Win+S and the Start menu still open search."
 needs = "explorer"
-preset = "manual"
 conflicts = ["taskbar-search-icon"]
+preset = "manual"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "ConfigureSearchOnTaskbarMode"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
+build = "26100"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
 name = "SearchOnTaskbarMode"
 regtype = "dword"
@@ -536,6 +721,7 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+os = "10"
 path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Search'
 name = "SearchboxTaskbarMode"
 regtype = "dword"
@@ -543,20 +729,86 @@ apply = 0
 reset = 2
 
 [[tweak]]
-id = "mouse"
-name = "Input: mouse speed 7, acceleration off"
-group = "Input"
-desc = "Lowers pointer speed a few steps and turns off Enhance pointer precision, so the cursor travels the same distance however fast you move the mouse. Applies at the next sign-in."
-needs = "logoff"
+id = "taskbar-never-combine"
+name = "Taskbar buttons never combined"
+group = "Taskbar & Start layout"
+desc = "Every window gets its own taskbar button with its title next to the icon instead of being grouped behind one button per app. Works on Windows 10 and on Windows 11 22H2 with the 2023 update or later."
+needs = "explorer"
 preset = "manual"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKCU\Control Panel\Mouse'
-name = "MouseSensitivity"
-regtype = "sz"
-apply = "7"
-reset = "10"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarGlomLevel"
+regtype = "dword"
+apply = 2
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "MMTaskbarGlomLevel"
+regtype = "dword"
+apply = 2
+reset = { delete = true }
+
+[[tweak]]
+id = "clock-seconds"
+name = "Seconds in the tray clock"
+group = "Taskbar & Start layout"
+desc = "The clock in the taskbar corner shows hours, minutes and seconds instead of hours and minutes. It stays wider to fit the extra digits."
+needs = "explorer"
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowSecondsInSystemClock"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "start-allapps-view"
+name = "All apps as a grid"
+group = "Taskbar & Start layout"
+desc = "The All apps list in the Start menu opens as a grid of icons instead of grouped categories. Only the newest Windows 11 Start menu has this layout."
+needs = "explorer"
+build = "26100.7019"
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Start'
+name = "AllAppsViewMode"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "start-category-view-off"
+name = "No category view in Start"
+group = "Taskbar & Start layout"
+desc = "Removes the grouped category view from the Start menu's All apps list, so it always lists apps in a flat grid. Only the newest Windows 11 Start menu has this layout, and the option disappears from its menu."
+needs = "explorer"
+build = "26100.7019"
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "HideCategoryView"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "mouse"
+name = "Mouse acceleration off"
+group = "Input"
+desc = "Turns off Enhance pointer precision, so the cursor travels the same distance however fast you move the mouse. Pointer speed itself is not changed. Applies at the next sign-in."
+needs = "logoff"
+preset = "manual"
 
 [[tweak.action]]
 type = "registry"
@@ -582,19 +834,11 @@ regtype = "sz"
 apply = "0"
 reset = "10"
 
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Control Panel\Mouse'
-name = "MouseTrails"
-regtype = "sz"
-apply = "0"
-reset = "0"
-
 [[tweak]]
 id = "keyboard"
-name = "Input: keyboard repeat at GUI floor"
+name = "Shortest key repeat delay"
 group = "Input"
-desc = "Holding a key starts repeating almost immediately instead of after the default delay; the repeat rate stays at the fastest setting. Applies at the next sign-in."
+desc = "Holding a key starts repeating almost immediately instead of after the default delay. The repeat rate stays as it is. Applies at the next sign-in."
 needs = "logoff"
 preset = "manual"
 
@@ -606,19 +850,11 @@ regtype = "sz"
 apply = "0"
 reset = "1"
 
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Control Panel\Keyboard'
-name = "KeyboardSpeed"
-regtype = "sz"
-apply = "31"
-reset = "31"
-
 [[tweak]]
 id = "numlock-at-boot"
-name = "Sign-in: NumLock on at boot screen"
+name = "NumLock on at the sign-in screen"
 group = "Input"
-desc = "NumLock is already on at the sign-in screen and stays on after logging in, so the numeric keypad types digits without pressing the key. Takes effect after a reboot."
+desc = "NumLock is already on at the sign-in screen, so the numeric keypad types digits without pressing the key. Takes effect after a reboot and stays on until someone turns NumLock off."
 needs = "reboot"
 preset = "manual"
 
@@ -632,9 +868,9 @@ reset = "2147483648"
 
 [[tweak]]
 id = "clipboard-history"
-name = "Input: clipboard history on"
+name = "Clipboard history on"
 group = "Clipboard"
-desc = "Turns on clipboard history, so Win+V lists the last items you copied and lets you paste any of them again. Copied passwords and other sensitive text stay in that list on the PC until you clear it."
+desc = "Turns on clipboard history, so Win+V lists what you copied lately and lets you paste it again. Anything you copy, including passwords, stays in that list on this PC until you clear it."
 preset = "manual"
 
 [[tweak.action]]
@@ -651,4 +887,58 @@ path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
 name = "AllowClipboardHistory"
 regtype = "dword"
 apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "explorer-hidden-files"
+name = "Hidden and system files shown"
+group = "Explorer & windows"
+desc = "File Explorer shows hidden files and protected operating-system files such as desktop.ini. System folders become visible, so deleting the wrong file can break Windows."
+needs = "explorer"
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Hidden"
+regtype = "dword"
+apply = 1
+reset = 2
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowSuperHidden"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak]]
+id = "snap-windows-off"
+name = "Window snapping off"
+group = "Explorer & windows"
+desc = "Dragging a window to a screen edge no longer snaps it to half or a quarter of the screen. The Snap Layouts menu on the maximise button keeps working."
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Control Panel\Desktop'
+name = "WindowArrangementActive"
+regtype = "sz"
+apply = "0"
+reset = "1"
+
+[[tweak]]
+id = "notifications-toasts-off"
+name = "Toast notifications off"
+group = "Notifications"
+desc = "No app shows pop-up notifications in the corner of the screen anymore, including Windows Security and Defender alerts. The notification panel itself still opens with Win+N."
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications'
+name = "ToastEnabled"
+regtype = "dword"
+apply = 0
 reset = { delete = true }
