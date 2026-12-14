@@ -9,6 +9,8 @@ mod schema;
 mod select;
 mod sys;
 mod tui;
+#[cfg(test)]
+mod validate;
 mod winget;
 
 use std::io::{self, BufRead, Write};
@@ -32,12 +34,12 @@ usage:
 
 specs:
   <tweak-id>       act on one tweak
-  <pack-id>:all    act on every tweak of one pack (oneway packs included)
-  all              act on every tweak of every pack
+  <pack-id>:all    act on every tweak of one category
+  all              act on every tweak of every category
 
 options:
-  --select <spec>...  tweaks and packs to act on; repeatable
-  --preset <tier>     min | std | max; adds every matching non-oneway tweak
+  --select <spec>...  tweaks and categories to act on; repeatable
+  --preset <tier>     min | std | max; adds every matching tweak (oneway included)
   --apply             apply the selection
   --reset             reset the selection to Windows defaults
   --yes               skip confirmation
@@ -236,6 +238,11 @@ fn resolve_selection(packs: &[Pack], cli: &Cli) -> Result<Selection, String> {
     if let Some(tier) = cli.preset {
         selection.apply_preset(packs, tier, false);
     }
+    if let Some((first, second)) = select::selected_conflicts(packs, &selection).first() {
+        return Err(format!(
+            "'{first}' and '{second}' conflict; select one of them"
+        ));
+    }
     return Ok(selection);
 }
 
@@ -298,11 +305,10 @@ fn execute(packs: &[Pack], selection: &Selection, cli: &Cli) -> ExitCode {
 
 fn selection_hits_oneway(packs: &[Pack], selection: &Selection) -> bool {
     for pack in packs {
-        if !pack.meta.oneway() {
-            continue;
-        }
-        if pack.tweak.iter().any(|tweak| selection.contains(&tweak.id)) {
-            return true;
+        for tweak in &pack.tweak {
+            if tweak.oneway() && selection.contains(&tweak.id) {
+                return true;
+            }
         }
     }
     return false;
@@ -316,12 +322,7 @@ fn cmd_list() -> ExitCode {
         return ExitCode::FAILURE;
     }
     for pack in &packs {
-        let oneway = pack.meta.oneway();
-        if oneway {
-            println!("# {}  {}  [oneway]", pack.meta.id, pack.meta.title);
-        } else {
-            println!("# {}  {}", pack.meta.id, pack.meta.title);
-        }
+        println!("# {}  {}", pack.meta.id, pack.meta.title);
         for (tweak, status) in engine::tweak_statuses(pack) {
             let letter = match status {
                 Status::Applied | Status::Neutral => 'A',
@@ -330,16 +331,11 @@ fn cmd_list() -> ExitCode {
                 Status::Unknown => 'U',
                 Status::Absent => 'X',
             };
-            let preset = if oneway {
-                String::from("-")
-            } else {
-                match tweak.preset {
-                    Some(Preset::Min) => String::from("min"),
-                    Some(Preset::Std) => String::from("std"),
-                    Some(Preset::Max) => String::from("max"),
-                    Some(Preset::Manual) => String::from("manual"),
-                    None => String::from("-"),
-                }
+            let preset = match tweak.preset {
+                Preset::Min => "min",
+                Preset::Std => "std",
+                Preset::Max => "max",
+                Preset::Manual => "manual",
             };
             println!("  [{letter}] {preset}  {}  {}", tweak.id, tweak.name);
         }

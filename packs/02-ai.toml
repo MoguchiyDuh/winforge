@@ -1,0 +1,338 @@
+meta = { id = "ai", title = "AI & Copilot", description = "Recall and AI inbox apps off, Copilot blocked from installing, the AI service disabled and the Copilot apps removed in max" }
+
+[[tweak]]
+id = "ai-recall-off"
+name = "AI: Recall and Click to Do off"
+group = "Recall"
+desc = "Turns off Recall so Windows stops saving screenshots of your screen and deletes the snapshots it has already saved. Also turns off Click to Do, the Copilot agent in Settings and Copilot agent connectors. Needs Windows 11 24H2 with a mid-2025 update or later; older builds ignore it."
+needs = "reboot"
+preset = "min"
+os = "11"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableAIDataAnalysis"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "AllowRecallEnablement"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableClickToDo"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableAIDataAnalysis"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableSettingsAgent"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableAgentConnectors"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableAgentWorkspaces"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableRemoteAgentConnectors"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\Shell\ClickToDo'
+name = "DisableClickToDo"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\SettingSync\WindowsSettingHandlers'
+name = "A9HomeContentEnabled"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$name = 'winforge-ai-tasks'
+$cmd = "Get-ScheduledTask -TaskPath '*WindowsAI*' -ErrorAction SilentlyContinue | Disable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null; Get-ScheduledTask -TaskName '*Office Actions Server*' -ErrorAction SilentlyContinue | Disable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null"
+$enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc"
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Force | Out-Null
+Start-ScheduledTask -TaskName $name
+$deadline = (Get-Date).AddSeconds(60)
+while ((Get-ScheduledTask -TaskName $name).State -eq 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+Unregister-ScheduledTask -TaskName $name -Confirm:$false
+exit 0
+'''
+reset = '''
+$name = 'winforge-ai-tasks'
+$cmd = "Get-ScheduledTask -TaskPath '*WindowsAI*' -ErrorAction SilentlyContinue | Enable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null; Get-ScheduledTask -TaskName '*Office Actions Server*' -ErrorAction SilentlyContinue | Enable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null"
+$enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc"
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Force | Out-Null
+Start-ScheduledTask -TaskName $name
+$deadline = (Get-Date).AddSeconds(60)
+while ((Get-ScheduledTask -TaskName $name).State -eq 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+Unregister-ScheduledTask -TaskName $name -Confirm:$false
+exit 0
+'''
+check = '''
+$t = @(Get-ScheduledTask -TaskPath '*WindowsAI*' -ErrorAction SilentlyContinue) + @(Get-ScheduledTask -TaskName '*Office Actions Server*' -ErrorAction SilentlyContinue)
+if ($t | Where-Object { $_.State -ne 'Disabled' }) { exit 1 }
+exit 0
+'''
+
+[[tweak]]
+id = "ai-ask-copilot-off"
+name = "AI: Ask Copilot in taskbar search off"
+group = "Copilot"
+desc = "Removes the Ask Copilot entry from the taskbar search box and blocks its context-menu entry. Local search results and the rest of the search menu are unchanged."
+needs = "explorer"
+preset = "min"
+os = "11"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarCompanion"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
+name = "{CB3B0003-8088-4EDE-8769-8B354AB2FF8C}"
+regtype = "sz"
+apply = 'Ask Copilot'
+reset = { delete = true }
+
+[[tweak]]
+id = "copilot-remove-app"
+name = "Appx: Copilot apps"
+group = "Copilot"
+desc = "Removes the Copilot app, the Microsoft Copilot package and the Copilot provider used by Windows AI surfaces. The taskbar Copilot button stops working and the app only comes back through the Store. Cannot be undone."
+preset = "max"
+oneway = true
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.Copilot'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.MicrosoftCopilot'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.Windows.Ai.Copilot.Provider'
+apply = "both"
+
+[[tweak]]
+id = "ai-inbox-apps-off"
+name = "AI: Notepad and Paint AI features off"
+group = "AI in apps"
+desc = "Removes AI features from Notepad and Paint: no Rewrite or Summarize in Notepad, and no Cocreator, Image Creator, generative fill or erase, or background removal in Paint. The rest of both apps works as before."
+preset = "min"
+os = "11"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\WindowsNotepad'
+name = "DisableAIFeatures"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableCocreator"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableGenerativeFill"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableImageCreator"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableGenerativeErase"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableRemoveBackground"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "ai-office-off"
+name = "AI: Office AI training, content safety and connected content off"
+group = "AI in apps"
+desc = "Stops Office apps from using your documents to train Microsoft's AI models and from checking prompts, images and documents against its cloud content-safety service. Office features that send your content to Microsoft for AI help stop working."
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\office\16.0\common\ai\training\general'
+name = "disabletraining"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\office\16.0\common\ai\training\specific\adaptivefloatie'
+name = "disabletrainingofadaptivefloatie"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\office\16.0\common\privacy'
+name = "usercontentdisabled"
+regtype = "dword"
+apply = 2
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\office\16.0\common\ai\contentsafety\general'
+name = "disablecontentsafety"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\office\16.0\common\ai\contentsafety\specific\alternativetext'
+name = "disablecontentsafety"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\office\16.0\common\ai\contentsafety\specific\imagequestionandanswering'
+name = "disablecontentsafety"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\office\16.0\common\ai\contentsafety\specific\promptassistance'
+name = "disablecontentsafety"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\office\16.0\common\ai\contentsafety\specific\rewrite'
+name = "disablecontentsafety"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\office\16.0\common\ai\contentsafety\specific\summarization'
+name = "disablecontentsafety"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\office\16.0\common\ai\contentsafety\specific\summarizationwithreferences'
+name = "disablecontentsafety"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\office\16.0\common\ai\contentsafety\specific\texttotable'
+name = "disablecontentsafety"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "ai-services-off"
+name = "AI: Windows AI service (WSAIFabricSvc) disabled"
+group = "AI service"
+desc = "Stops the Windows AI service that hosts on-device AI features from starting at boot. Apps that rely on it lose those features until the service is started again."
+needs = "reboot"
+preset = "std"
+os = "11"
+
+[[tweak.action]]
+type = "service"
+name = "WSAIFabricSvc"
+apply = "disabled"
+reset = "manual"

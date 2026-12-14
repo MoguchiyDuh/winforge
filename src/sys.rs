@@ -23,7 +23,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
-use crate::schema::Os;
+use crate::schema::{Build, Os};
 
 pub const TIMEOUT_PROBE: Duration = Duration::from_secs(30);
 pub const TIMEOUT_SCRIPT: Duration = Duration::from_secs(900);
@@ -68,6 +68,10 @@ pub fn stdin_is_console() -> bool {
 }
 
 pub fn windows_build() -> Result<u32, String> {
+    return read_current_build().map(|build| build.number);
+}
+
+pub fn read_current_build() -> Result<Build, String> {
     use winreg::RegKey;
     use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE};
     let key = RegKey::predef(HKEY_LOCAL_MACHINE)
@@ -79,10 +83,17 @@ pub fn windows_build() -> Result<u32, String> {
     let raw: String = key
         .get_value("CurrentBuildNumber")
         .map_err(|err| format!("cannot read CurrentBuildNumber: {err}"))?;
-    return raw
+    let number = raw
         .trim()
         .parse::<u32>()
-        .map_err(|err| format!("cannot parse CurrentBuildNumber '{raw}': {err}"));
+        .map_err(|err| format!("cannot parse CurrentBuildNumber '{raw}': {err}"))?;
+    let ubr = key.get_value::<u32, _>("UBR").unwrap_or(0);
+    return Ok(Build { number, ubr });
+}
+
+pub fn current_build() -> Option<Build> {
+    static BUILD: OnceLock<Option<Build>> = OnceLock::new();
+    return *BUILD.get_or_init(|| read_current_build().ok());
 }
 
 pub fn current_os() -> Option<Os> {

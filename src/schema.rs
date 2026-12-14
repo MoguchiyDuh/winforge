@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,13 +14,29 @@ pub struct PackMeta {
     pub id: String,
     pub title: String,
     pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub oneway: Option<bool>,
 }
 
-impl PackMeta {
-    pub fn oneway(&self) -> bool {
-        return self.oneway.unwrap_or(false);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Build {
+    pub number: u32,
+    pub ubr: u32,
+}
+
+impl Build {
+    pub fn parse(raw: &str) -> Option<Build> {
+        let (number, ubr) = match raw.split_once('.') {
+            Some((number, ubr)) => (number, ubr),
+            None => (raw, "0"),
+        };
+        if number.len() != 5 || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        if ubr.is_empty() || !ubr.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let number = number.parse::<u32>().ok()?;
+        let ubr = ubr.parse::<u32>().ok()?;
+        return Some(Build { number, ubr });
     }
 }
 
@@ -29,17 +45,57 @@ impl PackMeta {
 pub struct Tweak {
     pub id: String,
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
+    pub group: String,
     pub desc: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<Needs>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset: Option<Preset>,
+    pub preset: Preset,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
+    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oneway: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub danger: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
     #[serde(default)]
     pub action: Vec<Action>,
+}
+
+impl Tweak {
+    pub fn oneway(&self) -> bool {
+        return self.oneway.unwrap_or(false);
+    }
+
+    pub fn min_build(&self) -> Option<Build> {
+        return self.build.as_deref().and_then(Build::parse);
+    }
+
+    pub fn applies(&self, os: Option<Os>, build: Option<Build>) -> bool {
+        if !os_matches(self.os, os) {
+            return false;
+        }
+        return build_matches(self.min_build(), build);
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum RawBuild {
+    Text(String),
+    Int(i64),
+    Float(f64),
+}
+
+fn de_build<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let raw = Option::<RawBuild>::deserialize(deserializer)?;
+    return Ok(raw.map(|value| match value {
+        RawBuild::Text(text) => text,
+        RawBuild::Int(number) => number.to_string(),
+        RawBuild::Float(number) => format!("{number}"),
+    }));
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +131,6 @@ impl Os {
         return Os::Win10;
     }
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Action {
@@ -98,19 +153,48 @@ impl Action {
             Action::Command(act) => act.os,
         };
     }
+
+    pub fn build(&self) -> Option<Build> {
+        let raw = match self {
+            Action::Registry(act) => act.build.as_deref(),
+            Action::Service(act) => act.build.as_deref(),
+            Action::Task(act) => act.build.as_deref(),
+            Action::Appx(act) => act.build.as_deref(),
+            Action::File(act) => act.build.as_deref(),
+            Action::Command(act) => act.build.as_deref(),
+        };
+        return raw.and_then(Build::parse);
+    }
+
+    pub fn applies(&self, os: Option<Os>, build: Option<Build>) -> bool {
+        if !os_matches(self.os(), os) {
+            return false;
+        }
+        return build_matches(self.build(), build);
+    }
 }
 
-pub fn os_matches(want: Option<Os>, current: Os) -> bool {
+pub fn os_matches(want: Option<Os>, current: Option<Os>) -> bool {
+    let Some(current) = current else {
+        return true;
+    };
     return want.is_none_or(|os| os == current);
 }
 
+pub fn build_matches(want: Option<Build>, current: Option<Build>) -> bool {
+    let (Some(want), Some(current)) = (want, current) else {
+        return true;
+    };
+    return current >= want;
+}
+
 impl Pack {
-    pub fn for_os(mut self, current: Os) -> Option<Pack> {
+    pub fn for_target(mut self, os: Option<Os>, build: Option<Build>) -> Option<Pack> {
         self.tweak.retain_mut(|tweak| {
-            if !os_matches(tweak.os, current) {
+            if !tweak.applies(os, build) {
                 return false;
             }
-            tweak.action.retain(|action| os_matches(action.os(), current));
+            tweak.action.retain(|action| action.applies(os, build));
             return !tweak.action.is_empty();
         });
         if self.tweak.is_empty() {
@@ -149,6 +233,8 @@ pub enum RegType {
 pub struct RegistryAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
+    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
     pub path: String,
     pub name: String,
     pub regtype: RegType,
@@ -173,6 +259,8 @@ pub enum ServiceStart {
 pub struct ServiceAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
+    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
     pub name: String,
     pub apply: ServiceStart,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,6 +279,8 @@ pub enum TaskState {
 pub struct TaskAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
+    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
     pub path: String,
     pub name: String,
     pub apply: TaskState,
@@ -211,6 +301,8 @@ pub enum AppxMode {
 pub struct AppxAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
+    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
     pub pattern: String,
     pub apply: AppxMode,
 }
@@ -220,6 +312,8 @@ pub struct AppxAction {
 pub struct FileAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
+    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
     pub from: String,
     pub to: String,
 }
@@ -229,6 +323,8 @@ pub struct FileAction {
 pub struct CommandAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
+    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
     pub apply: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<String>,
@@ -276,4 +372,242 @@ pub struct App {
     pub source: Option<AppSource>,
     #[serde(default, rename = "override", skip_serializing_if = "Option::is_none")]
     pub override_: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PACK: &str = r#"
+meta = { id = "privacy", title = "Privacy", description = "privacy" }
+
+[[tweak]]
+id = "every-os"
+name = "Every os"
+group = "Diagnostic data"
+desc = "Applies on both systems."
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Test'
+name = "Ten"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKLM\SOFTWARE\Test'
+name = "Eleven"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak]]
+id = "newer-build"
+name = "Newer build"
+group = "Diagnostic data"
+desc = "Needs a newer build."
+preset = "min"
+build = "26100.3915"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "Gated"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak]]
+id = "only-10"
+name = "Only 10"
+group = "Diagnostic data"
+desc = "Windows 10 only."
+preset = "manual"
+os = "10"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "TenOnly"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak]]
+id = "action-gate"
+name = "Action gate"
+group = "Diagnostic data"
+desc = "One action gated."
+preset = "max"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "Free"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak.action]]
+type = "registry"
+build = "26100.5000"
+path = 'HKLM\SOFTWARE\Test'
+name = "Later"
+regtype = "dword"
+apply = 1
+reset = 0
+"#;
+
+    fn pack() -> Pack {
+        return toml::from_str::<Pack>(PACK).expect("test pack must parse");
+    }
+
+    fn ids(pack: &Pack) -> Vec<String> {
+        return pack.tweak.iter().map(|tweak| tweak.id.clone()).collect();
+    }
+
+    fn action_names(pack: &Pack, id: &str) -> Vec<String> {
+        let tweak = pack.tweak.iter().find(|tweak| tweak.id == id).unwrap();
+        return tweak
+            .action
+            .iter()
+            .map(|action| match action {
+                Action::Registry(act) => act.name.clone(),
+                _ => String::from("?"),
+            })
+            .collect();
+    }
+
+    #[test]
+    fn build_parse() {
+        assert_eq!(Build::parse("26100"), Some(Build { number: 26100, ubr: 0 }));
+        assert_eq!(
+            Build::parse("26100.3915"),
+            Some(Build {
+                number: 26100,
+                ubr: 3915
+            })
+        );
+        assert_eq!(
+            Build::parse("17763.1"),
+            Some(Build { number: 17763, ubr: 1 })
+        );
+        for raw in ["", "2610", "261000", "26100.", "26100.x", " 26100", "26100.39.15", "-2610"] {
+            assert_eq!(Build::parse(raw), None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn build_compare() {
+        let newer = Build::parse("26100.3915").unwrap();
+        let current = Build::parse("26100.3915").unwrap();
+        assert_eq!(current, newer);
+        assert!(current >= newer);
+        assert!(Build::parse("26100.4000").unwrap() > newer);
+        assert!(Build::parse("26100").unwrap() < newer);
+        assert!(Build::parse("26120").unwrap() > newer);
+    }
+
+    #[test]
+    fn no_target_keeps_everything() {
+        let pack = pack().for_target(None, None).unwrap();
+        assert_eq!(ids(&pack).len(), 4);
+        assert_eq!(action_names(&pack, "every-os").len(), 2);
+        assert_eq!(action_names(&pack, "action-gate").len(), 2);
+    }
+
+    #[test]
+    fn os_filtering() {
+        let win11 = pack().for_target(Some(Os::Win11), None).unwrap();
+        assert_eq!(
+            ids(&win11),
+            vec!["every-os", "newer-build", "action-gate"]
+        );
+        assert_eq!(action_names(&win11, "every-os"), vec!["Eleven"]);
+        let win10 = pack().for_target(Some(Os::Win10), None).unwrap();
+        assert_eq!(
+            ids(&win10),
+            vec!["every-os", "newer-build", "only-10", "action-gate"]
+        );
+        assert_eq!(action_names(&win10, "every-os"), vec!["Ten"]);
+    }
+
+    #[test]
+    fn build_filtering() {
+        let current = Build::parse("26100.1000").unwrap();
+        let pack = pack().for_target(Some(Os::Win11), Some(current)).unwrap();
+        assert_eq!(ids(&pack), vec!["every-os", "action-gate"]);
+        assert_eq!(action_names(&pack, "action-gate"), vec!["Free"]);
+    }
+
+    #[test]
+    fn build_filtering_at_threshold() {
+        let current = Build::parse("26100.3915").unwrap();
+        let at_threshold = pack().for_target(Some(Os::Win11), Some(current)).unwrap();
+        assert_eq!(
+            ids(&at_threshold),
+            vec!["every-os", "newer-build", "action-gate"]
+        );
+        let later = Build::parse("26100.5000").unwrap();
+        let after = pack().for_target(Some(Os::Win11), Some(later)).unwrap();
+        assert_eq!(action_names(&after, "action-gate"), vec!["Free", "Later"]);
+    }
+
+    #[test]
+    fn empty_pack_is_dropped() {
+        let empty = r#"
+meta = { id = "privacy", title = "Privacy", description = "privacy" }
+
+[[tweak]]
+id = "only-10"
+name = "Only 10"
+group = "Diagnostic data"
+desc = "Windows 10 only."
+preset = "manual"
+os = "10"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "TenOnly"
+regtype = "dword"
+apply = 1
+reset = 0
+"#;
+        let pack = toml::from_str::<Pack>(empty).unwrap();
+        assert!(pack.for_target(Some(Os::Win11), None).is_none());
+    }
+
+    #[test]
+    fn tweak_flags() {
+        let text = r#"
+meta = { id = "apps", title = "Apps", description = "apps" }
+
+[[tweak]]
+id = "edge-uninstall"
+name = "Edge uninstall"
+group = "Edge updates & removal"
+desc = "Removes Edge."
+preset = "max"
+oneway = true
+danger = true
+conflicts = ["edge-registration"]
+
+[[tweak.action]]
+type = "command"
+apply = "setup.exe --uninstall"
+check = "exit 1"
+"#;
+        let pack = toml::from_str::<Pack>(text).unwrap();
+        let tweak = &pack.tweak[0];
+        assert!(tweak.oneway());
+        assert_eq!(tweak.danger, Some(true));
+        assert_eq!(tweak.conflicts, vec!["edge-registration"]);
+        assert_eq!(tweak.min_build(), None);
+    }
 }
