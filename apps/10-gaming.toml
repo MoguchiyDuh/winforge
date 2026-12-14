@@ -14,3 +14,8 @@ id = "MoonlightGameStreamingProject.Moonlight"
 name = "Vortex"
 desc = "Mod manager for Nexus Mods game mods"
 id = "NexusMods.Vortex"
+[[app]]
+name = "Sunshine"
+desc = "Game streaming host for Moonlight clients"
+id = "LizardByte.Sunshine"
+
