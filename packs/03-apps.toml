@@ -288,8 +288,9 @@ if (-not $uninstall) {
 }
 if (-not $uninstall) { Write-Host 'Microsoft Edge is not installed'; exit 3 }
 try {
-  New-Item -Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdateDev' -Force -ErrorAction Stop | Out-Null
-  New-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdateDev' -Name AllowUninstall -Value '' -PropertyType String -Force -ErrorAction Stop | Out-Null
+  $dev = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdateDev'
+  if (-not (Test-Path -LiteralPath $dev)) { New-Item -Path $dev -ErrorAction Stop | Out-Null }
+  New-ItemProperty -Path $dev -Name AllowUninstall -Value '' -PropertyType String -Force -ErrorAction Stop | Out-Null
 } catch {
   Write-Host "cannot enable the Edge uninstaller: $($_.Exception.Message)"
   exit 1
@@ -299,8 +300,7 @@ New-Item -Path $stub -ItemType Directory -Force -ErrorAction SilentlyContinue | 
 New-Item -Path (Join-Path $stub 'MicrosoftEdge.exe') -ItemType File -Force -ErrorAction SilentlyContinue | Out-Null
 $code = (Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ' + $uninstall + ' --force-uninstall') -WindowStyle Hidden -Wait -PassThru).ExitCode
 if ($code -ne 0) {
-  Write-Host "the Edge uninstaller exited with code $code"
-  exit 1
+  Write-Host "the Edge uninstaller exited with code $code; checking the installed state"
 }
 foreach ($link in @(
   (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk'),
@@ -319,12 +319,26 @@ foreach ($run in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKCU:
     $props.PSObject.Properties | Where-Object { $_.Name -like 'MicrosoftEdgeAutoLaunch_*' -or $_.Name -eq 'Microsoft Edge Update' } | ForEach-Object { Remove-ItemProperty -Path $run -Name $_.Name -ErrorAction SilentlyContinue }
   }
 }
+$exes = @(
+  (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+  (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'),
+  (Join-Path $env:LocalAppData 'Microsoft\Edge\Application\msedge.exe')
+)
+$left = @($exes | Where-Object { Test-Path -LiteralPath $_ })
+if ((Test-Path -LiteralPath $key) -or $left.Count -gt 0) {
+  Write-Host "Microsoft Edge is still installed: $($left -join ', ')"
+  exit 1
+}
 exit 0
 '''
 check = '''
 $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge'
-$exe = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
-if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $exe)) { exit 1 }
+$exes = @(
+  (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+  (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'),
+  (Join-Path $env:LocalAppData 'Microsoft\Edge\Application\msedge.exe')
+)
+if ((Test-Path -LiteralPath $key) -or @($exes | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) { exit 1 }
 exit 0
 '''
 
@@ -437,7 +451,13 @@ if ($kfm) {
   exit 1
 }
 $folder = Test-Path -LiteralPath $od -PathType Container
-if ($folder -and @(Get-ChildItem -LiteralPath $od -Force -ErrorAction SilentlyContinue).Count -gt 0) {
+$left = @()
+if ($folder) {
+  $left = @(Get-ChildItem -LiteralPath $od -Force -ErrorAction SilentlyContinue | Where-Object {
+    $_.Name -ne 'desktop.ini' -and -not (($_.Attributes -band [IO.FileAttributes]::Hidden) -and ($_.Attributes -band [IO.FileAttributes]::System))
+  })
+}
+if ($folder -and $left.Count -gt 0) {
   Write-Host "The OneDrive folder is not empty: $od. Move its contents out before removing the client."
   exit 1
 }

@@ -229,7 +229,7 @@ exit 0
 '''
 reset = '''
 foreach ($p in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{0DB7E03F-FC29-4DC6-9020-FF41B59E513A}', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{0DB7E03F-FC29-4DC6-9020-FF41B59E513A}')) {
-    New-Item -Path $p -Force -ErrorAction SilentlyContinue | Out-Null
+    if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -ErrorAction SilentlyContinue | Out-Null }
 }
 exit 0
 '''
@@ -256,8 +256,9 @@ apply = '''
 foreach ($p in @('HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags', 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\BagMRU')) {
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
 }
-New-Item -Path 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell' -Force | Out-Null
-New-ItemProperty -LiteralPath 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell' -Name FolderType -Value NotSpecified -PropertyType String -Force | Out-Null
+$dst = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell'
+if (-not (Test-Path -LiteralPath $dst)) { New-Item -Path $dst | Out-Null }
+New-ItemProperty -LiteralPath $dst -Name FolderType -Value NotSpecified -PropertyType String -Force | Out-Null
 exit 0
 '''
 check = '''
@@ -322,7 +323,7 @@ os = "11"
 type = "command"
 apply = '''
 foreach ($k in @('HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}', 'HKCU:\Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}')) {
-    New-Item -Path "$k\InprocServer32" -Force | Out-Null
+    if (-not (Test-Path -LiteralPath "$k\InprocServer32")) { New-Item -Path "$k\InprocServer32" | Out-Null }
     Set-ItemProperty -LiteralPath "$k\InprocServer32" -Name '(default)' -Value ''
     New-ItemProperty -LiteralPath $k -Name 'WinforgeClassicMenu' -Value 1 -PropertyType DWord -Force | Out-Null
 }
@@ -472,31 +473,31 @@ exit 0
 '''
 reset = '''
 $zip = 'HKLM:\SOFTWARE\Classes\.zip\CompressedFolder\ShellNew'
-New-Item -Path $zip -Force -ErrorAction SilentlyContinue | Out-Null
+if (-not (Test-Path -LiteralPath $zip)) { New-Item -Path $zip -ErrorAction SilentlyContinue | Out-Null }
 New-ItemProperty -LiteralPath $zip -Name 'Data' -Value ([byte[]](0x50, 0x4B, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)) -PropertyType Binary -Force -ErrorAction SilentlyContinue | Out-Null
 New-ItemProperty -LiteralPath $zip -Name 'ItemName' -Value '@%SystemRoot%\system32\zipfldr.dll,-10194' -PropertyType ExpandString -Force -ErrorAction SilentlyContinue | Out-Null
 $con = 'HKLM:\SOFTWARE\Classes\.contact\ShellNew'
-New-Item -Path $con -Force -ErrorAction SilentlyContinue | Out-Null
+if (-not (Test-Path -LiteralPath $con)) { New-Item -Path $con -ErrorAction SilentlyContinue | Out-Null }
 New-ItemProperty -LiteralPath $con -Name 'command' -Value '"%programFiles%\Windows Mail\Wab.exe" /CreateContact "%1"' -PropertyType ExpandString -Force -ErrorAction SilentlyContinue | Out-Null
 New-ItemProperty -LiteralPath $con -Name 'iconpath' -Value '%ProgramFiles%\Windows Mail\wab.exe,1' -PropertyType ExpandString -Force -ErrorAction SilentlyContinue | Out-Null
 New-ItemProperty -LiteralPath $con -Name 'MenuText' -Value '@%CommonProgramFiles%\system\wab32res.dll,-10203' -PropertyType ExpandString -Force -ErrorAction SilentlyContinue | Out-Null
 $lib = 'HKLM:\SOFTWARE\Classes\.library-ms\ShellNew'
-New-Item -Path $lib -Force -ErrorAction SilentlyContinue | Out-Null
+if (-not (Test-Path -LiteralPath $lib)) { New-Item -Path $lib -ErrorAction SilentlyContinue | Out-Null }
 New-ItemProperty -LiteralPath $lib -Name 'Handler' -Value '{c7ca6167-2f46-4c4c-98b2-c92591368971}' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
 New-ItemProperty -LiteralPath $lib -Name 'IconPath' -Value '%SystemRoot%\System32\imageres.dll,-1001' -PropertyType ExpandString -Force -ErrorAction SilentlyContinue | Out-Null
 New-ItemProperty -LiteralPath $lib -Name 'NullFile' -Value '' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
-New-Item -Path "$lib\Config" -Force -ErrorAction SilentlyContinue | Out-Null
+if (-not (Test-Path -LiteralPath "$lib\Config")) { New-Item -Path "$lib\Config" -ErrorAction SilentlyContinue | Out-Null }
 foreach ($n in @('IsFolder', 'IsOptIn', 'NoEmptyFile')) {
     New-ItemProperty -LiteralPath "$lib\Config" -Name $n -Value '' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
 }
 $cb = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
 if (-not $cb -or [int]$cb -lt 22000) {
     $bmp = 'HKLM:\SOFTWARE\Classes\.bmp\ShellNew'
-    New-Item -Path $bmp -Force -ErrorAction SilentlyContinue | Out-Null
+    if (-not (Test-Path -LiteralPath $bmp)) { New-Item -Path $bmp -ErrorAction SilentlyContinue | Out-Null }
     New-ItemProperty -LiteralPath $bmp -Name 'NullFile' -Value '' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
     New-ItemProperty -LiteralPath $bmp -Name 'ItemName' -Value '@C:\Windows\system32\mspaint.exe,-59414' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
     $rtf = 'HKLM:\SOFTWARE\Classes\.rtf\ShellNew'
-    New-Item -Path $rtf -Force -ErrorAction SilentlyContinue | Out-Null
+    if (-not (Test-Path -LiteralPath $rtf)) { New-Item -Path $rtf -ErrorAction SilentlyContinue | Out-Null }
     New-ItemProperty -LiteralPath $rtf -Name 'Data' -Value '{\rtf1}' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
     New-ItemProperty -LiteralPath $rtf -Name 'ItemName' -Value '@C:\Program Files\Windows NT\Accessories\WORDPAD.EXE,-213' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
 }
