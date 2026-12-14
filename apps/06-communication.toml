@@ -2,8 +2,10 @@ meta = { id = "communication", title = "Communication" }
 
 [[app]]
 name = "Discord"
+desc = "Voice, video and text chat for communities"
 id = "Discord.Discord"
 
 [[app]]
 name = "Telegram"
+desc = "Telegram desktop messenger"
 id = "Telegram.TelegramDesktop"

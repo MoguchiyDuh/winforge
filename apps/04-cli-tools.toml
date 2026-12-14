@@ -2,52 +2,65 @@ meta = { id = "cli-tools", title = "CLI tools" }
 
 [[app]]
 name = "ripgrep"
+desc = "Fast recursive grep that respects .gitignore"
 id = "BurntSushi.ripgrep.MSVC"
 
 [[app]]
 name = "fd"
+desc = "Simple and fast alternative to find"
 id = "sharkdp.fd"
 
 [[app]]
 name = "fzf"
+desc = "Fuzzy finder for files, history and any list"
 id = "junegunn.fzf"
 
 [[app]]
 name = "zoxide"
+desc = "Smarter cd that jumps to frequent directories"
 id = "ajeetdsouza.zoxide"
 
 [[app]]
 name = "jq"
+desc = "Command-line JSON processor"
 id = "jqlang.jq"
 
 [[app]]
 name = "bat"
+desc = "cat with syntax highlighting and git markers"
 id = "sharkdp.bat"
 
 [[app]]
 name = "eza"
+desc = "Modern ls replacement with colours and git status"
 id = "eza-community.eza"
 
 [[app]]
 name = "Neovim"
+desc = "Extensible modal text editor based on Vim"
 id = "Neovim.Neovim"
 
 [[app]]
 name = "Zed"
+desc = "GPU-accelerated collaborative code editor"
 id = "ZedIndustries.Zed"
 
 [[app]]
 name = "Everything"
+desc = "Instant file search over NTFS indexes"
 id = "voidtools.Everything"
 
 [[app]]
 name = "7-Zip"
+desc = "Open-source archive manager (7z, zip, rar)"
 id = "7zip.7zip"
 
 [[app]]
 name = "croc"
+desc = "Encrypted file transfer between two computers"
 id = "schollz.croc"
 
 [[app]]
 name = "rclone"
+desc = "Sync files to and from cloud storage providers"
 id = "Rclone.Rclone"

@@ -2,44 +2,55 @@ meta = { id = "media", title = "Media" }
 
 [[app]]
 name = "FFmpeg"
+desc = "Command-line audio and video converter and recorder"
 id = "Gyan.FFmpeg"
 
 [[app]]
 name = "yt-dlp"
+desc = "Download video and audio from YouTube and other sites"
 id = "yt-dlp.yt-dlp"
 
 [[app]]
 name = "qBittorrent"
+desc = "Ad-free BitTorrent client"
 id = "qBittorrent.qBittorrent"
 
 [[app]]
 name = "VLC"
+desc = "Media player that plays almost any format"
 id = "VideoLAN.VLC"
 
 [[app]]
 name = "ShareX"
+desc = "Screenshot, screen recording and file upload tool"
 id = "ShareX.ShareX"
 
 [[app]]
 name = "Ditto"
+desc = "Clipboard manager with history and search"
 id = "Ditto.Ditto"
 
 [[app]]
 name = "qView"
+desc = "Fast and minimal image viewer"
 id = "jurplel.qView"
 
 [[app]]
 name = "OBS Studio"
+desc = "Screen recording and live streaming studio"
 id = "OBSProject.OBSStudio"
 
 [[app]]
 name = "Blender"
+desc = "3D modelling, animation and rendering suite"
 id = "BlenderFoundation.Blender"
 
 [[app]]
 name = "Unity Hub"
+desc = "Launcher and version manager for Unity editors"
 id = "Unity.UnityHub"
 
 [[app]]
 name = "GIMP 3 (+ PhotoGIMP)"
+desc = "Raster image editor, optionally with PhotoGIMP layout"
 id = "GIMP.GIMP.3"
