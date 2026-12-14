@@ -5,6 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 use crate::action::{self, Outcome};
+use crate::elevation::{Elevator, TrustedInstaller};
 use crate::journal::{self, Entry, State};
 use crate::schema::{Action, App, Pack, Tweak, Value};
 use crate::sys;
@@ -283,6 +284,7 @@ pub struct Options {
     pub journal: Option<PathBuf>,
     pub backend: Arc<dyn Backend>,
     pub post: Arc<dyn Post>,
+    pub elevation: Arc<dyn Elevator>,
 }
 
 impl Default for Options {
@@ -292,6 +294,7 @@ impl Default for Options {
             journal: None,
             backend: Arc::new(Real),
             post: Arc::new(NoPost),
+            elevation: Arc::new(TrustedInstaller),
         };
     }
 }
@@ -325,6 +328,7 @@ enum Unit {
         mode: Mode,
         lane: Lane,
         keys: Vec<String>,
+        wait_for: Vec<Target>,
     },
     App {
         job: JobId,
@@ -355,8 +359,11 @@ struct Shared {
     store: Arc<Store>,
     backend: Arc<dyn Backend>,
     post: Arc<dyn Post>,
+    elevation: Arc<dyn Elevator>,
     tx: Sender<Event>,
     locks: Locks,
+    finished: Mutex<BTreeSet<(JobId, Target)>>,
+    finished_cv: Condvar,
 }
 
 pub struct Executor {
@@ -383,8 +390,11 @@ impl Executor {
             store,
             backend: options.backend,
             post: options.post,
+            elevation: options.elevation,
             tx,
             locks: Locks::default(),
+            finished: Mutex::new(BTreeSet::new()),
+            finished_cv: Condvar::new(),
         });
         let mut workers = Vec::new();
         for _ in 0..options.jobs.max(1) {
@@ -424,10 +434,20 @@ impl Executor {
     }
 
     pub fn shutdown(self) -> Result<(), String> {
-        {
+        let dropped: Vec<(JobId, Target)> = {
             let mut state = lock(&self.shared.state);
             state.shutdown = true;
-            state.units.clear();
+            let units = std::mem::take(&mut state.units);
+            units
+                .into_iter()
+                .filter_map(|unit| match unit {
+                    Unit::Tweak { job, target, .. } => Some((job, target)),
+                    Unit::App { .. } => None,
+                })
+                .collect()
+        };
+        for (job, target) in dropped {
+            mark_finished(&self.shared, job, target);
         }
         self.shared.ready.notify_all();
         for worker in self.workers {
@@ -514,6 +534,75 @@ pub fn guard_keys(packs: &[Pack], targets: &[Target]) -> Vec<(Target, Vec<String
         keys.push((*target, held));
     }
     return keys;
+}
+
+pub fn plan_units(
+    packs: &[Pack],
+    targets: &[Target],
+    mode: Mode,
+) -> (Vec<Target>, BTreeMap<Target, Vec<Target>>) {
+    let mut info: BTreeMap<Target, (bool, Vec<String>)> = BTreeMap::new();
+    for target in targets {
+        if let Some(tweak) = find_tweak(packs, *target) {
+            info.insert(*target, (exclusive(tweak), prefixes(tweak)));
+        }
+    }
+    let mut owners: Vec<Target> = Vec::new();
+    let mut guarded: Vec<Target> = Vec::new();
+    for target in targets {
+        match info.get(target) {
+            Some((true, _)) => owners.push(*target),
+            Some((false, _)) => guarded.push(*target),
+            None => {}
+        }
+    }
+    let mut wait_for: BTreeMap<Target, Vec<Target>> = BTreeMap::new();
+    return match mode {
+        Mode::Apply => {
+            for target in &guarded {
+                let Some((_, guarded_prefixes)) = info.get(target) else {
+                    continue;
+                };
+                let waits: Vec<Target> = owners
+                    .iter()
+                    .copied()
+                    .filter(|owner| {
+                        info.get(owner).is_some_and(|(_, owner_prefixes)| {
+                            shares_prefix(owner_prefixes, guarded_prefixes)
+                        })
+                    })
+                    .collect();
+                wait_for.insert(*target, waits);
+            }
+            let mut ordered = owners;
+            ordered.extend(guarded);
+            (ordered, wait_for)
+        }
+        Mode::Reset => {
+            for target in &owners {
+                let Some((_, owner_prefixes)) = info.get(target) else {
+                    continue;
+                };
+                let waits: Vec<Target> = guarded
+                    .iter()
+                    .copied()
+                    .filter(|guarded_target| {
+                        info.get(guarded_target).is_some_and(|(_, guarded_prefixes)| {
+                            shares_prefix(owner_prefixes, guarded_prefixes)
+                        })
+                    })
+                    .collect();
+                wait_for.insert(*target, waits);
+            }
+            let mut ordered = guarded;
+            ordered.extend(owners);
+            (ordered, wait_for)
+        }
+    };
+}
+
+fn shares_prefix(left: &[String], right: &[String]) -> bool {
+    return left.iter().any(|prefix| right.contains(prefix));
 }
 
 fn exclusive(tweak: &Tweak) -> bool {
@@ -667,22 +756,26 @@ fn submit_tweaks(shared: &Shared, mode: Mode, targets: &[Target]) -> JobId {
         .collect();
     let keys: BTreeMap<Target, Vec<String>> =
         guard_keys(&shared.packs, &valid).into_iter().collect();
+    let (ordered, wait_for) = plan_units(&shared.packs, &valid, mode);
     let job = {
         let mut state = lock(&shared.state);
         state.seq += 1;
         let job = state.seq;
         let mut counts = BTreeMap::new();
         for target in &valid {
+            counts.entry(target.pack).or_insert((0, 0, 0));
+        }
+        for target in &ordered {
             let Some(tweak) = find_tweak(&shared.packs, *target) else {
                 continue;
             };
-            counts.entry(target.pack).or_insert((0, 0, 0));
             state.units.push_back(Unit::Tweak {
                 job,
                 target: *target,
                 mode,
                 lane: lane_of(tweak),
                 keys: keys.get(target).cloned().unwrap_or_default(),
+                wait_for: wait_for.get(target).cloned().unwrap_or_default(),
             });
         }
         if !valid.is_empty() {
@@ -813,6 +906,7 @@ fn cancel_job(shared: &Shared, job: JobId) {
     for unit in dropped {
         match unit {
             Unit::Tweak { job, target, .. } => {
+                mark_finished(shared, job, target);
                 send(&shared.tx, Event::TweakCancelled { job, target });
             }
             Unit::App { job, op } => {
@@ -877,8 +971,13 @@ fn worker(shared: &Shared, lane: Lane) {
                 target,
                 mode,
                 keys,
+                wait_for,
                 ..
-            } => run_tweak(shared, job, target, mode, &keys),
+            } => {
+                run_tweak(shared, job, target, mode, &keys, &wait_for);
+                mark_finished(shared, job, target);
+                finish_unit(shared, job);
+            }
             Unit::App { job, op } => run_app(shared, job, op),
         }
     }
@@ -932,14 +1031,46 @@ fn finish_unit(shared: &Shared, job: JobId) {
     }
 }
 
-fn run_tweak(shared: &Shared, job: JobId, target: Target, mode: Mode, keys: &[String]) {
+fn wait_for_owners(shared: &Shared, job: JobId, wait_for: &[Target]) {
+    if wait_for.is_empty() {
+        return;
+    }
+    let mut finished = lock(&shared.finished);
+    loop {
+        if wait_for
+            .iter()
+            .all(|owner| finished.contains(&(job, *owner)))
+        {
+            return;
+        }
+        finished = shared
+            .finished_cv
+            .wait(finished)
+            .unwrap_or_else(|err| err.into_inner());
+    }
+}
+
+fn mark_finished(shared: &Shared, job: JobId, target: Target) {
+    let inserted = lock(&shared.finished).insert((job, target));
+    if inserted {
+        shared.finished_cv.notify_all();
+    }
+}
+
+fn run_tweak(
+    shared: &Shared,
+    job: JobId,
+    target: Target,
+    mode: Mode,
+    keys: &[String],
+    wait_for: &[Target],
+) {
+    wait_for_owners(shared, job, wait_for);
     let _held = shared.locks.hold(keys);
     let Some(pack) = shared.packs.get(target.pack) else {
-        finish_unit(shared, job);
         return;
     };
     let Some(tweak) = pack.tweak.get(target.tweak) else {
-        finish_unit(shared, job);
         return;
     };
     let _tag = sys::tag(&tweak.id);
@@ -1030,7 +1161,6 @@ fn run_tweak(shared: &Shared, job: JobId, target: Target, mode: Mode, keys: &[St
             meta.created.extend(created_keys);
         }
     }
-    finish_unit(shared, job);
 }
 
 fn run_action(
@@ -1040,6 +1170,13 @@ fn run_action(
     action: &Action,
 ) -> (Outcome, Source, Vec<String>) {
     let key = shared.store.key(action);
+    let _guard = match action.elevation() {
+        Some(kind) => match shared.elevation.acquire(kind) {
+            Ok(guard) => Some(guard),
+            Err(err) => return (Outcome::Failed(err), Source::Catalog, Vec::new()),
+        },
+        None => None,
+    };
     return match mode {
         Mode::Apply => {
             if let Some(key) = key.as_deref() {
@@ -1260,9 +1397,10 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use crate::journal::{RegistryState, State};
+    use crate::elevation::{ElevationGuard, Elevator};
     use crate::schema::{
-        AppxAction, AppxMode, CommandAction, PackMeta, Preset, RegType, RegistryAction,
-        RegistryValue, Value,
+        AppxAction, AppxMode, CommandAction, Elevation, PackMeta, Preset, RegType,
+        RegistryAction, RegistryValue, Value,
     };
 
     use super::*;
@@ -1436,7 +1574,16 @@ mod tests {
             regtype: RegType::Dword,
             apply: Value::Val(RegistryValue::U32(1)),
             reset: Some(Value::Val(RegistryValue::U32(0))),
+            elevation: None,
         });
+    }
+
+    fn elevated_registry(path: &str, name: &str) -> Action {
+        let mut action = registry(path, name);
+        if let Action::Registry(act) = &mut action {
+            act.elevation = Some(Elevation::TrustedInstaller);
+        }
+        return action;
     }
 
     fn command(script: &str) -> Action {
@@ -1445,6 +1592,16 @@ mod tests {
             build: None,
             apply: script.to_owned(),
             reset: None,
+            check: String::from("exit 0"),
+        });
+    }
+
+    fn command_with_reset(apply: &str, reset: &str) -> Action {
+        return Action::Command(CommandAction {
+            os: None,
+            build: None,
+            apply: apply.to_owned(),
+            reset: Some(reset.to_owned()),
             check: String::from("exit 0"),
         });
     }
@@ -1532,6 +1689,7 @@ mod tests {
             journal: Some(unique(tag)),
             backend,
             post,
+            ..Options::default()
         };
         return run(packs, targets, mode, options).unwrap();
     }
@@ -1548,6 +1706,7 @@ mod tests {
             journal: Some(unique(tag)),
             backend,
             post,
+            ..Options::default()
         };
         return Executor::start(Arc::new(packs.to_vec()), options).unwrap();
     }
@@ -1930,6 +2089,7 @@ mod tests {
             journal: Some(path.clone()),
             backend: backend.clone(),
             post: Arc::new(NoPost),
+            ..Options::default()
         };
         run(&packs, &targets, Mode::Apply, options()).unwrap();
         run(&packs, &targets, Mode::Apply, options()).unwrap();
@@ -1961,6 +2121,7 @@ mod tests {
             journal: Some(path.clone()),
             backend,
             post: Arc::new(NoPost),
+            ..Options::default()
         };
         run(&packs, &targets, Mode::Apply, options).unwrap();
         let entries = read_journal(&path);
@@ -1991,6 +2152,7 @@ mod tests {
             journal: Some(path.clone()),
             backend: backend.clone(),
             post: Arc::new(NoPost),
+            ..Options::default()
         };
         run(&packs, &targets, Mode::Apply, options()).unwrap();
         let mut lines = Vec::new();
@@ -2053,6 +2215,7 @@ mod tests {
             journal: Some(path.clone()),
             backend: backend.clone(),
             post: Arc::new(NoPost),
+            ..Options::default()
         };
         run(&packs, &targets, Mode::Apply, options()).unwrap();
         assert_eq!(read_journal(&path).len(), 1);
@@ -2097,6 +2260,7 @@ mod tests {
             journal: Some(path.clone()),
             backend: backend.clone(),
             post: Arc::new(NoPost),
+            ..Options::default()
         };
         run(&packs, &targets, Mode::Apply, options()).unwrap();
         assert_eq!(read_journal(&path).len(), 2);
@@ -2134,6 +2298,7 @@ mod tests {
             journal: Some(path.clone()),
             backend: backend.clone(),
             post: Arc::new(NoPost),
+            ..Options::default()
         };
         let executor = Executor::start(Arc::new(packs), options).unwrap();
         let job = executor.submit(Mode::Reset, &targets);
@@ -2165,6 +2330,7 @@ mod tests {
             journal: Some(path.clone()),
             backend: backend.clone(),
             post: post.clone(),
+            ..Options::default()
         };
         let executor = Executor::start(Arc::new(packs.clone()), options()).unwrap();
         for _ in 0..2 {
@@ -2206,6 +2372,7 @@ mod tests {
             journal: Some(path.clone()),
             backend,
             post: post.clone(),
+            ..Options::default()
         };
         let executor = Executor::start(Arc::new(packs), options).unwrap();
         let job = executor.submit(Mode::Reset, &targets);
@@ -2236,6 +2403,7 @@ mod tests {
             journal: Some(path.clone()),
             backend,
             post: Arc::new(NoPost),
+            ..Options::default()
         };
         let error = run(&packs, &targets, Mode::Apply, options).unwrap_err();
         assert!(error.contains("corrupt"), "{error}");
@@ -2314,6 +2482,512 @@ mod tests {
         assert!(script_prefixes("Get-Process explorer").is_empty());
     }
 
+    #[derive(Default)]
+    struct ElevationCounts {
+        acquired: AtomicUsize,
+        released: AtomicUsize,
+        active: AtomicUsize,
+        fail: AtomicBool,
+    }
+
+    struct FakeElevator {
+        counts: Arc<ElevationCounts>,
+    }
+
+    struct FakeElevationGuard {
+        counts: Arc<ElevationCounts>,
+    }
+
+    impl ElevationGuard for FakeElevationGuard {}
+
+    impl Drop for FakeElevationGuard {
+        fn drop(&mut self) {
+            self.counts.released.fetch_add(1, Ordering::SeqCst);
+            self.counts.active.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    impl Elevator for FakeElevator {
+        fn acquire(&self, _kind: Elevation) -> Result<Box<dyn ElevationGuard>, String> {
+            self.counts.acquired.fetch_add(1, Ordering::SeqCst);
+            if self.counts.fail.load(Ordering::SeqCst) {
+                return Err(String::from("no TrustedInstaller"));
+            }
+            self.counts.active.fetch_add(1, Ordering::SeqCst);
+            return Ok(Box::new(FakeElevationGuard {
+                counts: Arc::clone(&self.counts),
+            }));
+        }
+    }
+
+    struct ProbeBackend {
+        counts: Arc<ElevationCounts>,
+        capture_active: Mutex<usize>,
+        apply_active: Mutex<usize>,
+        reset_active: Mutex<usize>,
+        captures: AtomicUsize,
+        applies: AtomicUsize,
+        resets: AtomicUsize,
+        fail_capture: bool,
+        fail_apply: bool,
+        fail_reset: bool,
+    }
+
+    impl ProbeBackend {
+        fn new(
+            counts: Arc<ElevationCounts>,
+            fail_capture: bool,
+            fail_apply: bool,
+            fail_reset: bool,
+        ) -> ProbeBackend {
+            return ProbeBackend {
+                counts,
+                capture_active: Mutex::new(0),
+                apply_active: Mutex::new(0),
+                reset_active: Mutex::new(0),
+                captures: AtomicUsize::new(0),
+                applies: AtomicUsize::new(0),
+                resets: AtomicUsize::new(0),
+                fail_capture,
+                fail_apply,
+                fail_reset,
+            };
+        }
+
+        fn active(&self) -> usize {
+            return self.counts.active.load(Ordering::SeqCst);
+        }
+    }
+
+    impl Backend for ProbeBackend {
+        fn capture(&self, _action: &Action) -> Result<Option<State>, String> {
+            self.captures.fetch_add(1, Ordering::SeqCst);
+            *lock(&self.capture_active) = self.active();
+            if self.fail_capture {
+                return Err(String::from("capture denied"));
+            }
+            return Ok(Some(State::Registry(RegistryState::Absent {
+                key_existed: true,
+                created: Vec::new(),
+            })));
+        }
+
+        fn ensure_target(&self, _action: &Action) -> Result<Option<Vec<String>>, String> {
+            return Ok(None);
+        }
+
+        fn apply(&self, _action: &Action) -> Outcome {
+            self.applies.fetch_add(1, Ordering::SeqCst);
+            *lock(&self.apply_active) = self.active();
+            if self.fail_apply {
+                return Outcome::Failed(String::from("boom"));
+            }
+            return Outcome::Done;
+        }
+
+        fn reset(&self, _action: &Action) -> Outcome {
+            self.resets.fetch_add(1, Ordering::SeqCst);
+            *lock(&self.reset_active) = self.active();
+            if self.fail_reset {
+                return Outcome::Failed(String::from("reset boom"));
+            }
+            return Outcome::Done;
+        }
+
+        fn restore(&self, _action: &Action, _state: &State) -> Option<Outcome> {
+            return Some(Outcome::Done);
+        }
+
+        fn sweep_created(&self, _paths: &[String]) -> Vec<String> {
+            return Vec::new();
+        }
+    }
+
+    fn probe_options(
+        tag: &str,
+        counts: Arc<ElevationCounts>,
+        backend: Arc<dyn Backend>,
+    ) -> (Options, PathBuf) {
+        let path = unique(tag);
+        let options = Options {
+            jobs: 1,
+            journal: Some(path.clone()),
+            backend,
+            post: Arc::new(NoPost),
+            elevation: Arc::new(FakeElevator {
+                counts: Arc::clone(&counts),
+            }),
+        };
+        return (options, path);
+    }
+
+    #[test]
+    fn elevation_guard_wraps_capture_and_reverts_after_failure() {
+        let counts = Arc::new(ElevationCounts::default());
+        let backend = Arc::new(ProbeBackend::new(Arc::clone(&counts), false, true, false));
+        let packs = vec![pack(
+            "p",
+            vec![tweak(
+                "t",
+                vec![elevated_registry(r"HKCU\Software\winforge-test\elevated", "V")],
+            )],
+        )];
+        let targets = targets_of(&packs);
+        let (options, path) = probe_options(
+            "elev-guard",
+            Arc::clone(&counts),
+            backend.clone() as Arc<dyn Backend>,
+        );
+        let run = run(&packs, &targets, Mode::Apply, options).unwrap();
+        let report = run.summary.report();
+        assert_eq!(report.failed, 1);
+        assert!(report.failures[0].contains("boom"), "{:?}", report.failures);
+        assert_eq!(counts.acquired.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.released.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.active.load(Ordering::SeqCst), 0);
+        assert_eq!(backend.captures.load(Ordering::SeqCst), 1);
+        assert_eq!(backend.applies.load(Ordering::SeqCst), 1);
+        assert_eq!(*lock(&backend.capture_active), 1);
+        assert_eq!(*lock(&backend.apply_active), 1);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn elevation_guard_reverts_after_capture_error_and_apply_failure() {
+        let counts = Arc::new(ElevationCounts::default());
+        let backend = Arc::new(ProbeBackend::new(Arc::clone(&counts), true, true, false));
+        let packs = vec![pack(
+            "p",
+            vec![tweak(
+                "t",
+                vec![elevated_registry(r"HKCU\Software\winforge-test\elevated", "V")],
+            )],
+        )];
+        let targets = targets_of(&packs);
+        let (options, path) = probe_options(
+            "elev-capture-err",
+            Arc::clone(&counts),
+            backend.clone() as Arc<dyn Backend>,
+        );
+        let run = run(&packs, &targets, Mode::Apply, options).unwrap();
+        assert_eq!(run.summary.report().failed, 1);
+        assert_eq!(counts.acquired.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.released.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.active.load(Ordering::SeqCst), 0);
+        assert_eq!(backend.captures.load(Ordering::SeqCst), 1);
+        assert_eq!(backend.applies.load(Ordering::SeqCst), 1);
+        assert_eq!(*lock(&backend.capture_active), 1);
+        assert_eq!(*lock(&backend.apply_active), 1);
+        assert!(read_journal(&path).is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn elevation_failure_fails_the_action_without_running_it() {
+        let counts = Arc::new(ElevationCounts {
+            fail: AtomicBool::new(true),
+            ..ElevationCounts::default()
+        });
+        let backend = Arc::new(ProbeBackend::new(Arc::clone(&counts), false, false, false));
+        let packs = vec![pack(
+            "p",
+            vec![tweak(
+                "t",
+                vec![elevated_registry(r"HKCU\Software\winforge-test\elevated", "V")],
+            )],
+        )];
+        let targets = targets_of(&packs);
+        let (options, path) = probe_options(
+            "elev-fail",
+            Arc::clone(&counts),
+            backend.clone() as Arc<dyn Backend>,
+        );
+        let run = run(&packs, &targets, Mode::Apply, options).unwrap();
+        let report = run.summary.report();
+        assert_eq!(report.failed, 1);
+        assert!(
+            report.failures[0].contains("no TrustedInstaller"),
+            "{:?}",
+            report.failures
+        );
+        assert_eq!(counts.acquired.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.released.load(Ordering::SeqCst), 0);
+        assert_eq!(counts.active.load(Ordering::SeqCst), 0);
+        assert_eq!(backend.captures.load(Ordering::SeqCst), 0);
+        assert_eq!(backend.applies.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn elevation_guard_reverts_after_reset_failure() {
+        let counts = Arc::new(ElevationCounts::default());
+        let backend = Arc::new(ProbeBackend::new(Arc::clone(&counts), false, false, true));
+        let packs = vec![pack(
+            "p",
+            vec![tweak(
+                "t",
+                vec![elevated_registry(r"HKCU\Software\winforge-test\elevated", "V")],
+            )],
+        )];
+        let targets = targets_of(&packs);
+        let (options, path) = probe_options(
+            "elev-reset",
+            Arc::clone(&counts),
+            backend.clone() as Arc<dyn Backend>,
+        );
+        let run = run(&packs, &targets, Mode::Reset, options).unwrap();
+        let report = run.summary.report();
+        assert_eq!(report.failed, 1);
+        assert!(
+            report.failures[0].contains("reset boom"),
+            "{:?}",
+            report.failures
+        );
+        assert_eq!(counts.acquired.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.released.load(Ordering::SeqCst), 1);
+        assert_eq!(counts.active.load(Ordering::SeqCst), 0);
+        assert_eq!(backend.resets.load(Ordering::SeqCst), 1);
+        assert_eq!(*lock(&backend.reset_active), 1);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn plain_actions_do_not_acquire_elevation() {
+        let counts = Arc::new(ElevationCounts::default());
+        let backend = Arc::new(ProbeBackend::new(Arc::clone(&counts), false, false, false));
+        let packs = vec![pack(
+            "p",
+            vec![tweak(
+                "t",
+                vec![registry(r"HKCU\Software\winforge-test\plain", "V")],
+            )],
+        )];
+        let targets = targets_of(&packs);
+        let (options, path) = probe_options(
+            "elev-none",
+            Arc::clone(&counts),
+            backend.clone() as Arc<dyn Backend>,
+        );
+        let run = run(&packs, &targets, Mode::Apply, options).unwrap();
+        assert_eq!(run.summary.report().done, 1);
+        assert_eq!(counts.acquired.load(Ordering::SeqCst), 0);
+        assert_eq!(counts.released.load(Ordering::SeqCst), 0);
+        assert_eq!(backend.applies.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    struct BlockingBackend {
+        log: Mutex<Vec<String>>,
+        release: Mutex<bool>,
+        cv: Condvar,
+        block: String,
+    }
+
+    impl BlockingBackend {
+        fn new(block: &str) -> BlockingBackend {
+            return BlockingBackend {
+                log: Mutex::new(Vec::new()),
+                release: Mutex::new(false),
+                cv: Condvar::new(),
+                block: block.to_owned(),
+            };
+        }
+
+        fn release(&self) {
+            *lock(&self.release) = true;
+            self.cv.notify_all();
+        }
+
+        fn lines(&self) -> Vec<String> {
+            return lock(&self.log).clone();
+        }
+
+        fn label(action: &Action) -> &'static str {
+            return match action {
+                Action::Command(_) => "owner",
+                _ => "guarded",
+            };
+        }
+
+        fn run(&self, verb: &str, action: &Action) -> Outcome {
+            let label = Self::label(action);
+            lock(&self.log).push(format!("{verb} start {label}"));
+            if label == self.block {
+                let mut release = lock(&self.release);
+                while !*release {
+                    release = self.cv.wait(release).unwrap_or_else(|err| err.into_inner());
+                }
+            }
+            lock(&self.log).push(format!("{verb} end {label}"));
+            return Outcome::Done;
+        }
+    }
+
+    impl Backend for BlockingBackend {
+        fn capture(&self, _action: &Action) -> Result<Option<State>, String> {
+            return Ok(None);
+        }
+
+        fn ensure_target(&self, _action: &Action) -> Result<Option<Vec<String>>, String> {
+            return Ok(None);
+        }
+
+        fn apply(&self, action: &Action) -> Outcome {
+            return self.run("apply", action);
+        }
+
+        fn reset(&self, action: &Action) -> Outcome {
+            return self.run("reset", action);
+        }
+
+        fn restore(&self, _action: &Action, _state: &State) -> Option<Outcome> {
+            return Some(Outcome::Done);
+        }
+
+        fn sweep_created(&self, _paths: &[String]) -> Vec<String> {
+            return Vec::new();
+        }
+    }
+
+    fn bags_tweaks(reset: bool) -> Vec<Tweak> {
+        let wipe = r"Remove-Item -LiteralPath 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags' -Recurse -Force";
+        let group = tweak(
+            "group",
+            vec![registry(
+                r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell",
+                "GroupView",
+            )],
+        );
+        let owner = tweak(
+            "bags",
+            vec![if reset {
+                command_with_reset(wipe, wipe)
+            } else {
+                command(wipe)
+            }],
+        );
+        return vec![group, owner];
+    }
+
+    #[test]
+    fn plan_units_orders_exclusive_owners_first_and_reverses_on_reset() {
+        let packs = vec![pack(
+            "p",
+            vec![
+                bags_tweaks(false)[0].clone(),
+                oneway(bags_tweaks(false)[1].clone()),
+                tweak("other", vec![registry(r"HKLM\SOFTWARE\Other\Key", "V")]),
+            ],
+        )];
+        let targets = targets_of(&packs);
+        let (ordered, wait_for) = plan_units(&packs, &targets, Mode::Apply);
+        assert_eq!(
+            ordered,
+            vec![targets[1], targets[0], targets[2]],
+            "{ordered:?}"
+        );
+        assert_eq!(wait_for.get(&targets[0]), Some(&vec![targets[1]]));
+        assert!(wait_for.get(&targets[1]).is_none_or(|list| list.is_empty()));
+        assert!(wait_for.get(&targets[2]).is_none_or(|list| list.is_empty()));
+        let (ordered, wait_for) = plan_units(&packs, &targets, Mode::Reset);
+        assert_eq!(
+            ordered,
+            vec![targets[0], targets[2], targets[1]],
+            "{ordered:?}"
+        );
+        assert_eq!(wait_for.get(&targets[1]), Some(&vec![targets[0]]));
+        assert!(wait_for.get(&targets[0]).is_none_or(|list| list.is_empty()));
+        assert!(wait_for.get(&targets[2]).is_none_or(|list| list.is_empty()));
+    }
+
+    #[test]
+    fn exclusive_owner_finishes_before_guarded_tweak_starts() {
+        let backend = Arc::new(BlockingBackend::new("owner"));
+        let packs = vec![pack("p", bags_tweaks(false))];
+        let targets = targets_of(&packs);
+        let path = unique("owner-first");
+        let options = Options {
+            jobs: 2,
+            journal: Some(path.clone()),
+            backend: backend.clone() as Arc<dyn Backend>,
+            post: Arc::new(NoPost),
+            ..Options::default()
+        };
+        let executor = Executor::start(Arc::new(packs), options).unwrap();
+        let job = executor.submit(Mode::Apply, &targets);
+        loop {
+            if backend.lines().iter().any(|line| line == "apply start owner") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(backend.lines(), vec![String::from("apply start owner")]);
+        backend.release();
+        while let Some(event) = executor.recv() {
+            if matches!(event, Event::JobFinished { job: done, .. } if done == job) {
+                break;
+            }
+        }
+        assert_eq!(
+            backend.lines(),
+            vec![
+                String::from("apply start owner"),
+                String::from("apply end owner"),
+                String::from("apply start guarded"),
+                String::from("apply end guarded"),
+            ]
+        );
+        executor.shutdown().unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn guarded_tweak_finishes_before_exclusive_owner_reset() {
+        let backend = Arc::new(BlockingBackend::new("guarded"));
+        let packs = vec![pack("p", bags_tweaks(true))];
+        let targets = targets_of(&packs);
+        let path = unique("guard-first-reset");
+        let options = Options {
+            jobs: 2,
+            journal: Some(path.clone()),
+            backend: backend.clone() as Arc<dyn Backend>,
+            post: Arc::new(NoPost),
+            ..Options::default()
+        };
+        let executor = Executor::start(Arc::new(packs), options).unwrap();
+        let job = executor.submit(Mode::Reset, &targets);
+        loop {
+            if backend
+                .lines()
+                .iter()
+                .any(|line| line == "reset start guarded")
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(backend.lines(), vec![String::from("reset start guarded")]);
+        backend.release();
+        while let Some(event) = executor.recv() {
+            if matches!(event, Event::JobFinished { job: done, .. } if done == job) {
+                break;
+            }
+        }
+        assert_eq!(
+            backend.lines(),
+            vec![
+                String::from("reset start guarded"),
+                String::from("reset end guarded"),
+                String::from("reset start owner"),
+                String::from("reset end owner"),
+            ]
+        );
+        executor.shutdown().unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn app_jobs_run_on_the_servicing_lane() {
         let backend = Arc::new(Fake::new(Duration::from_millis(1)));
@@ -2324,6 +2998,7 @@ mod tests {
             journal: Some(path.clone()),
             backend,
             post: Arc::new(NoPost),
+            ..Options::default()
         };
         let executor = Executor::start(Arc::new(packs), options).unwrap();
         let job = executor.submit_apps(&[]);

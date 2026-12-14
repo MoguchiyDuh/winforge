@@ -745,6 +745,7 @@ reset = 0
                 regtype: crate::schema::RegType::Sz,
                 apply: Value::Val(RegistryValue::Str(String::from("hello"))),
                 reset: Some(Value::Val(RegistryValue::U32(0))),
+                elevation: None,
             }),
             Action::Registry(crate::schema::RegistryAction {
                 os: None,
@@ -754,6 +755,7 @@ reset = 0
                 regtype: crate::schema::RegType::Dword,
                 apply: Value::Delete(crate::schema::DeleteWord { delete: true }),
                 reset: None,
+                elevation: None,
             }),
             Action::Task(crate::schema::TaskAction {
                 os: None,
