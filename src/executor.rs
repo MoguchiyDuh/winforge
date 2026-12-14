@@ -823,6 +823,13 @@ fn cancel_job(shared: &Shared, job: JobId) {
     }
 }
 
+fn did_work(meta: &JobMeta) -> bool {
+    return meta
+        .counts
+        .values()
+        .any(|counts| counts.0 > 0);
+}
+
 fn finish_job(shared: &Shared, job: JobId, meta: &JobMeta) {
     for (pack, counts) in &meta.counts {
         let Some(entry) = shared.packs.get(*pack) else {
@@ -837,7 +844,7 @@ fn finish_job(shared: &Shared, job: JobId, meta: &JobMeta) {
             counts.2
         ));
     }
-    let post = if meta.targets.is_empty() {
+    let post = if meta.targets.is_empty() || !did_work(meta) {
         Vec::new()
     } else {
         shared.post.run(meta.mode, &meta.targets)
@@ -2053,6 +2060,42 @@ mod tests {
         }
         assert_eq!(post.count(), 2);
         assert_eq!(lock(&post.calls)[0].len(), 6);
+        executor.shutdown().unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn post_step_is_skipped_when_the_job_changed_nothing() {
+        let backend = Arc::new(Fake::new(Duration::from_millis(1)));
+        let post = Arc::new(Counting::new());
+        let packs = vec![pack(
+            "p",
+            vec![oneway(tweak(
+                "t",
+                vec![registry(r"HKCU\Software\winforge-test\oneway", "V")],
+            ))],
+        )];
+        let targets = targets_of(&packs);
+        let path = unique("post-skip");
+        let options = Options {
+            jobs: 1,
+            journal: Some(path.clone()),
+            backend,
+            post: post.clone(),
+        };
+        let executor = Executor::start(Arc::new(packs), options).unwrap();
+        let job = executor.submit(Mode::Reset, &targets);
+        let mut lines = None;
+        while let Some(event) = executor.recv() {
+            if let Event::JobFinished { job: done, post } = event
+                && done == job
+            {
+                lines = Some(post);
+                break;
+            }
+        }
+        assert_eq!(lines.expect("finished"), Vec::new());
+        assert_eq!(post.count(), 0);
         executor.shutdown().unwrap();
         let _ = std::fs::remove_file(&path);
     }

@@ -935,6 +935,15 @@ needs = "logoff"
 preset = "max"
 
 [[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKLM\SOFTWARE\Classes\txtfilelegacy\shell\open\command'
+name = ""
+regtype = "expandsz"
+apply = '%SystemRoot%\system32\NOTEPAD.EXE %1'
+reset = { delete = true }
+
+[[tweak.action]]
 type = "command"
 apply = '''
 $ErrorActionPreference = 'Continue'
@@ -954,24 +963,27 @@ exit 0
 '''
 check = '''
 $cap = Get-WindowsCapability -Online -Name 'Microsoft.Windows.Notepad.System~~~~0.0.1.0' -ErrorAction SilentlyContinue
-if ($cap -and $cap.State -eq 'Installed') { exit 0 }
-exit 1
+if (-not $cap -or $cap.State -ne 'Installed') { exit 1 }
+$cv = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion')
+if ($null -eq $cv) { exit 2 }
+$cb = $cv.GetValue('CurrentBuildNumber')
+$cv.Close()
+if ($null -eq $cb) { exit 2 }
+if ([int]$cb -ge 22000) {
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Classes\txtfilelegacy\shell\open\command')
+    if ($null -eq $key) { exit 1 }
+    $verb = $key.GetValue('')
+    $key.Close()
+    if ([string]::IsNullOrWhiteSpace([string]$verb)) { exit 1 }
+}
+exit 0
 '''
-
-[[tweak.action]]
-type = "registry"
-os = "11"
-path = 'HKLM\SOFTWARE\Classes\txtfilelegacy\shell\open\command'
-name = ""
-regtype = "expandsz"
-apply = '%SystemRoot%\system32\NOTEPAD.EXE %1'
-reset = { delete = true }
 
 [[tweak]]
 id = "legacy-photo-viewer"
 name = "Photos: Windows Photo Viewer for images"
 group = "Legacy fallbacks"
-desc = "Registers Windows Photo Viewer for bmp, gif, jpeg, jpg, png, jfif, jpe, dib and wdp files so it shows up in Open with next to the Photos app. Windows keeps the per-user default choice, so pick Windows Photo Viewer once for each type you want."
+desc = "Registers Windows Photo Viewer for bmp, gif, jpeg, jpg, png, jfif, jpe, dib and wdp files so it appears in the Open with list again. Windows does not let a tool change the per-user default, so pick Windows Photo Viewer once in Open with for each type you want it for."
 needs = "explorer"
 preset = "max"
 

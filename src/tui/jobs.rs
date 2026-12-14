@@ -58,7 +58,6 @@ enum Service {
     Scan,
     Probe,
     Mas,
-    Refresh,
 }
 
 fn service_of(request: &Request) -> Option<Service> {
@@ -134,11 +133,18 @@ pub struct Jobs {
     tx: Sender<Event>,
     rx: Receiver<Event>,
     jobs: HashMap<JobId, Tracked>,
+    journal_error: Option<String>,
 }
 
 impl Jobs {
     pub fn start(packs: Arc<Vec<Pack>>) -> Jobs {
-        return Jobs::assemble(packs, executor::Options::default());
+        return Jobs::assemble(
+            packs,
+            executor::Options {
+                post: Arc::new(executor::Refresh),
+                ..executor::Options::default()
+            },
+        );
     }
 
     fn assemble(packs: Arc<Vec<Pack>>, options: executor::Options) -> Jobs {
@@ -149,11 +155,13 @@ impl Jobs {
             let tx = tx.clone();
             thread::spawn(move || run_lane(lane, tx));
         }
+        let mut journal_error = None;
         let executor = match executor::Executor::start(Arc::clone(&packs), options) {
             Ok(executor) => Some(executor),
             Err(message) => {
                 sys::log(&format!("executor unavailable: {message}"));
                 let _ = tx.send(Event::Note(format!("executor unavailable: {message}")));
+                journal_error = Some(message);
                 None
             }
         };
@@ -164,6 +172,7 @@ impl Jobs {
             tx,
             rx,
             jobs: HashMap::new(),
+            journal_error,
         };
     }
 
@@ -177,7 +186,19 @@ impl Jobs {
             tx,
             rx,
             jobs: HashMap::new(),
+            journal_error: None,
         };
+    }
+
+    #[cfg(test)]
+    pub fn broken(packs: Arc<Vec<Pack>>, path: std::path::PathBuf) -> Jobs {
+        return Jobs::assemble(
+            packs,
+            executor::Options {
+                journal: Some(path),
+                ..executor::Options::default()
+            },
+        );
     }
 
     pub fn submit(&mut self, request: Request) {
@@ -190,6 +211,10 @@ impl Jobs {
                 }
             }
         }
+    }
+
+    pub fn journal_error(&self) -> Option<&str> {
+        return self.journal_error.as_deref();
     }
 
     fn submit_tweaks(&mut self, apply: bool, items: &[TweakRef]) {
@@ -373,9 +398,6 @@ impl Jobs {
                         let _ = self.tx.send(Event::Note(line.text));
                     }
                 }
-                if tracked.kind == Kind::Tweaks && tracked.done > 0 {
-                    self.services.push(Service::Refresh);
-                }
                 let _ = self.tx.send(Event::Finished(RunSummary {
                     kind: tracked.kind,
                     label: tracked.label,
@@ -434,7 +456,6 @@ fn run_lane(lane: Arc<Lane>, tx: Sender<Event>) {
             Service::Scan => scan(&tx),
             Service::Repair => repair(&tx),
             Service::Mas => mas(&tx),
-            Service::Refresh => refresh(),
         }
     }
 }
@@ -522,21 +543,6 @@ fn mas(tx: &Sender<Event>) {
         skipped: 0,
         failed,
     }));
-}
-
-fn refresh() {
-    let Some(script) = crate::catalog::script("refresh.ps1") else {
-        return;
-    };
-    sys::log("running refresh.ps1");
-    match sys::run_script(script, sys::TIMEOUT_SCRIPT) {
-        Ok(out) if out.status.success() => sys::log("refresh.ps1 done"),
-        Ok(out) => sys::log(&format!(
-            "refresh.ps1 exit {}",
-            out.status.code().unwrap_or(-1)
-        )),
-        Err(message) => sys::log(&format!("refresh.ps1 failed: {message}")),
-    }
 }
 
 #[cfg(test)]
@@ -688,6 +694,17 @@ reset = 0
                 Target { pack: 0, tweak: 0 },
             ]
         );
+    }
+
+    #[test]
+    fn corrupt_journal_is_reported_to_the_caller() {
+        let path = temp_journal("corrupt");
+        std::fs::write(&path, b"not a journal").unwrap();
+        let jobs = Jobs::broken(packs(), path.clone());
+        let message = jobs.journal_error().expect("journal error");
+        assert!(message.contains("corrupt"), "{message}");
+        assert!(message.contains(&path.display().to_string()), "{message}");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
