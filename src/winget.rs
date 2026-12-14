@@ -1,13 +1,23 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+};
 use winreg::RegKey;
-use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY};
+use winreg::enums::{
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, KEY_WRITE,
+    REG_EXPAND_SZ,
+};
+use winreg::RegValue;
 
 use crate::catalog;
 use crate::schema::{App, AppSource};
@@ -15,7 +25,12 @@ use crate::sys;
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(300);
 const OP_TIMEOUT: Duration = Duration::from_secs(1800);
+const POST_TIMEOUT: Duration = Duration::from_secs(600);
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const UNINSTALL_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+const MACHINE_ENV_KEY: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+const USER_ENV_KEY: &str = "Environment";
+const VERSION_MARKER: &str = ".winforge-version";
 const UPGRADE_ARGS: [&str; 5] = [
     "upgrade",
     "--include-unknown",
@@ -47,6 +62,7 @@ pub enum OpResult {
     AlreadyPresent,
     NoUpdate,
     RebootRequired,
+    Partial(String),
     Failed(String),
 }
 
@@ -57,6 +73,7 @@ impl OpResult {
             OpResult::AlreadyPresent => String::from("already installed"),
             OpResult::NoUpdate => String::from("no update"),
             OpResult::RebootRequired => String::from("done, reboot required"),
+            OpResult::Partial(text) => String::from(text),
             OpResult::Failed(text) => format!("FAILED ({text})"),
         };
     }
@@ -282,20 +299,34 @@ pub fn scan(apps: &[App]) -> Result<ScanReport, String> {
         .iter()
         .filter(|app| app.source == Some(AppSource::Github))
     {
-        let mut state = GithubScan {
-            installed: uninstall_entry(app).map(|entry| entry.version),
-            latest: None,
-        };
-        match app.repo.as_deref() {
-            Some(repo) => match github_latest(repo) {
-                Ok(release) => state.latest = Some(release.tag_name),
-                Err(err) => report.errors.push(format!("{}: {err}", app.id)),
-            },
-            None => report.errors.push(format!("{}: github app has no repo", app.id)),
+        let (state, errors) = scan_github(app);
+        for error in errors {
+            report.errors.push(format!("{}: {error}", app.id));
         }
         report.github.insert(app.id.clone(), state);
     }
     return Ok(report);
+}
+
+fn scan_github(app: &App) -> (GithubScan, Vec<String>) {
+    let mut state = GithubScan::default();
+    let mut errors: Vec<String> = Vec::new();
+    if app.portable {
+        match portable_plan(app, &local_app_data()) {
+            Ok(plan) => state.installed = read_marker(&plan.marker),
+            Err(err) => errors.push(err),
+        }
+    } else {
+        state.installed = uninstall_entry(app).map(|entry| entry.version);
+    }
+    match app.repo.as_deref() {
+        Some(repo) => match github_latest(repo) {
+            Ok(release) => state.latest = Some(release.tag_name),
+            Err(err) => errors.push(err),
+        },
+        None => errors.push(String::from("github app has no repo")),
+    }
+    return (state, errors);
 }
 
 fn scan_installed(exe: &Path) -> Result<BTreeMap<String, String>, String> {
@@ -583,10 +614,35 @@ where
 }
 
 fn execute(app: &App, task: AppTask) -> OpResult {
-    if app.source == Some(AppSource::Github) {
-        return execute_github(app, task);
+    let result = if app.source == Some(AppSource::Github) {
+        execute_github(app, task)
+    } else {
+        execute_winget(app, task)
+    };
+    if task == AppTask::Uninstall
+        || !matches!(result, OpResult::Ok | OpResult::RebootRequired)
+        || app.post.is_empty()
+    {
+        return result;
     }
-    return execute_winget(app, task);
+    return post_result(task, result, run_post(app));
+}
+
+fn post_result(task: AppTask, result: OpResult, post: Result<(), String>) -> OpResult {
+    let Err(err) = post else {
+        return result;
+    };
+    let base = if task == AppTask::Update {
+        "updated"
+    } else {
+        "installed"
+    };
+    let reboot = if matches!(result, OpResult::RebootRequired) {
+        ", reboot required"
+    } else {
+        ""
+    };
+    return OpResult::Partial(format!("{base}{reboot}, {err}"));
 }
 
 fn execute_winget(app: &App, task: AppTask) -> OpResult {
@@ -705,6 +761,15 @@ struct ReleaseAsset {
     url: String,
 }
 
+impl ReleaseAsset {
+    fn extension(&self) -> String {
+        return Path::new(&self.name)
+            .extension()
+            .map(|ext| ext.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+    }
+}
+
 #[derive(Debug, Clone)]
 struct UninstallEntry {
     version: String,
@@ -788,9 +853,11 @@ fn download(url: &str, dest: &Path) -> Result<(), String> {
 }
 
 fn execute_github(app: &App, task: AppTask) -> OpResult {
-    return match task {
-        AppTask::Uninstall => github_uninstall(app),
-        AppTask::Install | AppTask::Update => github_install(app),
+    return match (task, app.portable) {
+        (AppTask::Uninstall, true) => portable_uninstall(app),
+        (AppTask::Uninstall, false) => github_uninstall(app),
+        (_, true) => portable_install(app),
+        (_, false) => github_install(app),
     };
 }
 
@@ -1097,6 +1164,536 @@ fn safe_name(text: &str) -> String {
         .collect();
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PortablePlan {
+    dir: PathBuf,
+    bin_dir: Option<PathBuf>,
+    marker: PathBuf,
+}
+
+fn portable_plan(app: &App, local: &Path) -> Result<PortablePlan, String> {
+    if app.id.trim().is_empty() {
+        return Err(String::from("app has no id"));
+    }
+    let dir = local
+        .join("Programs")
+        .join("winforge")
+        .join(safe_name(&app.id));
+    let mut bin_dir: Option<PathBuf> = None;
+    if let Some(bin) = app.bin.as_deref() {
+        let mut path = dir.clone();
+        for part in bin.split(['/', '\\']).filter(|part| !part.is_empty() && *part != ".") {
+            if part == ".." {
+                return Err(format!("bin must stay inside the app dir: {bin}"));
+            }
+            path.push(part);
+        }
+        bin_dir = Some(path);
+    }
+    let marker = dir.join(VERSION_MARKER);
+    return Ok(PortablePlan {
+        dir,
+        bin_dir,
+        marker,
+    });
+}
+
+fn local_app_data() -> PathBuf {
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local);
+    }
+    if let Some(profile) = env::var_os("USERPROFILE") {
+        return PathBuf::from(profile).join("AppData").join("Local");
+    }
+    return sys::temp_file("winforge-local");
+}
+
+fn read_marker(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let tag = text.trim();
+    if tag.is_empty() {
+        return None;
+    }
+    return Some(tag.to_string());
+}
+
+fn write_marker(path: &Path, tag: &str) -> Result<(), String> {
+    return fs::write(path, format!("{tag}\n"))
+        .map_err(|err| format!("cannot write {}: {err}", path.display()));
+}
+
+fn select_asset<'a>(
+    assets: &'a [ReleaseAsset],
+    pattern: &str,
+    exclude: Option<&str>,
+) -> Option<&'a ReleaseAsset> {
+    return assets.iter().find(|asset| {
+        glob_match(pattern, &asset.name)
+            && !exclude.is_some_and(|exclude| glob_match(exclude, &asset.name))
+    });
+}
+
+fn portable_install(app: &App) -> OpResult {
+    let plan = match portable_plan(app, &local_app_data()) {
+        Ok(plan) => plan,
+        Err(err) => return OpResult::Failed(err),
+    };
+    let Some(repo) = app.repo.as_deref() else {
+        return OpResult::Failed(String::from("github app has no repo"));
+    };
+    let Some(pattern) = app.asset.as_deref() else {
+        return OpResult::Failed(String::from("github app has no asset"));
+    };
+    let release = match github_latest(repo) {
+        Ok(release) => release,
+        Err(err) => return OpResult::Failed(err),
+    };
+    let Some(asset) = select_asset(&release.assets, pattern, app.asset_exclude.as_deref()) else {
+        return OpResult::Failed(format!(
+            "no asset matches {pattern} in {}",
+            release.tag_name
+        ));
+    };
+    let name = format!(
+        "{}-{}-{}",
+        safe_name(repo),
+        safe_name(&release.tag_name),
+        safe_name(&asset.name)
+    );
+    let temp = temp_dir().join(name);
+    if let Err(err) = download(&asset.url, &temp) {
+        return OpResult::Failed(err);
+    }
+    sys::log(&format!(
+        "github {}: {} {} (portable)",
+        app.id, release.tag_name, asset.name
+    ));
+    let extension = asset.extension().to_lowercase();
+    let result = match extension.as_str() {
+        "zip" => extract_zip(&temp, &plan),
+        "exe" => copy_exe(&temp, &plan, app, &asset.name),
+        other => OpResult::Failed(format!("unsupported portable asset '.{other}'")),
+    };
+    let _ = fs::remove_file(&temp);
+    if result != OpResult::Ok {
+        return result;
+    }
+    if let Err(err) = write_marker(&plan.marker, &release.tag_name) {
+        return OpResult::Failed(err);
+    }
+    if let Some(bin_dir) = plan.bin_dir.as_deref()
+        && let Err(err) = ensure_user_path(&bin_dir.to_string_lossy())
+    {
+        return OpResult::Partial(format!("installed, PATH update failed: {err}"));
+    }
+    return OpResult::Ok;
+}
+
+fn extract_zip(archive: &Path, plan: &PortablePlan) -> OpResult {
+    if let Err(err) = fs::create_dir_all(&plan.dir) {
+        return OpResult::Failed(format!(
+            "cannot create {}: {err}",
+            plan.dir.display()
+        ));
+    }
+    let args = vec![
+        String::from("-xf"),
+        archive.to_string_lossy().to_string(),
+        String::from("-C"),
+        plan.dir.to_string_lossy().to_string(),
+    ];
+    let result = run_process(&sys::system32("tar.exe"), &args, false);
+    if result != OpResult::Ok {
+        return result;
+    }
+    if let Some(bin_dir) = plan.bin_dir.as_deref()
+        && !bin_dir.is_dir()
+    {
+        let _ = fs::remove_dir_all(&plan.dir);
+        return OpResult::Failed(format!(
+            "archive has no {} directory",
+            bin_dir.display()
+        ));
+    }
+    return OpResult::Ok;
+}
+
+fn copy_exe(source: &Path, plan: &PortablePlan, app: &App, asset_name: &str) -> OpResult {
+    if let Err(err) = fs::create_dir_all(&plan.dir) {
+        return OpResult::Failed(format!(
+            "cannot create {}: {err}",
+            plan.dir.display()
+        ));
+    }
+    let target = plan.dir.join(app.bin_name.as_deref().unwrap_or(asset_name));
+    return match fs::copy(source, &target) {
+        Ok(_) => OpResult::Ok,
+        Err(err) => OpResult::Failed(format!("cannot copy {}: {err}", target.display())),
+    };
+}
+
+fn portable_uninstall(app: &App) -> OpResult {
+    let plan = match portable_plan(app, &local_app_data()) {
+        Ok(plan) => plan,
+        Err(err) => return OpResult::Failed(err),
+    };
+    if read_marker(&plan.marker).is_none() && !plan.dir.exists() {
+        return OpResult::Failed(String::from("not installed"));
+    }
+    if let Some(bin_dir) = plan.bin_dir.as_deref()
+        && let Err(err) = remove_user_path(&bin_dir.to_string_lossy())
+    {
+        return OpResult::Partial(format!("removed, PATH cleanup failed: {err}"));
+    }
+    return match fs::remove_dir_all(&plan.dir) {
+        Ok(()) => OpResult::Ok,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            OpResult::Failed(String::from("not installed"))
+        }
+        Err(err) => OpResult::Failed(format!("cannot remove {}: {err}", plan.dir.display())),
+    };
+}
+
+fn run_post(app: &App) -> Result<(), String> {
+    let path = merged_path();
+    let mut run = |program: &str, args: &[String]| -> Result<(), String> {
+        return run_post_step(program, args, &path);
+    };
+    return run_steps(&app.post, &mut run);
+}
+
+fn run_steps<F>(commands: &[String], run: &mut F) -> Result<(), String>
+where
+    F: FnMut(&str, &[String]) -> Result<(), String>,
+{
+    for (index, command) in commands.iter().enumerate() {
+        let tokens = split_args(command);
+        let Some(program) = tokens.first() else {
+            return Err(format!("post step {} failed: empty command", index + 1));
+        };
+        if let Err(err) = run(program, &tokens[1..]) {
+            return Err(format!("post step {} failed: {err}", index + 1));
+        }
+    }
+    return Ok(());
+}
+
+fn run_post_step(program: &str, args: &[String], path: &str) -> Result<(), String> {
+    let (program, shell) =
+        resolve_program(program, path).ok_or_else(|| format!("{program} not found"))?;
+    let out = run_command(&program, args, shell, path)?;
+    let text = sys::output_text(&out);
+    for line in text.lines().filter(|line| !line.trim().is_empty()).take(3) {
+        sys::log(&format!("post: {}", line.trim()));
+    }
+    if !out.status.success() {
+        return Err(format!("exit {}", out.status.code().unwrap_or(-1)));
+    }
+    return Ok(());
+}
+
+fn resolve_program(name: &str, path: &str) -> Option<(PathBuf, bool)> {
+    if name.contains(['/', '\\', ':']) {
+        let program = PathBuf::from(name);
+        if !program.is_file() {
+            return None;
+        }
+        let shell = is_script(&program);
+        return Some((program, shell));
+    }
+    for dir in path.split(';') {
+        let dir = dir.trim();
+        if dir.is_empty() {
+            continue;
+        }
+        let base = Path::new(dir);
+        for candidate in [
+            name.to_string(),
+            format!("{name}.exe"),
+            format!("{name}.cmd"),
+            format!("{name}.bat"),
+            format!("{name}.com"),
+        ] {
+            let full = base.join(&candidate);
+            if full.is_file() {
+                let shell = is_script(&full);
+                return Some((full, shell));
+            }
+        }
+    }
+    return None;
+}
+
+fn is_script(path: &Path) -> bool {
+    return path.extension().and_then(OsStr::to_str).is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
+    });
+}
+
+fn run_command(
+    program: &Path,
+    args: &[String],
+    shell: bool,
+    path: &str,
+) -> Result<Output, String> {
+    let mut command = if shell {
+        let mut line = format!("\"{}\"", program.display());
+        for arg in args {
+            line.push(' ');
+            line.push_str(arg);
+        }
+        let mut command = Command::new(sys::system32("cmd.exe"));
+        command.args(["/d", "/s", "/c", &line]);
+        command
+    } else {
+        let mut command = Command::new(program);
+        command.args(args);
+        command
+    };
+    command
+        .env("PATH", path)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = command
+        .spawn()
+        .map_err(|err| format!("cannot run {}: {err}", program.display()))?;
+    return wait_with_timeout(child, program, POST_TIMEOUT);
+}
+
+fn wait_with_timeout(
+    mut child: std::process::Child,
+    program: &Path,
+    timeout: Duration,
+) -> Result<Output, String> {
+    let stdout = child
+        .stdout
+        .take()
+        .map(|pipe| std::thread::spawn(move || read_pipe(pipe)));
+    let stderr = child
+        .stderr
+        .take()
+        .map(|pipe| std::thread::spawn(move || read_pipe(pipe)));
+    let start = SystemTime::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(err) => {
+                return Err(format!("cannot wait for {}: {err}", program.display()));
+            }
+        }
+        if start.elapsed().unwrap_or_default() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{} timed out", program.display()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let stdout = stdout.and_then(|handle| handle.join().ok()).unwrap_or_default();
+    let stderr = stderr.and_then(|handle| handle.join().ok()).unwrap_or_default();
+    return Ok(Output {
+        status,
+        stdout,
+        stderr,
+    });
+}
+
+fn read_pipe(mut pipe: impl std::io::Read) -> Vec<u8> {
+    let mut buffer = Vec::new();
+    let _ = pipe.read_to_end(&mut buffer);
+    return buffer;
+}
+
+fn registry_path(hive: winreg::HKEY, subkey: &str) -> Option<String> {
+    let key = RegKey::predef(hive)
+        .open_subkey_with_flags(subkey, KEY_READ)
+        .ok()?;
+    return key.get_value::<String, _>("Path").ok();
+}
+
+fn merged_path() -> String {
+    let lookup = |name: &str| env::var(name).ok();
+    return join_env_paths(
+        &[
+            registry_path(HKEY_LOCAL_MACHINE, MACHINE_ENV_KEY).unwrap_or_default(),
+            registry_path(HKEY_CURRENT_USER, USER_ENV_KEY).unwrap_or_default(),
+            env::var("PATH").unwrap_or_default(),
+        ],
+        &lookup,
+    );
+}
+
+fn join_env_paths(parts: &[String], lookup: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut merged: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for part in parts {
+        for segment in part.split(';') {
+            let segment = segment.trim();
+            if segment.is_empty() {
+                continue;
+            }
+            let expanded = expand_percent(segment, lookup);
+            let key = path_key(&expanded, lookup);
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            merged.push(expanded);
+        }
+    }
+    return merged.join(";");
+}
+
+fn expand_percent(text: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        let name = &after[..end];
+        match lookup(name) {
+            Some(value) => out.push_str(&value),
+            None => {
+                out.push('%');
+                out.push_str(name);
+                out.push('%');
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    return out;
+}
+
+fn path_key(segment: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
+    let expanded = expand_percent(segment.trim(), lookup);
+    return expanded
+        .trim()
+        .trim_end_matches(['\\', '/'])
+        .to_lowercase();
+}
+
+fn merge_path(
+    current: &str,
+    entry: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let wanted = path_key(entry, lookup);
+    if wanted.is_empty() {
+        return None;
+    }
+    let present = current
+        .split(';')
+        .any(|segment| !segment.trim().is_empty() && path_key(segment, lookup) == wanted);
+    if present {
+        return None;
+    }
+    let trimmed = current.trim().trim_end_matches(';');
+    if trimmed.is_empty() {
+        return Some(entry.trim().to_string());
+    }
+    return Some(format!("{};{}", trimmed, entry.trim()));
+}
+
+fn remove_path(
+    current: &str,
+    entry: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let wanted = path_key(entry, lookup);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    let mut changed = false;
+    for segment in current.split(';') {
+        let trimmed = segment.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if path_key(trimmed, lookup) == wanted {
+            changed = true;
+            continue;
+        }
+        kept.push(trimmed);
+    }
+    if !changed {
+        return None;
+    }
+    return Some(kept.join(";"));
+}
+
+fn open_user_env(write: bool) -> Result<RegKey, String> {
+    let root = RegKey::predef(HKEY_CURRENT_USER);
+    let flags = if write { KEY_READ | KEY_WRITE } else { KEY_READ };
+    return match root.open_subkey_with_flags(USER_ENV_KEY, flags) {
+        Ok(key) => Ok(key),
+        Err(err) if write && err.kind() == std::io::ErrorKind::NotFound => root
+            .create_subkey(USER_ENV_KEY)
+            .map(|(key, _)| key)
+            .map_err(|err| format!("cannot create HKCU\\Environment: {err}")),
+        Err(err) => Err(format!("cannot open HKCU\\Environment: {err}")),
+    };
+}
+
+fn write_user_path(key: &RegKey, value: &str) -> Result<(), String> {
+    let mut bytes: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    bytes.extend_from_slice(&[0, 0]);
+    return key
+        .set_raw_value("Path", &RegValue {
+            bytes: bytes.into(),
+            vtype: REG_EXPAND_SZ,
+        })
+        .map_err(|err| format!("cannot write HKCU\\Environment Path: {err}"));
+}
+
+fn ensure_user_path(entry: &str) -> Result<(), String> {
+    let key = open_user_env(true)?;
+    let current = key.get_value::<String, _>("Path").unwrap_or_default();
+    let lookup = |name: &str| env::var(name).ok();
+    let Some(merged) = merge_path(&current, entry, &lookup) else {
+        return Ok(());
+    };
+    write_user_path(&key, &merged)?;
+    broadcast_environment();
+    return Ok(());
+}
+
+fn remove_user_path(entry: &str) -> Result<(), String> {
+    let key = open_user_env(true)?;
+    let current = key.get_value::<String, _>("Path").unwrap_or_default();
+    let lookup = |name: &str| env::var(name).ok();
+    let Some(reduced) = remove_path(&current, entry, &lookup) else {
+        return Ok(());
+    };
+    write_user_path(&key, &reduced)?;
+    broadcast_environment();
+    return Ok(());
+}
+
+fn broadcast_environment() {
+    let message: Vec<u16> = "Environment\0".encode_utf16().collect();
+    let mut result: usize = 0;
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            message.as_ptr() as isize,
+            SMTO_ABORTIFHUNG,
+            5000,
+            &mut result,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1163,6 +1760,11 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             asset: None,
             args: None,
             match_: None,
+            asset_exclude: None,
+            post: Vec::new(),
+            portable: false,
+            bin: None,
+            bin_name: None,
         };
     }
 
@@ -1588,6 +2190,27 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             asset: Some(String::from(asset)),
             args: args.map(String::from),
             match_: match_.map(String::from),
+            asset_exclude: None,
+            post: Vec::new(),
+            portable: false,
+            bin: None,
+            bin_name: None,
+        };
+    }
+
+    fn portable_app(id: &str, bin: Option<&str>, bin_name: Option<&str>) -> App {
+        let mut app = github_app(id, "vendor/repo", "app-*.zip", None, None);
+        app.portable = true;
+        app.bin = bin.map(String::from);
+        app.bin_name = bin_name.map(String::from);
+        return app;
+    }
+
+    fn lookup(name: &str) -> Option<String> {
+        return match name {
+            "TEMP" => Some(String::from(r"C:\Temp")),
+            "LOCALAPPDATA" => Some(String::from(r"C:\Users\test\AppData\Local")),
+            _ => None,
         };
     }
 
@@ -1810,7 +2433,7 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
         let mut github = 0;
         for app_group in catalog::app_groups() {
             for app in &app_group.app {
-                if app.source != Some(AppSource::Github) {
+                if app.source != Some(AppSource::Github) || app.portable {
                     continue;
                 }
                 github += 1;
@@ -1831,5 +2454,356 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             }
         }
         assert_eq!(github, 1);
+    }
+
+    #[test]
+    fn post_steps_run_in_order_and_stop_on_failure() {
+        let commands = vec![
+            String::from("go install golang.org/x/tools/gopls@latest"),
+            String::from("rustup component add rust-analyzer"),
+            String::from("npm install -g typescript"),
+        ];
+        let mut seen: Vec<String> = Vec::new();
+        let result = run_steps(&commands, &mut |program, args| {
+            seen.push(format!("{program} {}", args.join(" ")));
+            return Ok(());
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            seen,
+            vec![
+                String::from("go install golang.org/x/tools/gopls@latest"),
+                String::from("rustup component add rust-analyzer"),
+                String::from("npm install -g typescript"),
+            ]
+        );
+
+        let mut seen: Vec<String> = Vec::new();
+        let result = run_steps(&commands, &mut |program, _| {
+            seen.push(String::from(program));
+            if program == "rustup" {
+                return Err(String::from("exit 1"));
+            }
+            return Ok(());
+        });
+        assert_eq!(
+            result,
+            Err(String::from("post step 2 failed: exit 1"))
+        );
+        assert_eq!(seen, vec![String::from("go"), String::from("rustup")]);
+    }
+
+    #[test]
+    fn post_failure_marks_an_installed_result_partial() {
+        assert_eq!(
+            post_result(
+                AppTask::Install,
+                OpResult::Ok,
+                Err(String::from("post step 1 failed: exit 1"))
+            ),
+            OpResult::Partial(String::from(
+                "installed, post step 1 failed: exit 1"
+            ))
+        );
+        assert_eq!(
+            post_result(
+                AppTask::Update,
+                OpResult::Ok,
+                Err(String::from("post step 2 failed: go not found"))
+            ),
+            OpResult::Partial(String::from(
+                "updated, post step 2 failed: go not found"
+            ))
+        );
+        assert_eq!(
+            post_result(
+                AppTask::Install,
+                OpResult::RebootRequired,
+                Err(String::from("post step 1 failed: exit 1"))
+            ),
+            OpResult::Partial(String::from(
+                "installed, reboot required, post step 1 failed: exit 1"
+            ))
+        );
+        assert_eq!(
+            post_result(AppTask::Install, OpResult::Ok, Ok(())),
+            OpResult::Ok
+        );
+        assert_eq!(
+            OpResult::Partial(String::from("installed, post step 1 failed: exit 1")).label(),
+            "installed, post step 1 failed: exit 1"
+        );
+    }
+
+    #[test]
+    fn percent_variables_expand() {
+        assert_eq!(expand_percent("%TEMP%\\x", &lookup), r"C:\Temp\x");
+        assert_eq!(
+            expand_percent("%LOCALAPPDATA%\\Programs", &lookup),
+            r"C:\Users\test\AppData\Local\Programs"
+        );
+        assert_eq!(expand_percent("%MISSING%\\x", &lookup), "%MISSING%\\x");
+        assert_eq!(expand_percent("plain", &lookup), "plain");
+        assert_eq!(expand_percent("100%", &lookup), "100%");
+        assert_eq!(expand_percent("", &lookup), "");
+    }
+
+    #[test]
+    fn user_path_merge_appends_once() {
+        let merged = merge_path(r"C:\Windows;C:\Tools", r"C:\New Bin", &lookup);
+        assert_eq!(merged, Some(String::from(r"C:\Windows;C:\Tools;C:\New Bin")));
+        assert_eq!(merge_path(r"C:\Windows", r"C:\Windows\\", &lookup), None);
+        assert_eq!(merge_path(r"C:\WINDOWS", r"c:\windows", &lookup), None);
+        assert_eq!(
+            merge_path("%TEMP%\\bin", r"C:\Temp\bin", &lookup),
+            None
+        );
+        assert_eq!(merge_path("", r"C:\New", &lookup), Some(String::from(r"C:\New")));
+        assert_eq!(
+            merge_path("C:\\Tools;", r"C:\New", &lookup),
+            Some(String::from(r"C:\Tools;C:\New"))
+        );
+        assert_eq!(merge_path("C:\\Tools", "", &lookup), None);
+    }
+
+    #[test]
+    fn user_path_removal_drops_the_entry() {
+        let reduced = remove_path(r"C:\Windows;C:\New Bin;C:\Tools", r"c:\new bin\", &lookup);
+        assert_eq!(reduced, Some(String::from(r"C:\Windows;C:\Tools")));
+        assert_eq!(remove_path(r"C:\Windows", r"C:\New", &lookup), None);
+        assert_eq!(
+            remove_path("%TEMP%\\bin;C:\\Tools", r"C:\Temp\bin", &lookup),
+            Some(String::from(r"C:\Tools"))
+        );
+    }
+
+    #[test]
+    fn portable_install_plan_points_inside_local_app_data() {
+        let local = Path::new(r"C:\Users\test\AppData\Local");
+        let plan = portable_plan(&portable_app("JetBrains/kotlin", Some("kotlinc/bin"), None), local)
+            .expect("plan");
+        assert_eq!(
+            plan.dir,
+            PathBuf::from(r"C:\Users\test\AppData\Local\Programs\winforge\JetBrains-kotlin")
+        );
+        assert_eq!(
+            plan.bin_dir,
+            Some(PathBuf::from(
+                r"C:\Users\test\AppData\Local\Programs\winforge\JetBrains-kotlin\kotlinc\bin"
+            ))
+        );
+        assert_eq!(
+            plan.marker,
+            PathBuf::from(
+                r"C:\Users\test\AppData\Local\Programs\winforge\JetBrains-kotlin\.winforge-version"
+            )
+        );
+
+        let root = portable_plan(&portable_app("pinterest/ktlint", Some("."), Some("ktlint.exe")), local)
+            .expect("plan");
+        assert_eq!(root.bin_dir, Some(root.dir.clone()));
+
+        let none = portable_plan(&portable_app("ouch-org/ouch", None, None), local)
+            .expect("plan");
+        assert_eq!(none.bin_dir, None);
+        assert!(none.dir.ends_with(r"winforge\ouch-org-ouch"));
+
+        let escape = portable_plan(&portable_app("vendor/app", Some("../outside"), None), local);
+        assert!(escape.is_err());
+    }
+
+    #[test]
+    fn asset_exclusion_skips_unwanted_builds() {
+        let assets = vec![
+            ReleaseAsset {
+                name: String::from(
+                    "kotlin-compiler-graalvm-native-image-windows-x86_64-2.5.0.zip",
+                ),
+                url: String::from("https://example/graalvm.zip"),
+            },
+            ReleaseAsset {
+                name: String::from("kotlin-compiler-2.5.0.zip"),
+                url: String::from("https://example/compiler.zip"),
+            },
+            ReleaseAsset {
+                name: String::from("kotlin-compiler-2.5.0.zip.sha256"),
+                url: String::from("https://example/compiler.zip.sha256"),
+            },
+        ];
+        let chosen = select_asset(&assets, "kotlin-compiler-*.zip", None);
+        assert_eq!(
+            chosen.map(|asset| asset.name.as_str()),
+            Some("kotlin-compiler-graalvm-native-image-windows-x86_64-2.5.0.zip")
+        );
+        let chosen = select_asset(&assets, "kotlin-compiler-*.zip", Some("*graalvm*"));
+        assert_eq!(
+            chosen.map(|asset| asset.name.as_str()),
+            Some("kotlin-compiler-2.5.0.zip")
+        );
+        assert!(select_asset(&assets, "*.msi", None).is_none());
+        assert_eq!(
+            assets[1].extension(),
+            String::from("zip")
+        );
+    }
+
+    #[test]
+    fn portable_schema_rules_are_enforced() {
+        let prefix = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"App\"\ndesc = \"d\"\n";
+        let base = |extra: &str| {
+            return format!(
+                "{prefix}id = \"a/b\"\nsource = \"github\"\nrepo = \"a/b\"\nasset = \"a*.zip\"\n{extra}"
+            );
+        };
+        let ok = base("portable = true\nbin = \"bin\"\n");
+        let parsed = group(&ok);
+        assert!(parsed.app[0].portable);
+        assert_eq!(parsed.app[0].bin.as_deref(), Some("bin"));
+
+        let err = toml::from_str::<AppGroup>(&base("bin = \"bin\"\n"))
+            .expect_err("bin needs portable");
+        assert!(err.to_string().contains("require portable"), "{err}");
+
+        let err = toml::from_str::<AppGroup>(&base("portable = true\nargs = \"/S\"\n"))
+            .expect_err("args cannot be portable");
+        assert!(err.to_string().contains("args cannot"), "{err}");
+
+        let err = toml::from_str::<AppGroup>(&base("portable = true\nmatch = \"App\"\n"))
+            .expect_err("match cannot be portable");
+        assert!(err.to_string().contains("match cannot"), "{err}");
+
+        let err = toml::from_str::<AppGroup>(&base("portable = true\nbin = \"../escape\"\n"))
+            .expect_err("bin must not escape");
+        assert!(err.to_string().contains("relative subdirectory"), "{err}");
+
+        let err = toml::from_str::<AppGroup>(&base("portable = true\nbin_name = \"a\\\\b.exe\"\n"))
+            .expect_err("bin_name must be a file name");
+        assert!(err.to_string().contains("bin_name"), "{err}");
+
+        let winget_portable = format!(
+            "{prefix}id = \"Vendor.App\"\nportable = true\n"
+        );
+        let err = toml::from_str::<AppGroup>(&winget_portable)
+            .expect_err("portable needs github");
+        assert!(err.to_string().contains("only allowed"), "{err}");
+    }
+
+    #[test]
+    fn merged_path_expands_and_deduplicates() {
+        let machine = String::from(r"%TEMP%\bin;C:\Windows");
+        let user = String::from(r"%LOCALAPPDATA%\Programs;c:\windows");
+        let process = String::from("C:\\Tools;%TEMP%\\bin");
+        let merged = join_env_paths(&[machine, user, process], &lookup);
+        assert_eq!(
+            merged,
+            r"C:\Temp\bin;C:\Windows;C:\Users\test\AppData\Local\Programs;C:\Tools"
+        );
+        assert_eq!(join_env_paths(&[String::new(), String::from(" ; ")], &lookup), "");
+        assert_eq!(
+            join_env_paths(&[String::from("%KEEP%")], &lookup),
+            "%KEEP%"
+        );
+    }
+
+    #[test]
+    fn programs_resolve_against_a_path_list() {
+        let dir = sys::temp_file("winforge-test-path");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let script = dir.join("npm.cmd");
+        fs::write(&script, "echo hi\n").expect("write cmd");
+        let path = dir.to_string_lossy().to_string();
+        let (program, shell) = resolve_program("npm", &path).expect("npm resolves");
+        assert_eq!(program, script);
+        assert!(shell);
+        assert!(resolve_program("missing", &path).is_none());
+        let explicit = resolve_program(&script.to_string_lossy(), "").expect("explicit path");
+        assert!(explicit.1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn post_lists_parse_and_validate() {
+        let text = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"Go\"\ndesc = \"d\"\nid = \"GoLang.Go\"\npost = [\"go install a@latest\", \"go install b@latest\"]\n";
+        let parsed = group(text);
+        assert_eq!(parsed.app[0].post.len(), 2);
+        assert_eq!(parsed.app[0].post[0], "go install a@latest");
+
+        let bad = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"Go\"\ndesc = \"d\"\nid = \"GoLang.Go\"\npost = [\"  \"]\n";
+        let err = toml::from_str::<AppGroup>(bad).expect_err("empty post");
+        assert!(err.to_string().contains("post command"), "{err}");
+    }
+
+    #[test]
+    fn catalog_apps_are_valid() {
+        let mut github_portable = 0;
+        let mut posted = 0;
+        for app_group in catalog::app_groups() {
+            for app in &app_group.app {
+                assert_eq!(
+                    app.source_problem(),
+                    None,
+                    "app {} has invalid source fields",
+                    app.id
+                );
+                if app.portable {
+                    github_portable += 1;
+                    assert!(portable_plan(app, Path::new(r"C:\Local")).is_ok());
+                }
+                if !app.post.is_empty() {
+                    posted += 1;
+                }
+            }
+        }
+        assert_eq!(github_portable, 3);
+        assert_eq!(posted, 3);
+    }
+
+    #[test]
+    fn catalog_portable_apps_match_real_assets() {
+        let kotlin = vec![
+            ReleaseAsset {
+                name: String::from(
+                    "kotlin-compiler-graalvm-native-image-windows-x86_64-2.5.0.zip",
+                ),
+                url: String::from("https://example/graalvm.zip"),
+            },
+            ReleaseAsset {
+                name: String::from("kotlin-compiler-2.5.0.zip"),
+                url: String::from("https://example/kotlin.zip"),
+            },
+        ];
+        let ouch = vec![ReleaseAsset {
+            name: String::from("ouch-x86_64-pc-windows-msvc.zip"),
+            url: String::from("https://example/ouch.zip"),
+        }];
+        let ktlint = vec![ReleaseAsset {
+            name: String::from("ktlint_windows-x86-64.exe"),
+            url: String::from("https://example/ktlint.exe"),
+        }];
+        for app_group in catalog::app_groups() {
+            for app in &app_group.app {
+                if !app.portable {
+                    continue;
+                }
+                let (assets, expected) = match app.id.as_str() {
+                    "JetBrains/kotlin" => (&kotlin, "kotlin-compiler-2.5.0.zip"),
+                    "ouch-org/ouch" => (&ouch, "ouch-x86_64-pc-windows-msvc.zip"),
+                    "pinterest/ktlint" => (&ktlint, "ktlint_windows-x86-64.exe"),
+                    other => panic!("unexpected portable app {other}"),
+                };
+                let chosen = select_asset(
+                    assets,
+                    app.asset.as_deref().expect("asset"),
+                    app.asset_exclude.as_deref(),
+                );
+                assert_eq!(
+                    chosen.map(|asset| asset.name.as_str()),
+                    Some(expected),
+                    "app {}",
+                    app.id
+                );
+            }
+        }
     }
 }

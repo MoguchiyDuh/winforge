@@ -30,3 +30,8 @@ id = "advaith.CurrencyConverterPowerToys"
 name = "PowerToys Run: Everything"
 desc = "PowerToys Run plugin that searches the Everything index"
 id = "lin-ycv.EverythingPowerToys"
+[[app]]
+name = "Visual C++ Redistributable 2015-2022 (x64)"
+desc = "Visual C++ 2015-2022 x64 runtime libraries"
+id = "Microsoft.VCRedist.2015+.x64"
+
