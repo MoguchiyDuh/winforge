@@ -16,6 +16,17 @@ pub fn packs() -> Vec<Pack> {
     return out;
 }
 
+pub fn all_packs() -> Vec<Pack> {
+    let mut out = Vec::new();
+    for (name, text) in PACK_FILES {
+        match toml::from_str::<Pack>(text) {
+            Ok(pack) => out.push(pack),
+            Err(err) => eprintln!("winforge: pack {name} failed to parse: {err}"),
+        }
+    }
+    return out;
+}
+
 pub fn app_groups() -> Vec<AppGroup> {
     let mut out = Vec::new();
     for (name, text) in APP_FILES {
