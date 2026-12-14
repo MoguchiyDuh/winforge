@@ -3,11 +3,14 @@ use std::io;
 
 use winreg::enums::{
     HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_QUERY_VALUE,
-    KEY_SET_VALUE, REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_MULTI_SZ, REG_QWORD, REG_SZ,
+    KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_DWORD, REG_DWORD_BIG_ENDIAN, REG_EXPAND_SZ,
+    REG_FULL_RESOURCE_DESCRIPTOR, REG_LINK, REG_MULTI_SZ, REG_NONE, REG_QWORD,
+    REG_RESOURCE_LIST, REG_RESOURCE_REQUIREMENTS_LIST, REG_SZ,
 };
 use winreg::{HKEY, RegKey, RegValue};
 
 use super::{Outcome, Status, Which};
+use crate::journal::RegistryState;
 use crate::schema::{DeleteWord, RegType, RegistryAction, RegistryValue, Value};
 
 pub fn status(act: &RegistryAction, oneway: bool) -> Status {
@@ -206,4 +209,434 @@ fn multi_wide_bytes(list: &[String]) -> Vec<u8> {
     }
     units.push(0);
     return units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+}
+
+pub fn capture(act: &RegistryAction) -> Result<RegistryState, String> {
+    let (hive, subkey) = split_path(&act.path)?;
+    let key = match RegKey::predef(hive).open_subkey_with_flags(subkey, KEY_QUERY_VALUE) {
+        Ok(key) => key,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok(RegistryState::Absent {
+                key_existed: false,
+                created: Vec::new(),
+            });
+        }
+        Err(err) => return Err(format!("cannot open registry key {}: {err}", act.path)),
+    };
+    return match key.get_raw_value(&act.name) {
+        Ok(value) => Ok(capture_value(&value)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(RegistryState::Absent {
+            key_existed: true,
+            created: Vec::new(),
+        }),
+        Err(err) => Err(format!(
+            "cannot read registry value {}\\{}: {err}",
+            act.path, act.name
+        )),
+    };
+}
+
+pub fn restore(act: &RegistryAction, state: &RegistryState) -> Outcome {
+    return match state {
+        RegistryState::Absent { created, .. } => restore_absent(act, created),
+        _ => restore_value(act, state),
+    };
+}
+
+pub fn ensure_key(path: &str) -> Result<Vec<String>, String> {
+    let (hive, subkey) = split_path(path)?;
+    let root = RegKey::predef(hive);
+    let mut created: Vec<String> = Vec::new();
+    let mut walked = String::new();
+    for segment in subkey.split('\\').filter(|part| !part.is_empty()) {
+        if !walked.is_empty() {
+            walked.push('\\');
+        }
+        walked.push_str(segment);
+        match root.open_subkey_with_flags(&walked, KEY_QUERY_VALUE) {
+            Ok(_) => continue,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("cannot open registry key {path}: {err}")),
+        }
+        if let Err(err) = root.create_subkey(&walked) {
+            return Err(format!("cannot create registry key {path}: {err}"));
+        }
+        created.push(segment.to_owned());
+    }
+    return Ok(created);
+}
+
+fn capture_value(value: &RegValue<'_>) -> RegistryState {
+    let vtype = value.vtype.clone();
+    return match vtype {
+        REG_DWORD if value.bytes.len() == 4 => RegistryState::Dword {
+            data: u32::from_le_bytes([
+                value.bytes[0],
+                value.bytes[1],
+                value.bytes[2],
+                value.bytes[3],
+            ]),
+        },
+        REG_QWORD if value.bytes.len() == 8 => RegistryState::Qword {
+            data: u64::from_le_bytes([
+                value.bytes[0],
+                value.bytes[1],
+                value.bytes[2],
+                value.bytes[3],
+                value.bytes[4],
+                value.bytes[5],
+                value.bytes[6],
+                value.bytes[7],
+            ]),
+        },
+        REG_SZ => RegistryState::Sz {
+            data: wide_string(&value.bytes),
+        },
+        REG_EXPAND_SZ => RegistryState::ExpandSz {
+            data: wide_string(&value.bytes),
+        },
+        REG_MULTI_SZ => RegistryState::MultiSz {
+            data: wide_list(&value.bytes),
+        },
+        REG_BINARY => RegistryState::Binary {
+            data: value.bytes.to_vec(),
+        },
+        other => RegistryState::Other {
+            vtype: other as u32,
+            data: value.bytes.to_vec(),
+        },
+    };
+}
+
+fn wide_string(bytes: &[u8]) -> String {
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let mut units: Vec<u16> = pairs
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    while units.last() == Some(&0) {
+        units.pop();
+    }
+    return String::from_utf16_lossy(&units);
+}
+
+fn wide_list(bytes: &[u8]) -> Vec<String> {
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let mut units: Vec<u16> = pairs
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    while units.last() == Some(&0) {
+        units.pop();
+    }
+    if units.is_empty() {
+        return Vec::new();
+    }
+    return units
+        .split(|unit| *unit == 0)
+        .map(String::from_utf16_lossy)
+        .collect();
+}
+
+fn state_value(state: &RegistryState) -> Option<RegValue<'static>> {
+    return match state {
+        RegistryState::Dword { data } => Some(dword(*data)),
+        RegistryState::Qword { data } => Some(qword(*data)),
+        RegistryState::Sz { data } => Some(string_value(data, REG_SZ)),
+        RegistryState::ExpandSz { data } => Some(string_value(data, REG_EXPAND_SZ)),
+        RegistryState::MultiSz { data } => Some(RegValue {
+            bytes: Cow::Owned(multi_wide_bytes(data)),
+            vtype: REG_MULTI_SZ,
+        }),
+        RegistryState::Binary { data } => Some(RegValue {
+            bytes: Cow::Owned(data.clone()),
+            vtype: REG_BINARY,
+        }),
+        RegistryState::Other { vtype, data } => Some(RegValue {
+            bytes: Cow::Owned(data.clone()),
+            vtype: vtype_from(*vtype),
+        }),
+        RegistryState::Absent { .. } => None,
+    };
+}
+
+fn vtype_from(raw: u32) -> winreg::enums::RegType {
+    return match raw {
+        0 => REG_NONE,
+        1 => REG_SZ,
+        2 => REG_EXPAND_SZ,
+        3 => REG_BINARY,
+        4 => REG_DWORD,
+        5 => REG_DWORD_BIG_ENDIAN,
+        6 => REG_LINK,
+        7 => REG_MULTI_SZ,
+        8 => REG_RESOURCE_LIST,
+        9 => REG_FULL_RESOURCE_DESCRIPTOR,
+        10 => REG_RESOURCE_REQUIREMENTS_LIST,
+        _ => REG_QWORD,
+    };
+}
+
+fn restore_value(act: &RegistryAction, state: &RegistryState) -> Outcome {
+    let Some(value) = state_value(state) else {
+        return Outcome::Failed(String::from("journal entry has no registry value"));
+    };
+    let (hive, subkey) = match split_path(&act.path) {
+        Ok(parts) => parts,
+        Err(err) => return Outcome::Failed(err),
+    };
+    let root = RegKey::predef(hive);
+    let key = match root.open_subkey_with_flags(subkey, KEY_QUERY_VALUE | KEY_SET_VALUE) {
+        Ok(key) => key,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => match root.create_subkey(subkey) {
+            Ok((key, _)) => key,
+            Err(err) => {
+                return Outcome::Failed(format!("cannot create registry key {}: {err}", act.path));
+            }
+        },
+        Err(err) => {
+            return Outcome::Failed(format!("cannot open registry key {}: {err}", act.path));
+        }
+    };
+    if let Err(err) = key.set_raw_value(&act.name, &value) {
+        return Outcome::Failed(format!(
+            "cannot restore registry value {}\\{}: {err}",
+            act.path, act.name
+        ));
+    }
+    return Outcome::Done;
+}
+
+fn restore_absent(act: &RegistryAction, created: &[String]) -> Outcome {
+    let (hive, subkey) = match split_path(&act.path) {
+        Ok(parts) => parts,
+        Err(err) => return Outcome::Failed(err),
+    };
+    let root = RegKey::predef(hive);
+    match root.open_subkey_with_flags(subkey, KEY_QUERY_VALUE | KEY_SET_VALUE) {
+        Ok(key) => match key.delete_value(&act.name) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Outcome::Failed(format!(
+                    "cannot delete registry value {}\\{}: {err}",
+                    act.path, act.name
+                ));
+            }
+        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Outcome::Failed(format!("cannot open registry key {}: {err}", act.path));
+        }
+    }
+    if let Err(err) = remove_created(&root, subkey, created) {
+        return Outcome::Failed(err);
+    }
+    return Outcome::Done;
+}
+
+fn remove_created(root: &RegKey, subkey: &str, created: &[String]) -> Result<(), String> {
+    if created.is_empty() {
+        return Ok(());
+    }
+    let segments: Vec<&str> = subkey.split('\\').filter(|part| !part.is_empty()).collect();
+    if segments.len() < created.len() {
+        return Ok(());
+    }
+    let start = segments.len() - created.len();
+    for (offset, segment) in created.iter().enumerate() {
+        if !segments[start + offset].eq_ignore_ascii_case(segment) {
+            return Ok(());
+        }
+    }
+    for depth in (1..=created.len()).rev() {
+        let path = segments[..start + depth].join("\\");
+        delete_if_empty(root, &path)?;
+    }
+    return Ok(());
+}
+
+fn delete_if_empty(root: &RegKey, path: &str) -> Result<(), String> {
+    let key = match root.open_subkey_with_flags(path, KEY_READ) {
+        Ok(key) => key,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(format!("cannot open registry key {path}: {err}")),
+    };
+    if key.enum_keys().next().is_some() || key.enum_values().next().is_some() {
+        return Ok(());
+    }
+    return match root.delete_subkey(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("cannot delete registry key {path}: {err}")),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Mutex, MutexGuard};
+
+    const TEST_ROOT: &str = r"Software\winforge-test";
+
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    fn guard() -> MutexGuard<'static, ()> {
+        let held = LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(TEST_ROOT);
+        return held;
+    }
+
+    fn cleanup() {
+        let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(TEST_ROOT);
+    }
+
+    fn sz_act(sub: &str, name: &str) -> RegistryAction {
+        return RegistryAction {
+            os: None,
+            path: format!(r"HKCU\{TEST_ROOT}\{sub}"),
+            name: name.to_owned(),
+            regtype: RegType::Sz,
+            apply: Value::Val(RegistryValue::Str(String::from("applied"))),
+            reset: None,
+        };
+    }
+
+    fn key_exists(path: &str) -> bool {
+        return RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags(path, KEY_QUERY_VALUE)
+            .is_ok();
+    }
+
+    #[test]
+    fn ensure_key_reports_created_segments() {
+        let _held = guard();
+        let path = format!(r"HKCU\{TEST_ROOT}\Sub\Deep");
+        let created = ensure_key(&path).unwrap();
+        assert_eq!(created, vec!["winforge-test", "Sub", "Deep"]);
+        assert!(key_exists(&format!(r"{TEST_ROOT}\Sub\Deep")));
+        let again = ensure_key(&path).unwrap();
+        assert!(again.is_empty());
+        cleanup();
+        assert!(!key_exists(TEST_ROOT));
+    }
+
+    #[test]
+    fn capture_absent_key_then_restore_removes_created_keys() {
+        let _held = guard();
+        let act = sz_act(r"Sub\Deep", "Value");
+        let mut state = capture(&act).unwrap();
+        assert_eq!(
+            state,
+            RegistryState::Absent {
+                key_existed: false,
+                created: Vec::new()
+            }
+        );
+        let created = ensure_key(&act.path).unwrap();
+        *state.created_mut().unwrap() = created;
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(format!(r"{TEST_ROOT}\Sub\Deep"))
+            .unwrap()
+            .0;
+        key.set_value("Value", &String::from("applied")).unwrap();
+        assert_eq!(restore(&act, &state), Outcome::Done);
+        assert!(!key_exists(&format!(r"{TEST_ROOT}\Sub\Deep")));
+        assert!(!key_exists(&format!(r"{TEST_ROOT}\Sub")));
+        assert!(!key_exists(TEST_ROOT));
+        cleanup();
+    }
+
+    #[test]
+    fn capture_absent_value_keeps_existing_key() {
+        let _held = guard();
+        let act = sz_act("Sub", "Value");
+        RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(format!(r"{TEST_ROOT}\Sub"))
+            .unwrap();
+        let state = capture(&act).unwrap();
+        assert_eq!(
+            state,
+            RegistryState::Absent {
+                key_existed: true,
+                created: Vec::new()
+            }
+        );
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags(format!(r"{TEST_ROOT}\Sub"), KEY_SET_VALUE)
+            .unwrap();
+        key.set_value("Value", &String::from("applied")).unwrap();
+        assert_eq!(restore(&act, &state), Outcome::Done);
+        assert!(key_exists(&format!(r"{TEST_ROOT}\Sub")));
+        assert!(key.get_raw_value("Value").is_err());
+        cleanup();
+    }
+
+    #[test]
+    fn capture_and_restore_string_value() {
+        let _held = guard();
+        let act = sz_act("Sub", "Value");
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(format!(r"{TEST_ROOT}\Sub"))
+            .unwrap()
+            .0;
+        key.set_value("Value", &String::from("stock text")).unwrap();
+        let state = capture(&act).unwrap();
+        assert_eq!(
+            state,
+            RegistryState::Sz {
+                data: String::from("stock text")
+            }
+        );
+        key.set_value("Value", &String::from("applied")).unwrap();
+        assert_eq!(restore(&act, &state), Outcome::Done);
+        let restored: String = key.get_value("Value").unwrap();
+        assert_eq!(restored, "stock text");
+        cleanup();
+    }
+
+    #[test]
+    fn capture_and_restore_dword_and_multi_sz() {
+        let _held = guard();
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(format!(r"{TEST_ROOT}\Types"))
+            .unwrap()
+            .0;
+        key.set_value("Num", &7u32).unwrap();
+        let mut act = sz_act("Types", "Num");
+        act.regtype = RegType::Dword;
+        let state = capture(&act).unwrap();
+        assert_eq!(state, RegistryState::Dword { data: 7 });
+        key.set_value("Num", &9u32).unwrap();
+        assert_eq!(restore(&act, &state), Outcome::Done);
+        let num: u32 = key.get_value("Num").unwrap();
+        assert_eq!(num, 7);
+        key.set_value("List", &vec![String::from("a"), String::from("b")])
+            .unwrap();
+        let mut list_act = sz_act("Types", "List");
+        list_act.regtype = RegType::MultiSz;
+        let list_state = capture(&list_act).unwrap();
+        assert_eq!(
+            list_state,
+            RegistryState::MultiSz {
+                data: vec![String::from("a"), String::from("b")]
+            }
+        );
+        key.set_value("List", &vec![String::from("z")]).unwrap();
+        assert_eq!(restore(&list_act, &list_state), Outcome::Done);
+        let restored: Vec<String> = key.get_value("List").unwrap();
+        assert_eq!(restored, vec![String::from("a"), String::from("b")]);
+        cleanup();
+    }
+
+    #[test]
+    fn ensure_key_never_reports_existing_segments() {
+        let _held = guard();
+        RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(format!(r"{TEST_ROOT}\Owned"))
+            .unwrap();
+        let created = ensure_key(&format!(r"HKCU\{TEST_ROOT}\Owned\Fresh")).unwrap();
+        assert_eq!(created, vec!["Fresh"]);
+        cleanup();
+    }
 }

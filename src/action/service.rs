@@ -1,9 +1,10 @@
 use std::io;
 
-use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE};
+use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE};
 use winreg::{RegKey, RegValue};
 
 use super::{Outcome, Status, Which};
+use crate::journal::ServiceState;
 use crate::schema::{ServiceAction, ServiceStart};
 use crate::sys;
 
@@ -162,4 +163,170 @@ fn change(act: &ServiceAction, which: Which) -> Outcome {
         }
     }
     return Outcome::Done;
+}
+
+fn stop_quiet(name: &str) {
+    match sys::run(
+        &sys::system32("sc.exe"),
+        &["stop", name],
+        sys::TIMEOUT_PROBE,
+    ) {
+        Ok(stop) if !stop.status.success() => {
+            sys::log(&format!("sc stop {name} failed, ignored"));
+        }
+        Err(err) => sys::log(&format!("sc stop {name} failed, ignored: {err}")),
+        Ok(_) => {}
+    }
+}
+
+pub fn capture(act: &ServiceAction) -> Result<ServiceState, String> {
+    let current = query_start(&act.name)?;
+    return Ok(capture_state(current));
+}
+
+fn capture_state(current: Option<Start>) -> ServiceState {
+    return match current {
+        Some(start) => ServiceState::Present {
+            start: start_word(start),
+            delayed: start == Start::AutoDelayed,
+        },
+        None => ServiceState::Absent,
+    };
+}
+
+fn start_word(start: Start) -> ServiceStart {
+    return match start {
+        Start::Boot => ServiceStart::Boot,
+        Start::System => ServiceStart::System,
+        Start::Auto | Start::AutoDelayed => ServiceStart::Auto,
+        Start::Demand => ServiceStart::Manual,
+        Start::Disabled => ServiceStart::Disabled,
+    };
+}
+
+pub fn restore(act: &ServiceAction, state: &ServiceState) -> Outcome {
+    return match state {
+        ServiceState::Present { start, delayed } => restore_start(act, *start, *delayed),
+        ServiceState::Absent => {
+            sys::log(&format!(
+                "service {} was absent before apply, nothing to restore",
+                act.name
+            ));
+            Outcome::Skipped
+        }
+    };
+}
+
+fn restore_start(act: &ServiceAction, start: ServiceStart, delayed: bool) -> Outcome {
+    match query_start(&act.name) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            sys::log(&format!("service {} not found, skipped", act.name));
+            return Outcome::Skipped;
+        }
+        Err(err) => return Outcome::Failed(err),
+    }
+    let word = if delayed {
+        "delayed-auto"
+    } else {
+        sc_word(to_start(start))
+    };
+    let out = match sys::run(
+        &sys::system32("sc.exe"),
+        &["config", &act.name, "start=", word],
+        sys::TIMEOUT_PROBE,
+    ) {
+        Ok(out) => out,
+        Err(err) => return Outcome::Failed(err),
+    };
+    if !out.status.success() {
+        return Outcome::Failed(format!(
+            "sc config {} failed: {}",
+            act.name,
+            sys::output_text(&out)
+        ));
+    }
+    if !delayed && let Err(err) = clear_delayed(&act.name) {
+        return Outcome::Failed(err);
+    }
+    if matches!(to_start(start), Start::Demand | Start::Disabled) {
+        stop_quiet(&act.name);
+    }
+    return Outcome::Done;
+}
+
+fn clear_delayed(name: &str) -> Result<(), String> {
+    let key_path = format!(r"SYSTEM\CurrentControlSet\Services\{name}");
+    let key = match RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(&key_path, KEY_SET_VALUE)
+    {
+        Ok(key) => key,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(format!("cannot open service key {key_path}: {err}")),
+    };
+    return match key.delete_value("DelayedAutostart") {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("cannot clear DelayedAutostart for {name}: {err}")),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_state_maps_every_start_type() {
+        assert_eq!(
+            capture_state(Some(Start::Boot)),
+            ServiceState::Present {
+                start: ServiceStart::Boot,
+                delayed: false
+            }
+        );
+        assert_eq!(
+            capture_state(Some(Start::System)),
+            ServiceState::Present {
+                start: ServiceStart::System,
+                delayed: false
+            }
+        );
+        assert_eq!(
+            capture_state(Some(Start::Auto)),
+            ServiceState::Present {
+                start: ServiceStart::Auto,
+                delayed: false
+            }
+        );
+        assert_eq!(
+            capture_state(Some(Start::AutoDelayed)),
+            ServiceState::Present {
+                start: ServiceStart::Auto,
+                delayed: true
+            }
+        );
+        assert_eq!(
+            capture_state(Some(Start::Demand)),
+            ServiceState::Present {
+                start: ServiceStart::Manual,
+                delayed: false
+            }
+        );
+        assert_eq!(
+            capture_state(Some(Start::Disabled)),
+            ServiceState::Present {
+                start: ServiceStart::Disabled,
+                delayed: false
+            }
+        );
+        assert_eq!(capture_state(None), ServiceState::Absent);
+    }
+
+    #[test]
+    fn captured_start_words_restore_to_the_same_sc_word() {
+        for start in [Start::Boot, Start::System, Start::Auto, Start::Demand, Start::Disabled] {
+            assert_eq!(to_start(start_word(start)), start);
+        }
+        assert_eq!(to_start(start_word(Start::AutoDelayed)), Start::Auto);
+    }
 }
