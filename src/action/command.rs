@@ -7,9 +7,15 @@ use crate::sys;
 pub fn current(act: &CommandAction) -> (Status, String) {
     let out = match sys::run_script_scan(&act.check, sys::TIMEOUT_SCRIPT) {
         Ok(out) => out,
-        Err(_) => return (Status::Unknown, String::from("unknown")),
+        Err(_) => return status_for_code(None),
     };
-    let code = out.status.code().unwrap_or(-1);
+    return status_for_code(Some(out.status.code().unwrap_or(-1)));
+}
+
+pub fn status_for_code(code: Option<i32>) -> (Status, String) {
+    let Some(code) = code else {
+        return (Status::Unknown, String::from("unknown"));
+    };
     let status = match code {
         0 => Status::Applied,
         1 => Status::Default,
@@ -18,16 +24,135 @@ pub fn current(act: &CommandAction) -> (Status, String) {
     return (status, format!("rc {code}"));
 }
 
-pub fn apply(act: &CommandAction) -> Outcome {
-    let outcome = change(&act.apply);
-    if outcome != Outcome::Done {
-        return outcome;
+const CMD_MARK: &str = "---WF-CMD---|";
+
+pub fn combined_script(apply_path: &std::path::Path, check_path: &std::path::Path) -> String {
+    let apply = ps_literal(&apply_path.to_string_lossy());
+    let check = ps_literal(&check_path.to_string_lossy());
+    return format!(
+        "$global:LASTEXITCODE = 0\n\
+         try {{ & {apply} 2>&1 }} catch {{ $_ | Out-String; $global:LASTEXITCODE = 1 }}\n\
+         $__wf_apply_rc = $global:LASTEXITCODE\n\
+         $__wf_check_rc = -1\n\
+         if ($__wf_apply_rc -eq 0) {{\n\
+         \x20 $global:LASTEXITCODE = 0\n\
+         \x20 try {{ $__wf_check_out = & {check} 2>&1 }} catch {{ $global:LASTEXITCODE = 1 }}\n\
+         \x20 $__wf_check_rc = $global:LASTEXITCODE\n\
+         }}\n\
+         Write-Output (\"{CMD_MARK}\" + $__wf_apply_rc + \"|\" + $__wf_check_rc)\n\
+         exit 0\n"
+    );
+}
+
+fn ps_literal(text: &str) -> String {
+    return format!("'{}'", text.replace('\'', "''"));
+}
+
+fn split_combined(out: &Output) -> (Option<(i32, i32)>, String) {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut codes = None;
+    let mut kept = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix(CMD_MARK)
+            && let Some((apply, check)) = rest.split_once('|')
+            && let (Ok(apply), Ok(check)) =
+                (apply.trim().parse::<i32>(), check.trim().parse::<i32>())
+        {
+            codes = Some((apply, check));
+            continue;
+        }
+        kept.push(line);
     }
-    return match current(act).0 {
-        Status::Applied => Outcome::Done,
-        Status::Default => Outcome::Failed("applied, but check still reports default".into()),
+    let mut text = kept.join("\n").trim_end().to_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !stderr.trim().is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(stderr.trim_end());
+    }
+    return (codes, text);
+}
+
+fn failure_text_from_text(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::from("no error output");
+    }
+    return trimmed.to_owned();
+}
+
+pub fn combined_outcome(codes: Option<(i32, i32)>, text: &str) -> Option<(Option<String>, Outcome)> {
+    let (apply_code, check_code) = codes?;
+    if apply_code == 3 {
+        return Some((None, Outcome::Skipped));
+    }
+    if apply_code != 0 {
+        let message = format!(
+            "command failed ({apply_code}): {}",
+            failure_text_from_text(text)
+        );
+        return Some((None, Outcome::Failed(message)));
+    }
+    let logged = if text.trim().is_empty() {
+        None
+    } else {
+        Some(text.trim().to_owned())
+    };
+    let outcome = match check_code {
+        0 => Outcome::Done,
+        1 => Outcome::Failed("applied, but check still reports default".into()),
         _ => Outcome::Failed("applied, but check could not confirm".into()),
     };
+    return Some((logged, outcome));
+}
+
+fn apply_combined_with(
+    apply_script: &str,
+    check_script: &str,
+    run: &dyn Fn(&str) -> Result<Output, String>,
+) -> Outcome {
+    let apply_path = match sys::write_temp("winforge-ps-apply", "ps1", apply_script.as_bytes()) {
+        Ok(path) => path,
+        Err(err) => return Outcome::Failed(err),
+    };
+    let check_path = match sys::write_temp("winforge-ps-check", "ps1", check_script.as_bytes()) {
+        Ok(path) => path,
+        Err(err) => {
+            let _ = std::fs::remove_file(&apply_path);
+            return Outcome::Failed(err);
+        }
+    };
+    let script = combined_script(&apply_path, &check_path);
+    let result = run(&script);
+    let _ = std::fs::remove_file(&apply_path);
+    let _ = std::fs::remove_file(&check_path);
+    let out = match result {
+        Ok(out) => out,
+        Err(err) => return Outcome::Failed(err),
+    };
+    let (codes, text) = split_combined(&out);
+    let (logged, outcome) = match combined_outcome(codes, &text) {
+        Some(result) => result,
+        None => {
+            let code = out.status.code().unwrap_or(-1);
+            if code == 3 {
+                return Outcome::Skipped;
+            }
+            return Outcome::Failed(format!("command failed ({code}): {}", failure_text_from_text(&text)));
+        }
+    };
+    if let Some(text) = logged {
+        sys::log(&text);
+    }
+    return outcome;
+}
+
+pub fn apply(act: &CommandAction) -> Outcome {
+    return apply_combined_with(&act.apply, &act.check, &|text| {
+        sys::run_script(text, sys::TIMEOUT_SCRIPT)
+    });
 }
 
 pub fn reset(act: &CommandAction) -> Outcome {
@@ -153,5 +278,115 @@ mod tests {
         assert_eq!(change_with("x", &run), Outcome::Done);
         let noisy = |_script: &str| Ok(output(0, "Recall payload already removed\r\n", ""));
         assert_eq!(change_with("x", &noisy), Outcome::Done);
+    }
+
+    #[test]
+    fn combined_script_runs_check_only_after_apply_success() {
+        let script = combined_script(
+            std::path::Path::new(r"C:\Temp\ap.ps1"),
+            std::path::Path::new(r"C:\Temp\chk.ps1"),
+        );
+        assert!(script.contains("'C:\\Temp\\ap.ps1'"), "{script}");
+        assert!(script.contains("'C:\\Temp\\chk.ps1'"), "{script}");
+        assert!(
+            script.contains("if ($__wf_apply_rc -eq 0) {\n  $global:LASTEXITCODE = 0"),
+            "{script}"
+        );
+        assert!(script.contains("---WF-CMD---|"), "{script}");
+    }
+
+    #[test]
+    fn combined_outcome_maps_codes_and_text() {
+        assert_eq!(
+            combined_outcome(Some((3, -1)), "skipped"),
+            Some((None, Outcome::Skipped))
+        );
+        assert_eq!(
+            combined_outcome(Some((2, -1)), "boom\r\n"),
+            Some((
+                None,
+                Outcome::Failed(String::from("command failed (2): boom"))
+            ))
+        );
+        assert_eq!(
+            combined_outcome(Some((2, -1)), ""),
+            Some((
+                None,
+                Outcome::Failed(String::from("command failed (2): no error output"))
+            ))
+        );
+        assert_eq!(
+            combined_outcome(Some((0, 0)), " done \n"),
+            Some((Some(String::from("done")), Outcome::Done))
+        );
+        assert_eq!(
+            combined_outcome(Some((0, 0)), ""),
+            Some((None, Outcome::Done))
+        );
+        assert_eq!(
+            combined_outcome(Some((0, 1)), ""),
+            Some((
+                None,
+                Outcome::Failed(String::from("applied, but check still reports default"))
+            ))
+        );
+        assert_eq!(
+            combined_outcome(Some((0, 7)), ""),
+            Some((
+                None,
+                Outcome::Failed(String::from("applied, but check could not confirm"))
+            ))
+        );
+        assert_eq!(combined_outcome(None, ""), None);
+    }
+
+    #[test]
+    fn combined_apply_uses_one_runner_call() {
+        let calls = std::cell::Cell::new(0);
+        let run = |script: &str| {
+            calls.set(calls.get() + 1);
+            assert!(script.contains("---WF-CMD---|"), "{script}");
+            Ok(output(0, "applied text\r\n---WF-CMD---|0|0\r\n", ""))
+        };
+        let outcome = apply_combined_with("apply", "check", &run);
+        assert_eq!(outcome, Outcome::Done);
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn combined_apply_failure_keeps_error_text_and_skips_check() {
+        let run = |_script: &str| {
+            Ok(output(
+                0,
+                "Hibernation failed\r\n---WF-CMD---|1|-1\r\n",
+                "native stderr\r\n",
+            ))
+        };
+        let outcome = apply_combined_with("apply", "check", &run);
+        match outcome {
+            Outcome::Failed(message) => {
+                assert!(message.starts_with("command failed (1): "), "{message}");
+                assert!(message.contains("Hibernation failed"), "{message}");
+                assert!(message.contains("native stderr"), "{message}");
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn combined_apply_runner_error_fails() {
+        let run = |_script: &str| Err(String::from("powershell host died"));
+        assert_eq!(
+            apply_combined_with("apply", "check", &run),
+            Outcome::Failed(String::from("powershell host died"))
+        );
+    }
+
+    #[test]
+    fn split_combined_separates_marker_and_output() {
+        let out = output(0, "line one\r\n---WF-CMD---|0|1\r\ntwo\r\n", "err\r\n");
+        let (codes, text) = split_combined(&out);
+        assert_eq!(codes, Some((0, 1)));
+        assert_eq!(text, "line one\ntwo\nerr");
     }
 }
