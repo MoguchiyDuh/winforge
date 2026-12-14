@@ -2,12 +2,15 @@ meta = { id = "gaming", title = "Gaming" }
 
 [[app]]
 name = "Steam"
+desc = "Game store, library and launcher"
 id = "Valve.Steam"
 
 [[app]]
 name = "Moonlight"
+desc = "Stream games from a GameStream host"
 id = "MoonlightGameStreamingProject.Moonlight"
 
 [[app]]
 name = "Vortex"
+desc = "Mod manager for Nexus Mods game mods"
 id = "NexusMods.Vortex"

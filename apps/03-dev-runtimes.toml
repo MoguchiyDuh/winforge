@@ -2,49 +2,61 @@ meta = { id = "dev-runtimes", title = "Dev / runtimes" }
 
 [[app]]
 name = "Git"
+desc = "Git for Windows: git, bash and the credential manager"
 id = "Git.Git"
 
 [[app]]
 name = "GitHub CLI"
+desc = "gh: manage GitHub repos, issues and pull requests"
 id = "GitHub.cli"
 
 [[app]]
 name = "uv (Python manager)"
+desc = "Fast Python package and project manager"
 id = "astral-sh.uv"
 
 [[app]]
 name = "Node.js LTS"
+desc = "Node.js long-term support runtime with npm"
 id = "OpenJS.NodeJS.LTS"
 
 [[app]]
 name = "Lua"
+desc = "Lua 5.4 interpreter for Windows"
 id = "DEVCOM.Lua"
 
 [[app]]
 name = "Rustup"
+desc = "Rust toolchain installer and version manager"
 id = "Rustlang.Rustup"
 
 [[app]]
 name = "MSYS2"
+desc = "POSIX environment with pacman for native Windows builds"
 id = "MSYS2.MSYS2"
 
 [[app]]
 name = "CMake"
+desc = "Cross-platform build system generator"
 id = "Kitware.CMake"
 
 [[app]]
 name = "Ninja"
+desc = "Small and fast build system used by CMake"
 id = "Ninja-build.Ninja"
 
 [[app]]
 name = "VS 2022 Build Tools (C++, no IDE)"
+desc = "MSVC C++ compiler, libraries and Windows SDK, no IDE"
 id = "Microsoft.VisualStudio.2022.BuildTools"
 override = "--quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 
 [[app]]
 name = "VirtualBox"
+desc = "Hypervisor for running virtual machines"
 id = "Oracle.VirtualBox"
 
 [[app]]
 name = "Ubuntu 24.04 (WSL)"
+desc = "Ubuntu 24.04 LTS for Windows Subsystem for Linux"
 id = "Canonical.Ubuntu.2404"
