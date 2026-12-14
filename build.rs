@@ -55,8 +55,33 @@ fn main() {
         else {
             continue;
         };
-        if let Err(err) = toml::from_str::<AppGroup>(&text) {
-            errors.push(format!("{}: {err}", path.display()));
+        let group = match toml::from_str::<AppGroup>(&text) {
+            Ok(group) => group,
+            Err(err) => {
+                errors.push(format!("{}: {err}", path.display()));
+                continue;
+            }
+        };
+        if group.app.is_empty() {
+            errors.push(format!("{} app group has no apps", path.display()));
+        }
+        for app in &group.app {
+            let len = app.desc.chars().count();
+            if app.desc.trim().is_empty() {
+                errors.push(format!("{} app '{}': desc must not be empty", path.display(), app.id));
+            } else if app.desc.contains('\n') || app.desc.contains('\r') {
+                errors.push(format!(
+                    "{} app '{}': desc must be a single line",
+                    path.display(),
+                    app.id
+                ));
+            } else if len > 80 {
+                errors.push(format!(
+                    "{} app '{}': desc is {len} characters, the limit is 80",
+                    path.display(),
+                    app.id
+                ));
+            }
         }
     }
     let mas_dir = manifest.join("mas").join("MAS").join("All-In-One-Version-KL");

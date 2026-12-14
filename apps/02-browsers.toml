@@ -2,12 +2,15 @@ meta = { id = "browsers", title = "Browsers" }
 
 [[app]]
 name = "Firefox"
+desc = "Mozilla Firefox browser with tracking protection"
 id = "Mozilla.Firefox"
 
 [[app]]
 name = "Helium"
+desc = "Minimal Chromium browser with privacy defaults"
 id = "ImputNet.Helium"
 
 [[app]]
 name = "Tor Browser"
+desc = "Hardened Firefox bundled with the Tor network"
 id = "TorProject.TorBrowser"

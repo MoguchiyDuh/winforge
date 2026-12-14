@@ -2,16 +2,24 @@ meta = { id = "network", title = "Network" }
 
 [[app]]
 name = "ZeroTier One (zerotier-cli)"
+desc = "Software-defined VPN with zerotier-cli control"
 id = "ZeroTier.ZeroTierOne"
 
 [[app]]
 name = "Clash Verge Rev"
+desc = "Rule-based proxy client with a GUI (Clash Meta)"
 id = "ClashVergeRev.ClashVergeRev"
 
 [[app]]
 name = "Tailscale"
+desc = "WireGuard-based mesh VPN for your devices"
 id = "Tailscale.Tailscale"
 
 [[app]]
 name = "RustDesk"
-id = "RustDesk.RustDesk"
+desc = "Remote desktop with a self-hostable relay"
+id = "rustdesk/rustdesk"
+source = "github"
+repo = "rustdesk/rustdesk"
+asset = "rustdesk-*-x86_64.msi"
+match = "RustDesk"

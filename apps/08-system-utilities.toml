@@ -2,33 +2,41 @@ meta = { id = "system-utilities", title = "System utilities" }
 
 [[app]]
 name = "WizTree"
+desc = "Fast disk space analyser that reads the MFT directly"
 id = "AntibodySoftware.WizTree"
 
 [[app]]
 name = "Revo Uninstaller"
+desc = "Uninstaller that also removes leftover files and keys"
 id = "RevoUninstaller.RevoUninstaller"
 
 [[app]]
 name = "HWiNFO"
+desc = "Hardware sensors, monitoring and reporting"
 id = "REALiX.HWiNFO"
 
 [[app]]
 name = "CPU-Z"
+desc = "CPU, mainboard and memory information tool"
 id = "CPUID.CPU-Z"
 
 [[app]]
 name = "GPU-Z"
+desc = "Graphics card information and sensor monitoring"
 id = "TechPowerUp.GPU-Z"
 
 [[app]]
 name = "CrystalDiskInfo"
+desc = "SMART health monitor for drives"
 id = "CrystalDewWorld.CrystalDiskInfo"
 
 [[app]]
 name = "Rufus"
+desc = "Bootable USB drive creator for ISO images"
 id = "Rufus.Rufus"
 
 [[app]]
 name = "Wintoys"
+desc = "Windows tweaks and app manager from the Store"
 id = "9N0DW3H4QR9W"
 source = "msstore"

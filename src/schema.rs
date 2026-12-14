@@ -361,17 +361,105 @@ pub struct AppMeta {
 pub enum AppSource {
     Winget,
     Msstore,
+    Github,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize)]
 pub struct App {
     pub name: String,
+    pub desc: String,
     pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<AppSource>,
-    #[serde(default, rename = "override", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "override", skip_serializing_if = "Option::is_none")]
     pub override_: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<String>,
+    #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
+    pub match_: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppDef {
+    name: String,
+    desc: String,
+    id: String,
+    #[serde(default)]
+    source: Option<AppSource>,
+    #[serde(default, rename = "override")]
+    override_: Option<String>,
+    #[serde(default)]
+    repo: Option<String>,
+    #[serde(default)]
+    asset: Option<String>,
+    #[serde(default)]
+    args: Option<String>,
+    #[serde(default, rename = "match")]
+    match_: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for App {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let def = AppDef::deserialize(deserializer)?;
+        let app = App {
+            name: def.name,
+            desc: def.desc,
+            id: def.id,
+            source: def.source,
+            override_: def.override_,
+            repo: def.repo,
+            asset: def.asset,
+            args: def.args,
+            match_: def.match_,
+        };
+        if let Some(problem) = app.source_problem() {
+            return Err(serde::de::Error::custom(problem));
+        }
+        return Ok(app);
+    }
+}
+
+impl App {
+    pub fn source_problem(&self) -> Option<String> {
+        let github = self.source == Some(AppSource::Github);
+        if !github {
+            for (field, value) in [
+                ("repo", self.repo.as_deref()),
+                ("asset", self.asset.as_deref()),
+                ("args", self.args.as_deref()),
+                ("match", self.match_.as_deref()),
+            ] {
+                if value.is_some() {
+                    return Some(format!("{field} is only allowed with source = \"github\""));
+                }
+            }
+            return None;
+        }
+        let Some(repo) = self.repo.as_deref() else {
+            return Some(String::from("source = \"github\" requires repo"));
+        };
+        if repo.split('/').count() != 2
+            || repo.split('/').any(|part| part.trim().is_empty())
+            || repo.chars().any(char::is_whitespace)
+        {
+            return Some(format!("repo must be owner/name, got '{repo}'"));
+        }
+        let Some(asset) = self.asset.as_deref() else {
+            return Some(String::from("source = \"github\" requires asset"));
+        };
+        if asset.trim().is_empty() || asset.chars().any(char::is_whitespace) {
+            return Some(String::from("asset must be a non-empty glob without spaces"));
+        }
+        return None;
+    }
 }
 
 #[cfg(test)]
