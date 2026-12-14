@@ -656,6 +656,7 @@ mod tests {
             regtype: RegType::Sz,
             apply: Value::Val(RegistryValue::Str(String::from("applied"))),
             reset: None,
+            elevation: None,
         };
     }
 
@@ -1000,6 +1001,7 @@ mod tests_current {
             regtype: RegType::Dword,
             apply: Value::Val(RegistryValue::U32(1)),
             reset: Some(Value::Val(RegistryValue::U32(0))),
+            elevation: None,
         };
         assert_eq!(
             current(&act, false),

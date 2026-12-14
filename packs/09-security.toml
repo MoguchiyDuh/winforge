@@ -185,16 +185,25 @@ $dir = 'C:\ProgramData\winforge'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $lines = @(
     '@echo off',
+    'setlocal enabledelayedexpansion',
     'set LOG=C:\ProgramData\winforge\defender-off.log',
+    'set FAILED=',
     '(',
     'echo winforge defender-off %DATE% %TIME%',
     'bcdedit /deletevalue {current} safeboot'
 )
 foreach ($s in $present) {
-    $lines += 'reg add "HKLM\SYSTEM\CurrentControlSet\Services\' + $s.Name + '" /v Start /t REG_DWORD /d 4 /f'
+    $svcKey = 'HKLM\SYSTEM\CurrentControlSet\Services\' + $s.Name
+    $lines += 'reg add "' + $svcKey + '" /v Start /t REG_DWORD /d 4 /f'
+    $lines += 'set "VAL="'
+    $lines += 'for /f "tokens=3" %%A in (''reg query "' + $svcKey + '" /v Start 2^>nul ^| findstr /i "REG_DWORD"'') do set "VAL=%%A"'
+    $lines += 'echo ' + $s.Name + '=!VAL!'
+    $lines += 'if /i not "!VAL!"=="0x4" set "FAILED=!FAILED! ' + $s.Name + '"'
 }
 $lines += 'reg delete "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winforge-defoff" /f'
 $lines += 'sc delete winforge-defoff'
+$lines += 'if defined FAILED echo failed:!FAILED!'
+$lines += 'if not defined FAILED echo ok'
 $lines += 'echo done %DATE% %TIME%'
 $lines += ') >> "%LOG%" 2>&1'
 $lines += 'shutdown /r /t 20 /c "winforge: finishing Defender disable"'
