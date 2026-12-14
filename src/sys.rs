@@ -1,5 +1,6 @@
+use std::cell::RefCell;
 use std::env;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -632,43 +633,84 @@ pub fn timestamp() -> String {
     );
 }
 
-static LOG_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+struct LogState {
+    lines: Vec<String>,
+    file: Option<File>,
+    path: Option<PathBuf>,
+    resolved: bool,
+}
+
+static LOG: Mutex<LogState> = Mutex::new(LogState {
+    lines: Vec::new(),
+    file: None,
+    path: None,
+    resolved: false,
+});
+
+thread_local! {
+    static TAG: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+pub struct LogTag(Option<String>);
+
+impl Drop for LogTag {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        let _ = TAG.try_with(|cell| {
+            *cell.borrow_mut() = previous;
+        });
+    }
+}
+
+pub fn tag(tweak: &str) -> LogTag {
+    let previous = TAG
+        .try_with(|cell| cell.borrow_mut().replace(tweak.to_owned()))
+        .unwrap_or(None);
+    return LogTag(previous);
+}
+
+fn log_path() -> Option<PathBuf> {
+    let base = env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    let dir = base.join("winforge").join("logs");
+    if fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    return Some(dir.join(format!("{}.log", timestamp())));
+}
 
 pub fn log(line: &str) {
-    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
     let stamp = timestamp();
-    if let Ok(mut guard) = LOG_LINES.lock() {
-        guard.push(format!("{stamp} {line}"));
-        if guard.len() > 500 {
-            let overflow = guard.len() - 500;
-            guard.drain(0..overflow);
-        }
-    }
-    let path = PATH.get_or_init(|| {
-        let base = env::var_os("ProgramData")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-        let dir = base.join("winforge").join("logs");
-        if fs::create_dir_all(&dir).is_err() {
-            return None;
-        }
-        return Some(dir.join(format!("{}.log", timestamp())));
-    });
-    let Some(path) = path.as_ref() else {
-        return;
+    let tag = TAG.try_with(|cell| cell.borrow().clone()).unwrap_or(None);
+    let text = match tag {
+        Some(tag) => format!("{stamp} [{tag}] {line}"),
+        None => format!("{stamp} {line}"),
     };
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{stamp} {line}");
+    let mut state = LOG.lock().unwrap_or_else(|err| err.into_inner());
+    state.lines.push(text.clone());
+    if state.lines.len() > 500 {
+        let overflow = state.lines.len() - 500;
+        state.lines.drain(0..overflow);
+    }
+    if !state.resolved {
+        state.resolved = true;
+        state.path = log_path();
+    }
+    if state.file.is_none()
+        && let Some(path) = state.path.as_ref()
+    {
+        state.file = OpenOptions::new().create(true).append(true).open(path).ok();
+    }
+    if let Some(file) = state.file.as_mut() {
+        let _ = writeln!(file, "{text}");
     }
 }
 
 pub fn log_tail(max: usize) -> Vec<String> {
-    let guard = match LOG_LINES.lock() {
-        Ok(guard) => guard,
-        Err(_) => return Vec::new(),
-    };
-    let start = guard.len().saturating_sub(max);
-    return guard[start..].to_vec();
+    let state = LOG.lock().unwrap_or_else(|err| err.into_inner());
+    let start = state.lines.len().saturating_sub(max);
+    return state.lines[start..].to_vec();
 }
 
 fn to_wide(value: &str) -> Vec<u16> {
@@ -809,5 +851,28 @@ mod tests {
             host.exec("x", TIMEOUT_PROBE).unwrap_err(),
             "no powershell"
         );
+    }
+
+    #[test]
+    fn log_lines_carry_the_thread_tag() {
+        let marker = format!("tag-{}", rand_suffix());
+        let inner = format!("inner {marker}");
+        let outer = format!("outer {marker}");
+        {
+            let _tag = tag(&marker);
+            log(&inner);
+        }
+        log(&outer);
+        let lines = log_tail(500);
+        let tagged = lines
+            .iter()
+            .find(|line| line.ends_with(&inner))
+            .expect("tagged line missing");
+        assert!(tagged.contains(&format!("[{marker}]")), "{tagged}");
+        let plain = lines
+            .iter()
+            .find(|line| line.ends_with(&outer))
+            .expect("untagged line missing");
+        assert!(!plain.contains(&format!("[{marker}]")), "{plain}");
     }
 }
