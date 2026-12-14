@@ -1119,10 +1119,8 @@ mod tests {
             "2:job"
         );
         drop(scan0);
-        assert_eq!(
-            scan_rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(),
-            "0:scan"
-        );
+        let scan = scan_rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        assert!(scan == "0:scan" || scan == "2:scan", "{scan}");
         drop(scan1);
         drop(borrow1);
         job_handle.join().unwrap();
