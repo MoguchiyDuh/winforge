@@ -253,14 +253,35 @@ fn capture_state(current: Option<TaskState>) -> RecordedTask {
 pub fn restore(act: &TaskAction, state: &RecordedTask) -> Outcome {
     return match state {
         RecordedTask::Present { enabled } => restore_enabled(act, *enabled),
-        RecordedTask::Absent => {
-            sys::log(&format!(
-                "task {} was absent before apply, nothing to restore",
-                task_id(&act.path, &act.name)
-            ));
-            Outcome::Skipped
-        }
+        RecordedTask::Absent => restore_absent(act),
     };
+}
+
+fn restore_absent(act: &TaskAction) -> Outcome {
+    let id = task_id(&act.path, &act.name);
+    match query_state(&id) {
+        Ok(None) => {
+            sys::log(&format!("task {id} not found, skipped"));
+            return Outcome::Skipped;
+        }
+        Ok(Some(_)) => {}
+        Err(err) => return Outcome::Failed(err),
+    }
+    let out = match sys::run(
+        &sys::system32("schtasks.exe"),
+        &["/Delete", "/TN", &id, "/F"],
+        sys::TIMEOUT_PROBE,
+    ) {
+        Ok(out) => out,
+        Err(err) => return Outcome::Failed(err),
+    };
+    if !out.status.success() {
+        return Outcome::Failed(format!(
+            "schtasks /Delete {id} failed: {}",
+            sys::output_text(&out)
+        ));
+    }
+    return Outcome::Done;
 }
 
 fn restore_enabled(act: &TaskAction, enabled: bool) -> Outcome {

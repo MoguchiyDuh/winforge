@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io;
 
 use winreg::enums::{
@@ -141,9 +142,14 @@ fn change(act: &RegistryAction, which: Which) -> Outcome {
         Ok(parts) => parts,
         Err(err) => return Outcome::Failed(err),
     };
+    if matches!(payload, Value::Delete(DeleteWord { delete: false })) {
+        return Outcome::Failed(String::from("registry payload has delete = false"));
+    }
+    let deleting = matches!(payload, Value::Delete(DeleteWord { delete: true }));
     let root = RegKey::predef(hive);
     let key = match root.open_subkey_with_flags(subkey, KEY_QUERY_VALUE | KEY_SET_VALUE) {
         Ok(key) => key,
+        Err(err) if err.kind() == io::ErrorKind::NotFound && deleting => return Outcome::Done,
         Err(err) if err.kind() == io::ErrorKind::NotFound => match root.create_subkey(subkey) {
             Ok((key, _)) => key,
             Err(err) => {
@@ -467,12 +473,10 @@ fn restore_value(act: &RegistryAction, state: &RegistryState) -> Outcome {
     let root = RegKey::predef(hive);
     let key = match root.open_subkey_with_flags(subkey, KEY_QUERY_VALUE | KEY_SET_VALUE) {
         Ok(key) => key,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => match root.create_subkey(subkey) {
-            Ok((key, _)) => key,
-            Err(err) => {
-                return Outcome::Failed(format!("cannot create registry key {}: {err}", act.path));
-            }
-        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            crate::sys::log(&format!("registry key {} not found, skipped", act.path));
+            return Outcome::Skipped;
+        }
         Err(err) => {
             return Outcome::Failed(format!("cannot open registry key {}: {err}", act.path));
         }
@@ -518,21 +522,94 @@ fn remove_created(root: &RegKey, subkey: &str, created: &[String]) -> Result<(),
     if created.is_empty() {
         return Ok(());
     }
-    let segments: Vec<&str> = subkey.split('\\').filter(|part| !part.is_empty()).collect();
-    if segments.len() < created.len() {
+    let Some((start, segments)) = created_range(subkey, created) else {
         return Ok(());
-    }
-    let start = segments.len() - created.len();
-    for (offset, segment) in created.iter().enumerate() {
-        if !segments[start + offset].eq_ignore_ascii_case(segment) {
-            return Ok(());
-        }
-    }
+    };
     for depth in (1..=created.len()).rev() {
         let path = segments[..start + depth].join("\\");
         delete_if_empty(root, &path)?;
     }
     return Ok(());
+}
+
+fn created_range<'a>(subkey: &'a str, created: &[String]) -> Option<(usize, Vec<&'a str>)> {
+    if created.is_empty() {
+        return None;
+    }
+    let segments: Vec<&str> = subkey.split('\\').filter(|part| !part.is_empty()).collect();
+    if segments.len() < created.len() {
+        return None;
+    }
+    let start = segments.len() - created.len();
+    for (offset, segment) in created.iter().enumerate() {
+        if !segments[start + offset].eq_ignore_ascii_case(segment) {
+            return None;
+        }
+    }
+    return Some((start, segments));
+}
+
+pub fn created_paths(path: &str, created: &[String]) -> Vec<String> {
+    if created.is_empty() {
+        return Vec::new();
+    }
+    let Some((head, subkey)) = path.split_once('\\') else {
+        return Vec::new();
+    };
+    let Some((start, segments)) = created_range(subkey, created) else {
+        return Vec::new();
+    };
+    let mut paths = Vec::with_capacity(created.len());
+    for depth in 1..=created.len() {
+        paths.push(format!("{head}\\{}", segments[..start + depth].join("\\")));
+    }
+    return paths;
+}
+
+fn key_depth(path: &str) -> usize {
+    return path.bytes().filter(|byte| *byte == b'\\').count();
+}
+
+pub fn sweep_created(paths: &[String]) -> Vec<String> {
+    let mut unique: BTreeMap<String, String> = BTreeMap::new();
+    for path in paths {
+        let key = path.to_lowercase();
+        unique.entry(key).or_insert_with(|| path.clone());
+    }
+    let mut ordered: Vec<String> = unique.into_values().collect();
+    ordered.sort_by(|left, right| {
+        key_depth(right)
+            .cmp(&key_depth(left))
+            .then_with(|| right.len().cmp(&left.len()))
+            .then_with(|| left.cmp(right))
+    });
+    let mut removed = Vec::new();
+    for path in ordered {
+        match delete_empty_path(&path) {
+            Ok(true) => removed.push(path),
+            Ok(false) => {}
+            Err(err) => crate::sys::log(&format!("created key sweep failed: {err}")),
+        }
+    }
+    return removed;
+}
+
+fn delete_empty_path(path: &str) -> Result<bool, String> {
+    let (hive, subkey) = split_path(path)?;
+    let root = RegKey::predef(hive);
+    let key = match root.open_subkey_with_flags(subkey, KEY_READ) {
+        Ok(key) => key,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(format!("cannot open registry key {path}: {err}")),
+    };
+    if key.enum_keys().next().is_some() || key.enum_values().next().is_some() {
+        return Ok(false);
+    }
+    return match root.delete_subkey(subkey) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(format!("cannot delete registry key {path}: {err}")),
+    };
 }
 
 fn delete_if_empty(root: &RegKey, path: &str) -> Result<(), String> {
@@ -717,6 +794,97 @@ mod tests {
             .unwrap();
         let created = ensure_key(&format!(r"HKCU\{TEST_ROOT}\Owned\Fresh")).unwrap();
         assert_eq!(created, vec!["Fresh"]);
+        cleanup();
+    }
+
+    #[test]
+    fn created_paths_reconstruct_the_tail() {
+        let created = vec![
+            String::from("winforge-test"),
+            String::from("Sub"),
+            String::from("Deep"),
+        ];
+        assert_eq!(
+            created_paths(r"HKCU\Software\winforge-test\Sub\Deep", &created),
+            vec![
+                String::from(r"HKCU\Software\winforge-test"),
+                String::from(r"HKCU\Software\winforge-test\Sub"),
+                String::from(r"HKCU\Software\winforge-test\Sub\Deep"),
+            ]
+        );
+        assert!(created_paths(r"HKCU\Software\Other\Sub\Deep", &created).is_empty());
+        assert!(created_paths(r"HKCU\Software\winforge-test\Sub\Deep", &[]).is_empty());
+    }
+
+    #[test]
+    fn sweep_created_removes_only_empty_keys_deepest_first() {
+        let _held = guard();
+        let root = RegKey::predef(HKEY_CURRENT_USER);
+        let shared = root
+            .create_subkey(format!(r"{TEST_ROOT}\Shared"))
+            .unwrap()
+            .0;
+        let leaf1 = root
+            .create_subkey(format!(r"{TEST_ROOT}\Shared\Leaf1"))
+            .unwrap()
+            .0;
+        root.create_subkey(format!(r"{TEST_ROOT}\Shared\Leaf2"))
+            .unwrap();
+        leaf1.set_value("V", &String::from("x")).unwrap();
+        let shared_path = format!(r"HKCU\{TEST_ROOT}\Shared");
+        let leaf1_path = format!(r"HKCU\{TEST_ROOT}\Shared\Leaf1");
+        let leaf2_path = format!(r"HKCU\{TEST_ROOT}\Shared\Leaf2");
+        let paths = vec![
+            leaf1_path.clone(),
+            shared_path.clone(),
+            leaf2_path.clone(),
+            shared_path.clone(),
+        ];
+        let removed = sweep_created(&paths);
+        assert_eq!(removed, vec![leaf2_path.clone()]);
+        assert!(!key_exists(&format!(r"{TEST_ROOT}\Shared\Leaf2")));
+        assert!(key_exists(&format!(r"{TEST_ROOT}\Shared\Leaf1")));
+        assert!(key_exists(&format!(r"{TEST_ROOT}\Shared")));
+        leaf1.delete_value("V").unwrap();
+        drop(leaf1);
+        drop(shared);
+        let removed = sweep_created(&paths);
+        assert!(removed.contains(&leaf1_path));
+        assert!(removed.contains(&shared_path));
+        assert_eq!(
+            removed.iter().filter(|path| *path == &shared_path).count(),
+            1
+        );
+        assert!(!key_exists(&format!(r"{TEST_ROOT}\Shared")));
+        cleanup();
+    }
+
+    #[test]
+    fn restore_value_skips_when_the_key_vanished() {
+        let _held = guard();
+        let act = sz_act("Gone", "Value");
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(format!(r"{TEST_ROOT}\Gone"))
+            .unwrap()
+            .0;
+        key.set_value("Value", &String::from("stock")).unwrap();
+        let state = capture(&act).unwrap();
+        drop(key);
+        RegKey::predef(HKEY_CURRENT_USER)
+            .delete_subkey_all(format!(r"{TEST_ROOT}\Gone"))
+            .unwrap();
+        assert_eq!(restore(&act, &state), Outcome::Skipped);
+        assert!(!key_exists(&format!(r"{TEST_ROOT}\Gone")));
+        cleanup();
+    }
+
+    #[test]
+    fn delete_on_missing_key_does_not_create_it() {
+        let _held = guard();
+        let mut act = sz_act("Missing", "Value");
+        act.apply = Value::Delete(crate::schema::DeleteWord { delete: true });
+        assert_eq!(apply(&act), Outcome::Done);
+        assert!(!key_exists(&format!(r"{TEST_ROOT}\Missing")));
         cleanup();
     }
 }

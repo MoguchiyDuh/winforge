@@ -83,7 +83,10 @@ impl RegistryState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ServiceState {
-    Present { start: ServiceStart, delayed: bool },
+    Present {
+        start: ServiceStart,
+        delayed: Option<bool>,
+    },
     Absent,
 }
 
@@ -364,6 +367,19 @@ pub fn restore_action(action: &Action, state: &State) -> Option<Outcome> {
         (Action::Task(act), State::Task(record)) => Some(task::restore(act, record)),
         _ => None,
     };
+}
+
+pub fn created_key_paths(action: &Action, state: &State) -> Vec<String> {
+    return match (action, state) {
+        (Action::Registry(act), State::Registry(RegistryState::Absent { created, .. })) => {
+            registry::created_paths(&act.path, created)
+        }
+        _ => Vec::new(),
+    };
+}
+
+pub fn sweep_created(paths: &[String]) -> Vec<String> {
+    return registry::sweep_created(paths);
 }pub fn task_key(path: &str, name: &str) -> String {
     let full = if path.ends_with('\\') {
         format!("{path}{name}")
@@ -453,11 +469,11 @@ mod tests {
             }),
             State::Service(ServiceState::Present {
                 start: ServiceStart::Auto,
-                delayed: true,
+                delayed: Some(true),
             }),
             State::Service(ServiceState::Present {
                 start: ServiceStart::Disabled,
-                delayed: false,
+                delayed: Some(false),
             }),
             State::Service(ServiceState::Absent),
             State::Task(TaskState::Present { enabled: false }),
@@ -624,7 +640,7 @@ mod tests {
         );
         let service = serde_json::to_value(State::Service(ServiceState::Present {
             start: ServiceStart::Auto,
-            delayed: true,
+            delayed: Some(true),
         }))
         .unwrap();
         assert_eq!(
@@ -649,6 +665,71 @@ mod tests {
     }
 
     #[test]
+    fn service_delayed_absent_is_preserved_as_null() {
+        let value = serde_json::to_value(State::Service(ServiceState::Present {
+            start: ServiceStart::Manual,
+            delayed: None,
+        }))
+        .unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "kind": "service",
+                "type": "present",
+                "start": "manual",
+                "delayed": null
+            })
+        );
+    }
+
+    #[test]
+    fn legacy_bool_delayed_still_loads() {
+        let state: State = serde_json::from_value(serde_json::json!({
+            "kind": "service",
+            "type": "present",
+            "start": "auto",
+            "delayed": true
+        }))
+        .unwrap();
+        assert_eq!(
+            state,
+            State::Service(ServiceState::Present {
+                start: ServiceStart::Auto,
+                delayed: Some(true)
+            })
+        );
+    }
+
+    #[test]
+    fn created_key_paths_cover_every_created_segment() {
+        let action = Action::Registry(RegistryAction {
+            os: None,
+            build: None,
+            path: String::from(r"HKCU\Software\winforge-test\Sub\Deep"),
+            name: String::from("V"),
+            regtype: crate::schema::RegType::Dword,
+            apply: crate::schema::Value::Val(crate::schema::RegistryValue::U32(1)),
+            reset: None,
+        });
+        let state = State::Registry(RegistryState::Absent {
+            key_existed: false,
+            created: vec![
+                String::from("winforge-test"),
+                String::from("Sub"),
+                String::from("Deep"),
+            ],
+        });
+        assert_eq!(
+            created_key_paths(&action, &state),
+            vec![
+                String::from(r"HKCU\Software\winforge-test"),
+                String::from(r"HKCU\Software\winforge-test\Sub"),
+                String::from(r"HKCU\Software\winforge-test\Sub\Deep"),
+            ]
+        );
+    }
+
+    #[test]
     fn first_capture_wins() {
         let dir = temp_dir("wins");
         let mut journal = Journal::open(dir.join(FILE_NAME)).unwrap();
@@ -657,7 +738,7 @@ mod tests {
             "tweak-a",
             State::Service(ServiceState::Present {
                 start: ServiceStart::Auto,
-                delayed: false,
+                delayed: Some(false),
             }),
             String::from("2026-12-14T10:00:00Z"),
         ));
@@ -674,7 +755,7 @@ mod tests {
             entry.state,
             State::Service(ServiceState::Present {
                 start: ServiceStart::Auto,
-                delayed: false
+                delayed: Some(false)
             })
         );
         assert_eq!(journal.len(), 1);
@@ -790,7 +871,7 @@ mod tests {
             "tweak-b",
             State::Service(ServiceState::Present {
                 start: ServiceStart::Manual,
-                delayed: false,
+                delayed: Some(false),
             }),
         );
         writer.capture(
