@@ -1384,6 +1384,33 @@ reset = 1
     }
 
     #[test]
+    fn tiny_terminals_still_draw_every_band() {
+        let mut app = preview();
+        let text = render(&mut app, 80, 24);
+        assert!(text.contains("Categories"));
+        assert!(text.contains("Diagnostic data"));
+        for (width, height) in [(40u16, 12u16), (24, 10), (12, 6)] {
+            let mut app = preview();
+            let _ = render(&mut app, width, height);
+            let list = app.regions.list;
+            assert!(list.x + list.width <= width);
+            assert!(list.y + list.height <= height);
+        }
+    }
+
+    #[test]
+    fn a_wide_terminal_puts_the_about_pane_beside_the_list() {
+        let mut app = preview();
+        let text = render(&mut app, 150, 40);
+        assert!(text.contains("About"));
+        assert!(text.contains("Categories"));
+        assert!(text.contains("log"));
+        let about = app.regions.about.expect("the about pane is visible");
+        assert!(about.x > app.regions.list.x);
+        assert!(app.regions.list.width > about.width);
+    }
+
+    #[test]
     fn na_rows_are_shown_dimmed_with_a_reason() {
         let mut app = preview();
         app.cursor = app
