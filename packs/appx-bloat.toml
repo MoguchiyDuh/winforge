@@ -3,6 +3,7 @@ meta = { id = "appx-bloat", title = "AppX bloat removal", description = "Removes
 [[tweak]]
 id = "appx-cortana"
 name = "Appx: Cortana family"
+desc = "Removes the Cortana app and its search-related packages on Windows 10, so Cortana is gone from the Start menu and the search box. Voice and Cortana search features stop working. Cannot be undone."
 group = "AppX packages"
 os = "10"
 
@@ -24,6 +25,8 @@ apply = "remove"
 [[tweak]]
 id = "appx-bing"
 name = "Appx: Bing apps"
+desc = "Removes the MSN apps: News, Weather, Finance, Sports, Translator, Food and Drink, Health and Fitness, Travel, Wallpaper and the Bing Search app. Several of these are already absent on newer builds. Local file search keeps working. Cannot be undone."
+needs = "logoff"
 group = "AppX packages"
 
 [[tweak.action]]
@@ -79,6 +82,7 @@ apply = "remove"
 [[tweak]]
 id = "appx-edge-legacy"
 name = "Appx: legacy Edge (EdgeHTML)"
+desc = "Removes the old EdgeHTML version of Microsoft Edge and its developer tools app on Windows 10 systems that still ship them. The current Microsoft Edge is a separate program and is not affected. Cannot be undone."
 group = "AppX packages"
 os = "10"
 
@@ -95,6 +99,7 @@ apply = "remove"
 [[tweak]]
 id = "appx-inbox-cruft"
 name = "Appx: inbox cruft (GetHelp, Maps, Solitaire, ...)"
+desc = "Removes Get Help, Tips, Maps, Feedback Hub, Mail and Calendar, Solitaire, Clock, Sound Recorder, Sticky Notes, the Microsoft 365 hub app and People. Alarms and Sticky Notes stored in those apps go with them, and Get Help is the built-in support entry point. Cannot be undone."
 group = "AppX packages"
 
 [[tweak.action]]
@@ -160,6 +165,8 @@ apply = "remove"
 [[tweak]]
 id = "appx-productivity"
 name = "Appx: productivity bloat (Teams, Todos, Clipchamp)"
+desc = "Removes Power Automate, Microsoft To Do, Clipchamp, Dev Home and the Microsoft Teams client, which serves both personal chat and work or school meetings. The taskbar Chat app and any Teams sign-in on this PC go with it. Cannot be undone."
+needs = "logoff"
 group = "AppX packages"
 
 [[tweak.action]]
@@ -195,6 +202,8 @@ apply = "remove"
 [[tweak]]
 id = "appx-phone-xbox-media"
 name = "Appx: Phone Link, Xbox, media apps"
+desc = "Removes Phone Link, the Xbox app and its Game Bar overlays, the Xbox sign-in broker, Media Player and Movies and TV. Xbox and Game Pass sign-in, Store game licence checks and Win+G can stop working. Cannot be undone."
+needs = "reboot"
 group = "AppX packages"
 
 [[tweak.action]]
@@ -245,6 +254,7 @@ apply = "remove"
 [[tweak]]
 id = "appx-retired"
 name = "Appx: retired packages (3D, Skype, OfficeLens)"
+desc = "Removes apps left over from older Windows versions: 3D Viewer, Print 3D, Office Lens, Skype and the Start experiences package that feeds Start menu web content. Most are absent on current builds, so it often finds nothing to remove. Cannot be undone."
 group = "AppX packages"
 
 [[tweak.action]]
@@ -275,6 +285,8 @@ apply = "remove"
 [[tweak]]
 id = "appx-copilot-webexperience"
 name = "Appx: Copilot era + Web Experience"
+desc = "Removes the Copilot app, the new Outlook app and the Web Experience package behind Widgets and Start menu web content. The taskbar Widgets and Copilot surfaces stop working, and Outlook only comes back through the Store. Cannot be undone."
+needs = "reboot"
 group = "AppX packages"
 
 [[tweak.action]]

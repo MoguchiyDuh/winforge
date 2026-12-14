@@ -3,6 +3,7 @@ meta = { id = "security", title = "Security", description = "Disables Defender (
 [[tweak]]
 id = "uac-never-notify"
 name = "UAC: never notify (EnableLUA stays on)"
+desc = "Stops User Account Control prompting: anything started by an administrator gets full administrator rights without asking, and the screen no longer dims. Standard users are still refused elevation. Leaves the PC open to malware that silently gains administrator rights."
 group = "UAC never notify"
 preset = "max"
 
@@ -33,6 +34,7 @@ reset = 1
 [[tweak]]
 id = "firewall-disable"
 name = "Firewall: all profiles disabled"
+desc = "Turns off Windows Firewall on domain, private and public networks, so nothing filters incoming connections and services listening on this PC are reachable from the network. Leaves the PC without a firewall."
 group = "Firewall off"
 preset = "max"
 
@@ -82,6 +84,8 @@ exit 2
 [[tweak]]
 id = "vbs-hvci-off"
 name = "VBS/HVCI: hypervisor and Memory Integrity off"
+desc = "Turns off virtualization-based security and Memory Integrity and stops the hypervisor starting at boot. Frees the overhead for VMs and some anti-cheat tools but breaks WSL2, Hyper-V, Windows Sandbox and Credential Guard. Removes the protection that keeps malicious drivers out of the kernel."
+needs = "reboot"
 group = "VBS / HVCI disable"
 preset = "max"
 
@@ -129,6 +133,8 @@ reset = { delete = true }
 [[tweak]]
 id = "defender-policy"
 name = "Defender: DisableAntiSpyware/DisableAntiVirus policy"
+desc = "Turns off Defender through policy: antivirus engine, real-time protection, behavior monitoring, network scanning, cloud lookup and sample submission. Tamper Protection has to be off first, and current client builds ignore the main disable switches. Leaves the PC without antivirus."
+needs = "reboot"
 group = "Defender policy"
 preset = "max"
 
@@ -232,6 +238,7 @@ reset = { delete = true }
 [[tweak]]
 id = "defender-mppreference"
 name = "Defender: Set-MpPreference kill switches"
+desc = "Switches off Defender's real-time, behavior, script, archive, removable-drive and downloaded-file scanning plus cloud lookup and sample submission, using Defender's own settings. Tamper Protection undoes these unless it is off first. Leaves the PC without antivirus."
 group = "Defender preferences"
 preset = "max"
 
@@ -288,6 +295,8 @@ Set-MpPreference -EnableNetworkProtection Disabled
 [[tweak]]
 id = "defender-services"
 name = "Defender: services and drivers disabled"
+desc = "Disables the Defender antivirus service, its network inspection service, the security center services and the Defender drivers, so nothing scans files or reports threats. Tamper Protection must be off first and Defender may switch parts of itself back on. Leaves the PC without antivirus."
+needs = "reboot"
 group = "Defender services and scan tasks"
 preset = "max"
 
@@ -342,6 +351,8 @@ reset = "boot"
 [[tweak]]
 id = "defender-tamperprotection"
 name = "Defender: pin TamperProtection off"
+desc = "Clears Defender's Tamper Protection flag so other tools can change Defender settings. While Tamper Protection is still on in Windows Security the write is ignored, so turn it off there first. Removes the guard that stops malware from disabling Defender."
+needs = "reboot"
 group = "Defender policy"
 preset = "max"
 
@@ -358,7 +369,7 @@ id = "defender-realtime-suspend"
 name = "Security: suspend Defender real-time monitoring (red warning)"
 group = "Defender preferences"
 preset = "max"
-desc = "flips DisableRealtimeMonitoring alone for temporary benchmarking or setup work (leaves a red Windows Security warning; exits skip when Tamper Protection blocks it)"
+desc = "Pauses Defender real-time scanning, so files are no longer checked as they are opened or downloaded. Windows Security shows a red warning for as long as it is off. Leaves the PC without real-time antivirus."
 
 [[tweak.action]]
 type = "command"
@@ -387,6 +398,7 @@ exit 2
 [[tweak]]
 id = "securityhealth-account-state"
 name = "Security: MS account protection page flag"
+desc = "Clears the Windows Security flag that nags about linking a Microsoft account for extra account protection, so that warning disappears from the app. Nothing else about the account or Defender changes."
 group = "Windows Security nags off"
 preset = "max"
 
@@ -401,6 +413,8 @@ reset = { delete = true }
 [[tweak]]
 id = "securityhealth-autostart"
 name = "Security: SecurityHealth systray autostart removed"
+desc = "Removes the Windows Security shield from the notification area, so the tray no longer shows Defender and firewall state at a glance. The app still opens from the Start menu."
+needs = "logoff"
 group = "Windows Security nags off"
 preset = "max"
 
@@ -415,6 +429,8 @@ reset = '%windir%\system32\SecurityHealthSystray.exe'
 [[tweak]]
 id = "advanced-smb1-off"
 name = "Advanced: SMB1 protocol off"
+desc = "Removes the SMB1 file-sharing protocol that WannaCry spread through. Older NAS boxes, scan-to-folder printers and XP-era shares stop being reachable. Already off by default since Windows 10 1709, so recent installs change nothing."
+needs = "reboot"
 group = "advanced"
 preset = "max"
 
@@ -434,7 +450,7 @@ id = "smartscreen-off"
 name = "Security: SmartScreen off"
 group = "SmartScreen"
 preset = "max"
-desc = "sets the EnableSmartScreen policy under HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System to 0 and Explorer's SmartScreenEnabled to Off so Explorer and Edge no longer run SmartScreen reputation checks (reset deletes both values, the stock state)"
+desc = "Turns off SmartScreen in Windows and Edge, so downloaded files and apps are no longer checked against Microsoft's reputation data and unrecognized programs run without a warning. Removes one of the barriers against malware from the web."
 
 [[tweak.action]]
 type = "registry"
@@ -457,7 +473,7 @@ id = "bitlocker-auto-encryption-off"
 name = "Security: automatic device encryption off"
 group = "BitLocker"
 preset = "std"
-desc = "prevents Windows from silently turning on BitLocker device encryption; does not decrypt drives that are already encrypted"
+desc = "Stops Windows encrypting the system drive automatically on new installations and after a reset, for example when you sign in with a Microsoft account. Drives that are already encrypted stay encrypted."
 
 [[tweak.action]]
 type = "registry"

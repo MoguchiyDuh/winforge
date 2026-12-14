@@ -3,6 +3,8 @@ meta = { id = "dev-setup", title = "Dev setup", description = "WSL2 enabled (fea
 [[tweak]]
 id = "wsl2-features"
 name = "WSL2: enable Subsystem and Virtual Machine Platform (reboot)"
+desc = "Turns on the Windows Subsystem for Linux and Virtual Machine Platform features that WSL 2 needs, downloading them from Windows Update. Requires internet and a reboot before WSL 2 works; Virtual Machine Platform adds a Hyper-V layer that conflicts with some anti-cheat and other hypervisors."
+needs = "reboot"
 group = "wsl2"
 preset = "manual"
 
@@ -43,6 +45,7 @@ exit 2
 [[tweak]]
 id = "wsl2-default-version"
 name = "WSL2: update kernel and set default version 2"
+desc = "Downloads the current WSL 2 kernel and makes version 2 the default for new Linux distributions. Needs internet and hardware virtualization turned on; existing distributions keep the version they were created with."
 group = "wsl2"
 preset = "manual"
 
@@ -73,6 +76,7 @@ exit 2
 [[tweak]]
 id = "ssh-server-capability"
 name = "OpenSSH: install server capability (internet)"
+desc = "Installs the OpenSSH server so the PC can accept incoming SSH connections. Needs internet to fetch the package from Windows Update; it does not start the service, open the firewall or change the login shell."
 group = "openssh"
 preset = "manual"
 
@@ -103,6 +107,8 @@ exit 2
 [[tweak]]
 id = "ssh-server-config"
 name = "OpenSSH: auto-start service, firewall port 22, PowerShell shell"
+desc = "Sets the OpenSSH server to start automatically, opens TCP port 22 in the firewall and makes PowerShell the default login shell. Remote logins work once the service runs; port 22 is then reachable from the network, so use key authentication and strong passwords."
+needs = "reboot"
 group = "openssh"
 preset = "manual"
 
@@ -148,6 +154,8 @@ reset = { delete = true }
 [[tweak]]
 id = "filesystem-long-paths"
 name = "Storage: Win32 long paths enabled"
+desc = "Lifts the old 260-character path limit for programs built to support long paths. Needs a reboot; apps that were not built for long paths still fail on very deep folders, and some older tools mishandle them."
+needs = "reboot"
 group = "Filesystem"
 preset = "manual"
 

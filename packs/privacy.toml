@@ -3,6 +3,8 @@ meta = { id = "privacy", title = "Privacy", description = "Telemetry off at ever
 [[tweak]]
 id = "telemetry-registry"
 name = "Telemetry: privacy values, opt-outs, env vars"
+desc = "Turns off the advertising ID, diagnostic-data tips, online speech recognition, inking and typing personalisation, Start app-launch tracking and feedback prompts, and opts PowerShell and .NET CLI tools out of telemetry. Suggestions and online dictation stop improving from your usage."
+needs = "logoff"
 group = "Telemetry registry"
 preset = "min"
 
@@ -131,6 +133,7 @@ reset = { delete = true }
 [[tweak]]
 id = "telemetry-policy"
 name = "Telemetry: diagnostic policy at every location"
+desc = "Sets Windows diagnostic data to the lowest level the edition allows, stops extra diagnostic logs, dumps and settings downloads, and turns off feedback requests and Microsoft's product experiments. On Pro and Home the lowest setting still sends the Required level."
 group = "Telemetry policy"
 preset = "min"
 
@@ -265,6 +268,7 @@ reset = { delete = true }
 [[tweak]]
 id = "ceip"
 name = "Telemetry: CEIP opt-out"
+desc = "Opts out of the Customer Experience Improvement Program, so Windows and Internet Explorer stop sending usage statistics and periodic inventory data to Microsoft. Nothing visible changes."
 group = "CEIP"
 preset = "min"
 
@@ -305,6 +309,8 @@ reset = { delete = true }
 [[tweak]]
 id = "wer"
 name = "Telemetry: Windows Error Reporting off"
+desc = "Turns off Windows Error Reporting, so crashes are not logged, queued or sent to Microsoft and the \"check for a solution\" dialogs stop appearing. Crash details are no longer available for support or for fixing your own apps."
+needs = "reboot"
 group = "Windows Error Reporting"
 preset = "min"
 
@@ -378,6 +384,7 @@ reset = "manual"
 [[tweak]]
 id = "appcompat"
 name = "Telemetry: app compat, inventory, PCA off"
+desc = "Stops Windows collecting application usage data: the compatibility engine, program inventory, Compatibility Assistant and compatibility troubleshooting all turn off. Older installers and some security products may stop working, and Windows will no longer suggest compatibility fixes."
 group = "App compatibility"
 preset = "min"
 
@@ -424,6 +431,7 @@ reset = { delete = true }
 [[tweak]]
 id = "activity-history"
 name = "Telemetry: activity history upload off"
+desc = "Stops Windows publishing what you open to the activity timeline and uploading your activity history to your Microsoft account. The local timeline keeps working on Windows 10; Windows 11 has no timeline, so nothing changes there."
 group = "Activity history"
 preset = "min"
 
@@ -454,6 +462,8 @@ reset = { delete = true }
 [[tweak]]
 id = "location"
 name = "Telemetry: location service and consent off"
+desc = "Turns off the location service and denies location access to apps, scripts and sensors for the machine and your account. Maps, weather, Find My Device and automatic time zone stop working or become inaccurate."
+needs = "reboot"
 group = "Location"
 preset = "min"
 
@@ -524,6 +534,8 @@ reset = { delete = true }
 [[tweak]]
 id = "phone-link-off"
 name = "Telemetry: Phone Link / phone-PC linking off"
+desc = "Blocks linking a phone to this PC: Settings can no longer add a phone and this PC is removed from the device list of phones it was linked to. Continue on PC and cross-device features stop working; the Phone Link app stays installed."
+needs = "reboot"
 group = "Cross-device"
 preset = "std"
 
@@ -538,6 +550,8 @@ reset = { delete = true }
 [[tweak]]
 id = "wpbt"
 name = "Telemetry: WPBT firmware payload execution off"
+desc = "Stops Windows running firmware-supplied programs that the motherboard injects at every boot. That mechanism is used by vendor recovery and anti-theft tools, which then stop working, and is also abused to reinstall unwanted software."
+needs = "reboot"
 group = "WPBT"
 preset = "min"
 
@@ -552,6 +566,7 @@ reset = { delete = true }
 [[tweak]]
 id = "rsop-logging-off"
 name = "Registry: RSoP logging off"
+desc = "Stops Windows recording a policy trace on every policy refresh, so less is written to the Group Policy operational log. Working out why a policy setting does not apply becomes harder."
 group = "RSoP logging"
 preset = "min"
 
@@ -566,6 +581,8 @@ reset = { delete = true }
 [[tweak]]
 id = "cortana-user-search"
 name = "Cortana: per-user Bing/consent/location off"
+desc = "Stops web results and Bing suggestions in the Start search box, turns off Cortana consent and stops search from using your location. Files, apps and settings still search locally."
+needs = "logoff"
 group = "Cortana and web search"
 preset = "min"
 
@@ -597,6 +614,8 @@ reset = { delete = true }
 [[tweak]]
 id = "shell-policies"
 name = "Shell polish: feeds, app alerts, recent apps off"
+desc = "Turns off the news and interests feed, the alert Windows shows when a new app is installed, and the list of recently added apps in Start. A newly installed app has to be found in the all-apps list instead of being promoted in Start."
+needs = "explorer"
 group = "Shell polish"
 preset = "min"
 
@@ -627,6 +646,8 @@ reset = { delete = true }
 [[tweak]]
 id = "widgets-off"
 name = "Shell: Widgets board off (policy)"
+desc = "Turns the Widgets board and its news feed off, so the widgets panel no longer opens from the taskbar and weather and other widgets become unavailable."
+needs = "explorer"
 group = "Shell polish"
 preset = "min"
 os = "11"
@@ -642,6 +663,8 @@ reset = { delete = true }
 [[tweak]]
 id = "ai-recall-off"
 name = "AI: Recall and Click to Do off"
+desc = "Turns off Recall so Windows stops saving screenshots of your screen and deletes the snapshots it has already saved. Also turns off Click to Do, the Copilot agent in Settings and Copilot agent connectors. Needs Windows 11 24H2 with a mid-2025 update or later; older builds ignore it."
+needs = "reboot"
 group = "Windows AI"
 preset = "min"
 os = "11"
@@ -764,6 +787,8 @@ exit 0
 [[tweak]]
 id = "ai-copilot-off"
 name = "AI: Copilot off"
+desc = "Turns the Windows Copilot pane off and removes the Copilot button from the taskbar. The policy is deprecated and does not block the newer Copilot app installed from the Store or by Edge Update."
+needs = "explorer"
 group = "Windows AI"
 preset = "min"
 os = "11"
@@ -795,6 +820,7 @@ reset = { delete = true }
 [[tweak]]
 id = "ai-inbox-apps-off"
 name = "AI: Notepad and Paint AI features off"
+desc = "Removes AI features from Notepad and Paint: no Rewrite or Summarize in Notepad, and no Cocreator, Image Creator, generative fill or erase, or background removal in Paint. The rest of both apps works as before."
 group = "Windows AI"
 preset = "min"
 os = "11"
@@ -851,6 +877,7 @@ reset = { delete = true }
 [[tweak]]
 id = "backup-nag-off"
 name = "Notifications: Windows Backup reminder off"
+desc = "Stops the reminder notification that asks you to set up Windows Backup. Windows Backup and File History still work when you open them; only the recurring prompt is silenced."
 group = "Notifications"
 preset = "min"
 os = "11"
@@ -866,6 +893,7 @@ reset = { delete = true }
 [[tweak]]
 id = "ifeo-telemetry-block"
 name = "Performance: IFEO block telemetry binaries (taskkill)"
+desc = "Makes the background programs that collect app compatibility and device inventory data, and that install promotional Microsoft apps, exit as soon as they start. Compatibility fixes that depend on that data and some promoted app installs stop happening."
 group = "IFEO"
 preset = "min"
 
@@ -928,6 +956,7 @@ reset = { delete = true }
 [[tweak]]
 id = "edge-browser-policy"
 name = "Edge: first-run, telemetry, shopping, rewards off"
+desc = "Turns off Edge's first-run wizard and default-browser prompt, diagnostics and personalisation reporting, Rewards, the shopping assistant, feedback and the Bing search that replaces error pages. Do Not Track is always sent and Collections is off; browsing and updates are unaffected."
 group = "Edge removal"
 preset = "min"
 
@@ -1014,6 +1043,7 @@ reset = { delete = true }
 [[tweak]]
 id = "ie-policy-keys"
 name = "IE: first-run/migration policies, process off"
+desc = "Blocks Internet Explorer's first-run wizard and migration prompt and stops Internet Explorer launching as a standalone browser. Sites that only work in IE need Edge's IE mode instead; Windows 11 24H2 and later has no IE at all."
 group = "Internet Explorer 11"
 preset = "min"
 
@@ -1060,6 +1090,7 @@ reset = { delete = true }
 [[tweak]]
 id = "wu-mrt-reporting-off"
 name = "Updates: MRT infection reporting off"
+desc = "Stops the monthly Malicious Software Removal Tool from telling Microsoft what it found. The tool still scans and removes malware; only the report is suppressed."
 group = "Windows Update"
 preset = "min"
 
@@ -1075,6 +1106,8 @@ reset = { delete = true }
 [[tweak]]
 id = "ai-ask-copilot-off"
 name = "AI: Ask Copilot in taskbar search off"
+desc = "Removes the Ask Copilot entry from the taskbar search box and blocks its context-menu entry. Local search results and the rest of the search menu are unchanged."
+needs = "explorer"
 group = "Windows AI"
 preset = "min"
 os = "11"
@@ -1099,6 +1132,7 @@ reset = { delete = true }
 [[tweak]]
 id = "ai-office-off"
 name = "AI: Office AI training, content safety and connected content off"
+desc = "Stops Office apps from using your documents to train Microsoft's AI models and from checking prompts, images and documents against its cloud content-safety service. Office features that send your content to Microsoft for AI help stop working."
 group = "Windows AI"
 preset = "min"
 
@@ -1193,6 +1227,8 @@ reset = { delete = true }
 [[tweak]]
 id = "ai-services-off"
 name = "AI: Windows AI service (WSAIFabricSvc) disabled"
+desc = "Stops the Windows AI service that hosts on-device AI features from starting at boot. Apps that rely on it lose those features until the service is started again."
+needs = "reboot"
 group = "Windows AI"
 preset = "min"
 os = "11"
@@ -1206,6 +1242,7 @@ reset = "manual"
 [[tweak]]
 id = "store-search-suggestions-off"
 name = "Store: recommended apps in Start search off"
+desc = "Denies write access to the Microsoft Store's app catalogue, so sponsored and recommended apps stop appearing in Store search results. Other Store features can break, and a Store update may just replace the file."
 group = "Store search"
 preset = "min"
 

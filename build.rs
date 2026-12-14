@@ -41,6 +41,14 @@ fn main() {
             if tweak.action.is_empty() {
                 errors.push(err(path, &tweak.id, "tweak has no actions"));
             }
+            let desc_len = tweak.desc.chars().count();
+            if tweak.desc.trim().is_empty() || desc_len > 300 || tweak.desc.contains('\n') {
+                errors.push(err(
+                    path,
+                    &tweak.id,
+                    "desc must be one line of 1-300 characters",
+                ));
+            }
             if pack.meta.oneway() && tweak.preset.is_some() {
                 errors.push(err(path, &tweak.id, "oneway tweak must not have preset"));
             }

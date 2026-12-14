@@ -1209,7 +1209,7 @@ fn tweak_line(app: &App, pack_index: usize, tweak_index: usize) -> Line<'static>
         Some(status) => status_letter(status),
         None => ("?", Color::DarkGray),
     };
-    let mut spans = vec![
+    let spans = vec![
         Span::styled(mark.to_string(), Style::default().fg(mark_color)),
         Span::raw(" "),
         Span::styled(
@@ -1221,12 +1221,6 @@ fn tweak_line(app: &App, pack_index: usize, tweak_index: usize) -> Line<'static>
         Span::raw(" "),
         Span::raw(tweak.name.clone()),
     ];
-    if let Some(desc) = &tweak.desc {
-        spans.push(Span::styled(
-            format!(" ({desc})"),
-            Style::default().fg(Color::DarkGray),
-        ));
-    }
     return Line::from(spans);
 }
 
