@@ -6,7 +6,7 @@ use std::os::windows::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -276,6 +276,90 @@ fn is_switch(arg: &str) -> bool {
     return !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric());
 }
 
+const BATCH_CHECK_MARK: &str = "---WF-CHECK---|";
+
+fn ps_literal(text: &str) -> String {
+    return format!("'{}'", text.replace('\'', "''"));
+}
+
+pub fn scripts_batch_wrapper(paths: &[PathBuf]) -> String {
+    let mut script = String::from("$__wf_paths = @(");
+    for (index, path) in paths.iter().enumerate() {
+        if index > 0 {
+            script.push(',');
+        }
+        script.push_str(&ps_literal(&path.to_string_lossy()));
+    }
+    script.push_str(")\n");
+    script.push_str("for ($__wf_i = 0; $__wf_i -lt $__wf_paths.Count; $__wf_i++) {\n");
+    script.push_str("  $__wf_p = $__wf_paths[$__wf_i]\n");
+    script.push_str("  $global:LASTEXITCODE = 0\n");
+    script.push_str("  try { $__wf_out = & $__wf_p 2>&1 } catch { $global:LASTEXITCODE = 1 }\n");
+    script.push_str(&format!(
+        "  Write-Output (\"{BATCH_CHECK_MARK}\" + $__wf_i + \"|\" + $global:LASTEXITCODE)\n"
+    ));
+    script.push_str("}\n");
+    script.push_str("exit 0\n");
+    return script;
+}
+
+pub fn parse_script_marks(text: &str, count: usize) -> Vec<Option<i32>> {
+    let mut out = vec![None; count];
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix(BATCH_CHECK_MARK) else {
+            continue;
+        };
+        let Some((index, code)) = rest.split_once('|') else {
+            continue;
+        };
+        let (Ok(index), Ok(code)) = (index.trim().parse::<usize>(), code.trim().parse::<i32>())
+        else {
+            continue;
+        };
+        if index < count {
+            out[index] = Some(code);
+        }
+    }
+    return out;
+}
+
+fn run_scripts_batch_on(
+    lane: Lane,
+    scripts: &[String],
+    timeout: Duration,
+) -> Result<Vec<Option<i32>>, String> {
+    if scripts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut paths = Vec::with_capacity(scripts.len());
+    for script in scripts {
+        match write_temp("winforge-ps", "ps1", script.as_bytes()) {
+            Ok(path) => paths.push(path),
+            Err(err) => {
+                for path in &paths {
+                    let _ = fs::remove_file(path);
+                }
+                return Err(err);
+            }
+        }
+    }
+    let wrapper = scripts_batch_wrapper(&paths);
+    let result = run_script_on(lane, &wrapper, &[], timeout);
+    for path in &paths {
+        let _ = fs::remove_file(path);
+    }
+    let out = result?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    return Ok(parse_script_marks(&text, scripts.len()));
+}
+
+pub fn run_scripts_batch_scan(
+    scripts: &[String],
+    timeout: Duration,
+) -> Result<Vec<Option<i32>>, String> {
+    return run_scripts_batch_on(Lane::Scan, scripts, timeout);
+}
+
 const PS_MARKER: &str = "__WF_RC__";
 const PS_EOF: &str = "__WF_EOF__";
 const PS_BOOTSTRAP: &str = "while ($true) { $p = [Console]::In.ReadLine(); if ($null -eq $p) { break }; $global:LASTEXITCODE = 0; try { Invoke-Expression $p 2>&1 | ForEach-Object { \"$_\" } } catch { $_ | Out-String; $global:LASTEXITCODE = 1 }; \"__WF_RC__$($global:LASTEXITCODE)\" }";
@@ -434,14 +518,42 @@ fn read_stderr_tail(path: &Path, offset: &mut u64) -> Vec<u8> {
 
 type HostFactory = dyn Fn() -> Result<Box<dyn PsExec>, String> + Send + Sync;
 
+struct PoolState {
+    busy: [bool; POOL_SIZE],
+    job_active: usize,
+    job_waiting: usize,
+}
+
 pub struct HostPool {
     slots: Vec<Mutex<Option<Box<dyn PsExec>>>>,
+    state: Mutex<PoolState>,
+    ready: Condvar,
     factory: Box<HostFactory>,
 }
 
 pub struct HostCheckout<'a> {
     slot: MutexGuard<'a, Option<Box<dyn PsExec>>>,
     factory: &'a HostFactory,
+    pool: &'a HostPool,
+    index: usize,
+    job: bool,
+}
+
+impl Drop for HostCheckout<'_> {
+    fn drop(&mut self) {
+        {
+            let mut state = self
+                .pool
+                .state
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            state.busy[self.index] = false;
+            if self.job {
+                state.job_active = state.job_active.saturating_sub(1);
+            }
+        }
+        self.pool.ready.notify_all();
+    }
 }
 
 fn lock_slot<'a>(slot: &'a Mutex<Option<Box<dyn PsExec>>>) -> MutexGuard<'a, Option<Box<dyn PsExec>>> {
@@ -461,7 +573,16 @@ impl HostPool {
         for _ in 0..POOL_SIZE {
             slots.push(Mutex::new(None));
         }
-        return HostPool { slots, factory };
+        return HostPool {
+            slots,
+            state: Mutex::new(PoolState {
+                busy: [false; POOL_SIZE],
+                job_active: 0,
+                job_waiting: 0,
+            }),
+            ready: Condvar::new(),
+            factory,
+        };
     }
 
     pub fn warm(self: &Arc<Self>) {
@@ -478,19 +599,56 @@ impl HostPool {
         }
     }
 
-    pub fn checkout(&self, lane: Lane) -> HostCheckout<'_> {
-        let range = lane_slots(lane);
-        for index in range.clone() {
-            if let Ok(slot) = self.slots[index].try_lock() {
-                return HostCheckout {
-                    slot,
-                    factory: &self.factory,
-                };
+    fn acquire(&self, lane: Lane) -> (usize, bool) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        loop {
+            match lane {
+                Lane::Job => {
+                    if let Some(index) = lane_slots(Lane::Job).find(|&index| !state.busy[index]) {
+                        state.busy[index] = true;
+                        state.job_active += 1;
+                        return (index, true);
+                    }
+                    state.job_waiting += 1;
+                    state = self
+                        .ready
+                        .wait(state)
+                        .unwrap_or_else(|err| err.into_inner());
+                    state.job_waiting -= 1;
+                }
+                Lane::Scan => {
+                    if let Some(index) = lane_slots(Lane::Scan).find(|&index| !state.busy[index]) {
+                        state.busy[index] = true;
+                        return (index, false);
+                    }
+                    if state.job_active == 0
+                        && state.job_waiting == 0
+                        && let Some(index) =
+                            lane_slots(Lane::Job).find(|&index| !state.busy[index])
+                    {
+                        state.busy[index] = true;
+                        return (index, false);
+                    }
+                    state = self
+                        .ready
+                        .wait(state)
+                        .unwrap_or_else(|err| err.into_inner());
+                }
             }
         }
+    }
+
+    pub fn checkout(&self, lane: Lane) -> HostCheckout<'_> {
+        let (index, job) = self.acquire(lane);
         return HostCheckout {
-            slot: lock_slot(&self.slots[range.start]),
+            slot: lock_slot(&self.slots[index]),
             factory: &self.factory,
+            pool: self,
+            index,
+            job,
         };
     }
 }
@@ -828,11 +986,13 @@ mod tests {
     }
 
     #[test]
-    fn scan_lane_waits_for_a_returned_slot() {
+    fn scan_waits_when_all_hosts_are_busy() {
         let (pool, _spawns) = fake_pool(0);
+        let mut job = pool.checkout(Lane::Job);
+        assert_eq!(text(&job.exec("x", TIMEOUT_PROBE).unwrap()), "0:x");
         let mut first = pool.checkout(Lane::Scan);
         let second = pool.checkout(Lane::Scan);
-        assert_eq!(text(&first.exec("x", TIMEOUT_PROBE).unwrap()), "0:x");
+        assert_eq!(text(&first.exec("x", TIMEOUT_PROBE).unwrap()), "1:x");
         let (tx, rx) = channel();
         let handle = {
             let pool = Arc::clone(&pool);
@@ -846,10 +1006,146 @@ mod tests {
         drop(first);
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(),
-            "0:y"
+            "1:y"
         );
         drop(second);
         handle.join().unwrap();
+        drop(job);
+    }
+
+    #[test]
+    fn scan_borrows_idle_job_slots_without_jobs() {
+        let (pool, spawns) = fake_pool(0);
+        let mut first = pool.checkout(Lane::Scan);
+        let mut second = pool.checkout(Lane::Scan);
+        assert_eq!(text(&first.exec("x", TIMEOUT_PROBE).unwrap()), "0:x");
+        assert_eq!(text(&second.exec("x", TIMEOUT_PROBE).unwrap()), "1:x");
+        let mut third = pool.checkout(Lane::Scan);
+        let mut fourth = pool.checkout(Lane::Scan);
+        assert_eq!(text(&third.exec("x", TIMEOUT_PROBE).unwrap()), "2:x");
+        assert_eq!(text(&fourth.exec("y", TIMEOUT_PROBE).unwrap()), "3:y");
+        let (tx, rx) = channel();
+        let handle = {
+            let pool = Arc::clone(&pool);
+            thread::spawn(move || {
+                let mut host = pool.checkout(Lane::Scan);
+                let out = host.exec("z", TIMEOUT_PROBE).map(|out| text(&out));
+                let _ = tx.send(out);
+            })
+        };
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(first);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(),
+            "0:z"
+        );
+        drop(second);
+        drop(third);
+        drop(fourth);
+        handle.join().unwrap();
+        assert_eq!(spawns.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn scan_does_not_borrow_while_a_job_is_active() {
+        let (pool, _spawns) = fake_pool(0);
+        let mut job = pool.checkout(Lane::Job);
+        assert_eq!(text(&job.exec("x", TIMEOUT_PROBE).unwrap()), "0:x");
+        let mut first = pool.checkout(Lane::Scan);
+        let second = pool.checkout(Lane::Scan);
+        assert_eq!(text(&first.exec("x", TIMEOUT_PROBE).unwrap()), "1:x");
+        let (tx, rx) = channel();
+        let handle = {
+            let pool = Arc::clone(&pool);
+            thread::spawn(move || {
+                let mut host = pool.checkout(Lane::Scan);
+                let out = host.exec("x", TIMEOUT_PROBE).map(|out| text(&out));
+                let _ = tx.send(out);
+            })
+        };
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(first);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(),
+            "1:x"
+        );
+        drop(second);
+        drop(job);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn job_keeps_priority_when_scan_holds_job_slots() {
+        let (pool, _spawns) = fake_pool(0);
+        let mut scan0 = pool.checkout(Lane::Scan);
+        let mut scan1 = pool.checkout(Lane::Scan);
+        let mut borrow0 = pool.checkout(Lane::Scan);
+        let mut borrow1 = pool.checkout(Lane::Scan);
+        assert_eq!(text(&scan0.exec("x", TIMEOUT_PROBE).unwrap()), "0:x");
+        assert_eq!(text(&scan1.exec("x", TIMEOUT_PROBE).unwrap()), "1:x");
+        assert_eq!(text(&borrow0.exec("x", TIMEOUT_PROBE).unwrap()), "2:x");
+        assert_eq!(text(&borrow1.exec("x", TIMEOUT_PROBE).unwrap()), "3:x");
+        let (job_tx, job_rx) = channel();
+        let job_handle = {
+            let pool = Arc::clone(&pool);
+            thread::spawn(move || {
+                let mut host = pool.checkout(Lane::Job);
+                let out = host.exec("job", TIMEOUT_PROBE).map(|out| text(&out));
+                let _ = job_tx.send(out);
+            })
+        };
+        loop {
+            let state = pool.state.lock().unwrap();
+            if state.job_waiting == 1 {
+                break;
+            }
+            drop(state);
+            thread::sleep(Duration::from_millis(5));
+        }
+        let (scan_tx, scan_rx) = channel();
+        let scan_handle = {
+            let pool = Arc::clone(&pool);
+            thread::spawn(move || {
+                let mut host = pool.checkout(Lane::Scan);
+                let out = host.exec("scan", TIMEOUT_PROBE).map(|out| text(&out));
+                let _ = scan_tx.send(out);
+            })
+        };
+        thread::sleep(Duration::from_millis(50));
+        assert!(scan_rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(borrow0);
+        assert_eq!(
+            job_rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(),
+            "2:job"
+        );
+        drop(scan0);
+        assert_eq!(
+            scan_rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(),
+            "0:scan"
+        );
+        drop(scan1);
+        drop(borrow1);
+        job_handle.join().unwrap();
+        scan_handle.join().unwrap();
+    }
+
+    #[test]
+    fn batch_wrapper_and_mark_parsing() {
+        let paths = vec![
+            PathBuf::from(r"C:\Temp\a'b.ps1"),
+            PathBuf::from(r"C:\Temp\c.ps1"),
+        ];
+        let wrapper = scripts_batch_wrapper(&paths);
+        assert!(wrapper.contains("'C:\\Temp\\a''b.ps1'"), "{wrapper}");
+        assert!(wrapper.contains("& $__wf_p 2>&1"), "{wrapper}");
+        assert!(wrapper.contains("---WF-CHECK---|"), "{wrapper}");
+        let output = "noise\r\n---WF-CHECK---|0|0\r\n---WF-CHECK---|1|5\r\n";
+        assert_eq!(parse_script_marks(output, 2), vec![Some(0), Some(5)]);
+        assert_eq!(parse_script_marks("", 2), vec![None, None]);
+        assert_eq!(
+            parse_script_marks("---WF-CHECK---|9|1\n---WF-CHECK---|x|1", 2),
+            vec![None, None]
+        );
     }
 
     #[test]

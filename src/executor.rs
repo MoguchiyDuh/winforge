@@ -3,10 +3,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use crate::action::{self, Outcome};
 use crate::journal::{self, Entry, State};
-use crate::schema::{Action, App, Pack, Tweak, Value};
+use crate::schema::{Action, App, Needs, Pack, Tweak, Value};
 use crate::sys;
 use crate::winget::{self, AppTask, OpResult};
 
@@ -183,6 +184,12 @@ pub enum Event {
     },
 }
 
+#[derive(Clone, Debug)]
+pub struct ResetItem {
+    pub action: Action,
+    pub state: Option<State>,
+}
+
 pub trait Backend: Send + Sync + 'static {
     fn capture(&self, action: &Action) -> Result<Option<State>, String>;
 
@@ -195,6 +202,27 @@ pub trait Backend: Send + Sync + 'static {
     fn restore(&self, action: &Action, state: &State) -> Option<Outcome>;
 
     fn sweep_created(&self, paths: &[String]) -> Vec<String>;
+
+    fn capture_batch(&self, actions: &[Action]) -> Vec<Result<Option<State>, String>> {
+        return actions.iter().map(|action| self.capture(action)).collect();
+    }
+
+    fn apply_batch(&self, actions: &[Action]) -> Vec<Outcome> {
+        return actions.iter().map(|action| self.apply(action)).collect();
+    }
+
+    fn reset_batch(&self, items: &[ResetItem]) -> Vec<(Outcome, bool)> {
+        return items
+            .iter()
+            .map(|item| match &item.state {
+                Some(state) => match self.restore(&item.action, state) {
+                    Some(outcome) => (outcome, true),
+                    None => (self.reset(&item.action), false),
+                },
+                None => (self.reset(&item.action), false),
+            })
+            .collect();
+    }
 }
 
 pub struct Real;
@@ -222,6 +250,94 @@ impl Backend for Real {
 
     fn sweep_created(&self, paths: &[String]) -> Vec<String> {
         return journal::sweep_created(paths);
+    }
+
+    fn capture_batch(&self, actions: &[Action]) -> Vec<Result<Option<State>, String>> {
+        if !actions.is_empty()
+            && actions
+                .iter()
+                .all(|action| matches!(action, Action::Task(_)))
+        {
+            let refs: Vec<&crate::schema::TaskAction> = actions
+                .iter()
+                .filter_map(|action| match action {
+                    Action::Task(act) => Some(act),
+                    _ => None,
+                })
+                .collect();
+            return action::task::capture_batch(&refs)
+                .into_iter()
+                .map(|result| result.map(|state| Some(State::Task(state))))
+                .collect();
+        }
+        return actions.iter().map(|action| self.capture(action)).collect();
+    }
+
+    fn apply_batch(&self, actions: &[Action]) -> Vec<Outcome> {
+        if actions.is_empty() {
+            return Vec::new();
+        }
+        if actions
+            .iter()
+            .all(|action| matches!(action, Action::Appx(_)))
+        {
+            let refs: Vec<&crate::schema::AppxAction> = actions
+                .iter()
+                .filter_map(|action| match action {
+                    Action::Appx(act) => Some(act),
+                    _ => None,
+                })
+                .collect();
+            return action::appx::apply_batch(&refs);
+        }
+        if actions
+            .iter()
+            .all(|action| matches!(action, Action::Task(_)))
+        {
+            let refs: Vec<&crate::schema::TaskAction> = actions
+                .iter()
+                .filter_map(|action| match action {
+                    Action::Task(act) => Some(act),
+                    _ => None,
+                })
+                .collect();
+            return action::task::apply_batch(&refs);
+        }
+        return actions.iter().map(|action| self.apply(action)).collect();
+    }
+
+    fn reset_batch(&self, items: &[ResetItem]) -> Vec<(Outcome, bool)> {
+        if !items.is_empty()
+            && items
+                .iter()
+                .all(|item| matches!(item.action, Action::Task(_)))
+        {
+            let mut task_items = Vec::with_capacity(items.len());
+            for item in items {
+                let Action::Task(act) = &item.action else {
+                    continue;
+                };
+                let recorded = match &item.state {
+                    Some(State::Task(record)) => Some(record),
+                    _ => None,
+                };
+                task_items.push(action::task::TaskReset {
+                    action: act,
+                    recorded,
+                });
+            }
+            return action::task::reset_batch(&task_items);
+        }
+        return items
+            .iter()
+            .map(|item| match &item.state {
+                Some(state) => match self.restore(&item.action, state) {
+                    Some(outcome) => (outcome, true),
+                    None => (self.reset(&item.action), false),
+                },
+                None => (self.reset(&item.action), false),
+            })
+            .collect();
     }
 }
 
@@ -490,6 +606,97 @@ fn has_marker(script: &str) -> bool {
     return SERVICING_MARKERS
         .iter()
         .any(|marker| text.contains(marker));
+}
+
+const REFRESH_SUBKEYS: [&str; 10] = [
+    r"software\microsoft\windows\currentversion\explorer",
+    r"software\microsoft\windows\currentversion\themes",
+    r"software\microsoft\windows\currentversion\shell",
+    r"software\classes",
+    r"control panel\desktop",
+    r"control panel\mouse",
+    r"control panel\keyboard",
+    r"control panel\cursors",
+    r"control panel\colors",
+    r"control panel\accessibility",
+];
+
+fn hkcu_subpath(path: &str) -> Option<String> {
+    let cleaned = path.trim().to_ascii_lowercase().replace(':', "\\");
+    let mut parts = cleaned.split('\\').filter(|part| !part.is_empty());
+    let hive = parts.next()?;
+    if hive != "hkcu" {
+        return None;
+    }
+    return Some(parts.collect::<Vec<_>>().join("\\"));
+}
+
+fn hkcu_path_needs_refresh(path: &str) -> bool {
+    let Some(sub) = hkcu_subpath(path) else {
+        return false;
+    };
+    return REFRESH_SUBKEYS
+        .iter()
+        .any(|key| sub == *key || sub.starts_with(&format!("{key}\\")));
+}
+
+fn script_needs_refresh(script: &str) -> bool {
+    let lowered = script.to_ascii_lowercase();
+    let mut normalized = String::with_capacity(lowered.len());
+    let mut previous_slash = false;
+    for ch in lowered.chars() {
+        let ch = if ch == ':' || ch == '/' { '\\' } else { ch };
+        if ch == '\\' {
+            if previous_slash {
+                continue;
+            }
+            previous_slash = true;
+        } else {
+            previous_slash = false;
+        }
+        normalized.push(ch);
+    }
+    for key in REFRESH_SUBKEYS {
+        let needle = format!("hkcu\\{key}");
+        for (index, _) in normalized.match_indices(&needle) {
+            let before = normalized[..index].chars().next_back();
+            if before.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+                continue;
+            }
+            let after = normalized[index + needle.len()..].chars().next();
+            if after.is_none_or(|ch| {
+                !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+            }) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn tweak_needs_refresh(tweak: &Tweak) -> bool {
+    if tweak.needs == Some(Needs::Explorer) {
+        return true;
+    }
+    return tweak.action.iter().any(|action| match action {
+        Action::Registry(act) => hkcu_path_needs_refresh(&act.path),
+        Action::Command(act) => {
+            script_needs_refresh(&act.apply)
+                || act.reset.as_deref().is_some_and(script_needs_refresh)
+        }
+        _ => false,
+    });
+}
+
+pub fn needs_refresh(packs: &[Pack], targets: &[Target]) -> bool {
+    for target in targets {
+        if let Some(tweak) = find_tweak(packs, *target)
+            && tweak_needs_refresh(tweak)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 pub fn guard_keys(packs: &[Pack], targets: &[Target]) -> Vec<(Target, Vec<String>)> {
@@ -858,7 +1065,10 @@ fn finish_job(shared: &Shared, job: JobId, meta: &JobMeta) {
             counts.2
         ));
     }
-    let post = if meta.targets.is_empty() || !did_work(meta) {
+    let post = if meta.targets.is_empty()
+        || !did_work(meta)
+        || !needs_refresh(&shared.packs, &meta.targets)
+    {
         Vec::new()
     } else {
         shared.post.run(meta.mode, &meta.targets)
@@ -983,23 +1193,115 @@ fn run_tweak(shared: &Shared, job: JobId, target: Target, mode: Mode, keys: &[St
             );
         }
     } else {
-        for (index, action) in tweak.action.iter().enumerate() {
-            let desc = action::describe(action);
-            let (outcome, source, created) = run_action(shared, mode, tweak, action);
-            created_keys.extend(created);
-            let line = action_line(mode, source, &pack.meta.id, &tweak.id, &desc, &outcome);
-            sys::log(&line);
-            match &outcome {
-                Outcome::Done => result.done += 1,
-                Outcome::Skipped => result.skipped += 1,
-                Outcome::Failed(message) => {
-                    result.failed += 1;
-                    result.failures.push(format!(
-                        "{} {}: {}: {}",
-                        pack.meta.id, tweak.id, desc, message
-                    ));
+        let actions = &tweak.action;
+        let mut index = 0usize;
+        while index < actions.len() {
+            let action = &actions[index];
+            let kind = batch_kind(action, mode);
+            let mut end = index + 1;
+            if let Some(kind) = kind {
+                while end < actions.len() && batch_kind(&actions[end], mode) == Some(kind) {
+                    end += 1;
                 }
             }
+            let slice = &actions[index..end];
+            if let Some(is_task) = kind {
+                let started = Instant::now();
+                if is_task && mode == Mode::Apply {
+                    let results = shared.backend.capture_batch(slice);
+                    for (action, result) in slice.iter().zip(results) {
+                        let Some(key) = shared.store.key(action) else {
+                            continue;
+                        };
+                        if shared.store.contains(&key) {
+                            continue;
+                        }
+                        record_capture(shared, tweak, action, &key, result);
+                    }
+                }
+                let outcomes: Vec<(Outcome, Source)> = if is_task && mode == Mode::Reset {
+                    let items: Vec<ResetItem> = slice
+                        .iter()
+                        .map(|action| ResetItem {
+                            action: (*action).clone(),
+                            state: shared
+                                .store
+                                .key(action)
+                                .and_then(|key| shared.store.state(&key)),
+                        })
+                        .collect();
+                    let results = shared.backend.reset_batch(&items);
+                    let mut mapped = Vec::with_capacity(results.len());
+                    for (offset, (outcome, captured)) in results.into_iter().enumerate() {
+                        let Some(action) = slice.get(offset) else {
+                            continue;
+                        };
+                        let source = if captured {
+                            Source::Captured
+                        } else {
+                            Source::Catalog
+                        };
+                        if captured
+                            && matches!(outcome, Outcome::Done | Outcome::Skipped)
+                            && let Some(key) = shared.store.key(action)
+                        {
+                            if let Some(state) = items[offset].state.as_ref() {
+                                created_keys.extend(journal::created_key_paths(action, state));
+                            }
+                            shared.store.restored(&key);
+                        }
+                        mapped.push((outcome, source));
+                    }
+                    mapped
+                } else {
+                    shared
+                        .backend
+                        .apply_batch(slice)
+                        .into_iter()
+                        .map(|outcome| (outcome, Source::Catalog))
+                        .collect()
+                };
+                let elapsed = started.elapsed();
+                for (offset, (action, (outcome, source))) in slice.iter().zip(outcomes).enumerate() {
+                    let action_index = index + offset;
+                    let desc = action::describe(action);
+                    let line = action_line(mode, source, &pack.meta.id, &tweak.id, &desc, &outcome);
+                    let line = log_timed(&line, elapsed);
+                    record_outcome(
+                        &mut result,
+                        &pack.meta.id,
+                        &tweak.id,
+                        &desc,
+                        &outcome,
+                    );
+                    send(
+                        &shared.tx,
+                        Event::ActionDone {
+                            job,
+                            target,
+                            index: action_index,
+                            outcome,
+                            line,
+                        },
+                    );
+                }
+                index = end;
+                continue;
+            }
+            let desc = action::describe(action);
+            let started = Instant::now();
+            let (outcome, source, created) = run_action(shared, mode, tweak, action);
+            let elapsed = started.elapsed();
+            created_keys.extend(created);
+            let line = action_line(mode, source, &pack.meta.id, &tweak.id, &desc, &outcome);
+            let line = log_timed(&line, elapsed);
+            record_outcome(
+                &mut result,
+                &pack.meta.id,
+                &tweak.id,
+                &desc,
+                &outcome,
+            );
             send(
                 &shared.tx,
                 Event::ActionDone {
@@ -1010,6 +1312,7 @@ fn run_tweak(shared: &Shared, job: JobId, target: Target, mode: Mode, keys: &[St
                     line,
                 },
             );
+            index += 1;
         }
     }
     result.outcome = roll_up(&result);
@@ -1031,6 +1334,37 @@ fn run_tweak(shared: &Shared, job: JobId, target: Target, mode: Mode, keys: &[St
         }
     }
     finish_unit(shared, job);
+}
+
+fn batch_kind(action: &Action, mode: Mode) -> Option<bool> {
+    return match (action, mode) {
+        (Action::Task(_), _) => Some(true),
+        (Action::Appx(_), Mode::Apply) => Some(false),
+        _ => None,
+    };
+}
+
+fn log_timed(line: &str, elapsed: Duration) -> String {
+    let timed = format!("{line} [{} ms]", elapsed.as_millis());
+    sys::log(&timed);
+    return timed;
+}
+
+fn record_outcome(
+    result: &mut TweakResult,
+    pack: &str,
+    tweak: &str,
+    desc: &str,
+    outcome: &Outcome,
+) {
+    match outcome {
+        Outcome::Done => result.done += 1,
+        Outcome::Skipped => result.skipped += 1,
+        Outcome::Failed(message) => {
+            result.failed += 1;
+            result.failures.push(format!("{pack} {tweak}: {desc}: {message}"));
+        }
+    }
 }
 
 fn run_action(
@@ -1082,7 +1416,18 @@ fn capture(shared: &Shared, tweak: &Tweak, action: &Action, key: &str) {
     if shared.store.contains(key) {
         return;
     }
-    let mut state = match shared.backend.capture(action) {
+    let result = shared.backend.capture(action);
+    record_capture(shared, tweak, action, key, result);
+}
+
+fn record_capture(
+    shared: &Shared,
+    tweak: &Tweak,
+    action: &Action,
+    key: &str,
+    result: Result<Option<State>, String>,
+) {
+    let mut state = match result {
         Ok(Some(state)) => state,
         Ok(None) => return,
         Err(err) => {
@@ -2154,10 +2499,75 @@ mod tests {
     }
 
     #[test]
+    fn refresh_rule_matches_needs_and_shell_keys() {
+        let mut explorer = tweak("explorer", vec![registry(r"HKCU\Software\X", "V")]);
+        explorer.needs = Some(Needs::Explorer);
+        let hidden = tweak("hidden", vec![registry(r"HKLM\SOFTWARE\X", "V")]);
+        let adv = tweak(
+            "adv",
+            vec![registry(
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                "V",
+            )],
+        );
+        let theme = tweak(
+            "theme",
+            vec![registry(
+                r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "V",
+            )],
+        );
+        let command = tweak(
+            "cmd",
+            vec![command(
+                "New-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name X -Value 1",
+            )],
+        );
+        let packs = vec![pack("p", vec![explorer, hidden, adv, theme, command])];
+        assert!(needs_refresh(&packs, &[Target { pack: 0, tweak: 0 }]));
+        assert!(!needs_refresh(&packs, &[Target { pack: 0, tweak: 1 }]));
+        assert!(needs_refresh(&packs, &[Target { pack: 0, tweak: 2 }]));
+        assert!(needs_refresh(&packs, &[Target { pack: 0, tweak: 3 }]));
+        assert!(needs_refresh(&packs, &[Target { pack: 0, tweak: 4 }]));
+        assert!(!needs_refresh(&packs, &[]));
+        assert!(!hkcu_path_needs_refresh(
+            r"HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer"
+        ));
+        assert!(!script_needs_refresh("Get-Process explorer"));
+        assert!(script_needs_refresh(
+            "Write-Output 'HKCU:\\Software\\Classes\\Foo'"
+        ));
+    }
+
+    #[test]
+    fn post_step_skips_jobs_without_refresh_targets() {
+        let backend = Arc::new(Fake::new(Duration::from_millis(1)));
+        let post = Arc::new(Counting::new());
+        let packs = vec![pack("p", registry_tweaks(2))];
+        let targets = targets_of(&packs);
+        let run = run_job(
+            "post-none",
+            &packs,
+            &targets,
+            Mode::Apply,
+            2,
+            backend,
+            post.clone(),
+        );
+        assert_eq!(run.summary.report().done, 2);
+        assert!(run.post.is_empty());
+        assert_eq!(post.count(), 0);
+    }
+
+    #[test]
     fn post_step_runs_once_per_job() {
         let backend = Arc::new(Fake::new(Duration::from_millis(1)));
         let post = Arc::new(Counting::new());
-        let packs = vec![pack("p", registry_tweaks(6))];
+        let mut items = registry_tweaks(6);
+        for item in &mut items {
+            item.needs = Some(Needs::Explorer);
+        }
+        let packs = vec![pack("p", items)];
         let targets = targets_of(&packs);
         let path = unique("post");
         let options = || Options {
