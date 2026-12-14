@@ -170,6 +170,9 @@ pub enum Modal {
     Help,
     FullLog,
     Quit,
+    Unavailable {
+        lines: Vec<String>,
+    },
 }
 
 impl Modal {
@@ -181,6 +184,14 @@ impl Modal {
             armed: !oneway,
         };
     }
+}
+
+pub fn journal_lines(message: &str) -> Vec<String> {
+    return vec![
+        String::from("the undo journal is unreadable, so applying and undoing are blocked"),
+        format!("journal: {message}"),
+        String::from("move that file aside and start winforge again"),
+    ];
 }
 
 pub fn help_lines() -> Vec<(String, String)> {
@@ -361,6 +372,17 @@ reset = 1
         assert_eq!(lines[0], "install 1 app");
         assert!(lines.join(" ").contains("apps: PowerShell 7"));
         assert!(lines.join(" ").contains("Microsoft.PowerShell"));
+    }
+
+    #[test]
+    fn journal_lines_name_the_problem_and_the_file() {
+        let message = String::from("journal C:\\ProgramData\\winforge\\journal.json is corrupt: EOF");
+        let lines = journal_lines(&message);
+        let text = lines.join(" ");
+        assert!(text.contains("unreadable"));
+        assert!(text.contains("applying and undoing are blocked"));
+        assert!(text.contains("C:\\ProgramData\\winforge\\journal.json"));
+        assert!(text.contains("move that file aside"));
     }
 
     #[test]

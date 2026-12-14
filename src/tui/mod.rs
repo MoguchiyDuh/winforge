@@ -487,6 +487,12 @@ impl App {
     }
 
     fn request_apply(&mut self) {
+        if let Some(message) = self.jobs.journal_error().map(str::to_owned) {
+            self.modal = Some(Modal::Unavailable {
+                lines: modal::journal_lines(&message),
+            });
+            return;
+        }
         if let Some((first, second)) = crate::select::selected_conflicts(&self.packs, &self.selection)
             .first()
         {
@@ -512,6 +518,12 @@ impl App {
     }
 
     fn request_undo(&mut self) {
+        if let Some(message) = self.jobs.journal_error().map(str::to_owned) {
+            self.modal = Some(Modal::Unavailable {
+                lines: modal::journal_lines(&message),
+            });
+            return;
+        }
         let items = self.target_items(false);
         if items.is_empty() {
             self.notice = Some(String::from(
@@ -928,6 +940,10 @@ impl App {
             Some(Modal::Quit) => match key.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => Step::Quit,
                 KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => Step::Close,
+                _ => Step::Nothing,
+            },
+            Some(Modal::Unavailable { .. }) => match key.code {
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => Step::Close,
                 _ => Step::Nothing,
             },
             Some(Modal::Confirm { .. }) => match key.code {
@@ -1408,6 +1424,43 @@ reset = 1
         let about = app.regions.about.expect("the about pane is visible");
         assert!(about.x > app.regions.list.x);
         assert!(app.regions.list.width > about.width);
+    }
+
+    #[test]
+    fn corrupt_journal_blocks_apply_and_undo_with_a_modal() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|diff| diff.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "winforge-tui-journal-{}-{nanos}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"not a journal").unwrap();
+        let packs = Arc::new(packs());
+        let mut app = App::assemble(
+            Arc::clone(&packs),
+            Arc::new(Noop),
+            Some(Os::Win11),
+            Build::parse("26100.1000"),
+            Jobs::broken(Arc::clone(&packs), path.clone()),
+        );
+        app.selection.select_tweak("telemetry-policy", true);
+        app.request_apply();
+        let Some(Modal::Unavailable { lines }) = app.modal.as_ref() else {
+            panic!("apply must be blocked by the journal modal");
+        };
+        let text = lines.join(" ");
+        assert!(text.contains("unreadable"), "{text}");
+        assert!(text.contains(&path.display().to_string()), "{text}");
+        assert_eq!(app.jobs.pending(), 0);
+        let painted = render(&mut app, 120, 32);
+        assert!(painted.contains("undo journal unreadable"));
+        app.modal = None;
+        app.request_undo();
+        assert!(matches!(app.modal, Some(Modal::Unavailable { .. })));
+        assert_eq!(app.jobs.pending(), 0);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

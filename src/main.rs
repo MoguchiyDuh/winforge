@@ -272,6 +272,9 @@ fn execute(packs: &[Pack], selection: &Selection, cli: &Cli) -> ExitCode {
         println!("winforge: nothing selected");
         return ExitCode::SUCCESS;
     }
+    if journal_gate(&journal::default_path()).is_some() {
+        return ExitCode::FAILURE;
+    }
     let ids = selection.ids();
     let apply = match cli.mode {
         Mode::Apply => true,
@@ -335,6 +338,16 @@ fn execute(packs: &[Pack], selection: &Selection, cli: &Cli) -> ExitCode {
     } else {
         ExitCode::FAILURE
     };
+}
+
+fn journal_gate(path: &std::path::Path) -> Option<String> {
+    let message = journal::Journal::open(path.to_path_buf()).err()?;
+    println!("{}", err(&format!("winforge: {message}")));
+    println!(
+        "{}",
+        dim("winforge: move that file aside and run the command again")
+    );
+    return Some(message);
 }
 
 fn collect_targets(packs: &[Pack], ids: &[String]) -> Vec<executor::Target> {
@@ -581,6 +594,20 @@ mod tests {
         assert!(parse_args(&args(&["--select", "x", "--apply", "--jobs", "0"])).is_err());
         assert!(parse_args(&args(&["--select", "x", "--apply", "--jobs", "-1"])).is_err());
         assert!(parse_args(&args(&["--select", "x", "--apply", "--jobs", "two"])).is_err());
+    }
+
+    #[test]
+    fn corrupt_journal_stops_the_cli_before_any_work() {
+        let path = std::env::temp_dir().join(format!(
+            "winforge-cli-journal-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"not a journal").unwrap();
+        let message = journal_gate(&path).expect("corrupt journal must be reported");
+        assert!(message.contains("corrupt"), "{message}");
+        assert!(message.contains(&path.display().to_string()), "{message}");
+        let _ = std::fs::remove_file(&path);
+        assert!(journal_gate(&path).is_none());
     }
 
     #[test]

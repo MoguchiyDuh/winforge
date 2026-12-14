@@ -67,6 +67,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             modal::Modal::FullLog => full_log(frame, area, app),
             modal::Modal::Quit => quit_overlay(frame, area, app),
             modal::Modal::Confirm { .. } => confirm_overlay(frame, area, app),
+            modal::Modal::Unavailable { .. } => unavailable_overlay(frame, area, app),
         }
     }
 }
@@ -851,6 +852,33 @@ fn quit_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
     };
     app.regions.modal_buttons.push((confirm, ModalButton::Confirm));
     app.regions.modal_buttons.push((cancel, ModalButton::Cancel));
+}
+
+fn unavailable_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
+    let Some(modal::Modal::Unavailable { lines }) = app.modal.as_ref() else {
+        return;
+    };
+    let mut body: Vec<Line> = Vec::new();
+    for line in lines {
+        body.push(Line::from(Span::styled(line.clone(), theme::text())));
+    }
+    body.push(Line::default());
+    body.push(Line::from(Span::styled(
+        "esc = close",
+        Style::default().fg(theme::RED),
+    )));
+    let width = 70.min(area.width.saturating_sub(2)).max(24);
+    let height = (body.len() as u16 + 2).min(area.height.saturating_sub(2)).max(4);
+    let rect = layout::overlay(area, width, height);
+    frame.render_widget(Clear, rect);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(theme::RED))
+        .title(Line::from(Span::styled(
+            " undo journal unreadable ",
+            theme::title().fg(theme::RED),
+        )));
+    frame.render_widget(Paragraph::new(body).block(block), rect);
 }
 
 fn help_overlay(frame: &mut Frame, area: Rect) {
