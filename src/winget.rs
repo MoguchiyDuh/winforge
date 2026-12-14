@@ -2675,6 +2675,23 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
     }
 
     #[test]
+    fn programs_resolve_against_a_path_list() {
+        let dir = sys::temp_file("winforge-test-path");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let script = dir.join("npm.cmd");
+        fs::write(&script, "echo hi\n").expect("write cmd");
+        let path = dir.to_string_lossy().to_string();
+        let (program, shell) = resolve_program("npm", &path).expect("npm resolves");
+        assert_eq!(program, script);
+        assert!(shell);
+        assert!(resolve_program("missing", &path).is_none());
+        let explicit = resolve_program(&script.to_string_lossy(), "").expect("explicit path");
+        assert!(explicit.1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn post_lists_parse_and_validate() {
         let text = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"Go\"\ndesc = \"d\"\nid = \"GoLang.Go\"\npost = [\"go install a@latest\", \"go install b@latest\"]\n";
         let parsed = group(text);
