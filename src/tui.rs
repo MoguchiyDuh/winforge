@@ -25,7 +25,7 @@ use crate::mas;
 use crate::schema::{AppGroup, Pack};
 use crate::select::{Selection, Tier};
 use crate::sys;
-use crate::winget::{self, AppResult};
+use crate::winget::{self, AppState, AppTask, WingetStatus};
 
 const RESET: &str = "\x1b[0m";
 const STATUS_BUDGET: Duration = Duration::from_millis(120);
@@ -77,8 +77,8 @@ struct App {
     oneway: Vec<usize>,
     groups: Vec<AppGroup>,
     app_results: HashMap<String, String>,
-    winget_ready: Option<bool>,
-    winget_probe: Option<Receiver<bool>>,
+    winget_ready: Option<WingetStatus>,
+    winget_probe: Option<Receiver<WingetStatus>>,
     foreign_user: bool,
     screen: Screen,
     cursor: usize,
@@ -215,16 +215,31 @@ fn spawn_job(packs: Arc<Vec<Pack>>, job: Job) -> Receiver<JobMsg> {
                 if !winget::available() {
                     sys::log("apps: winget is still unavailable");
                 }
-                for app in &apps {
-                    let label = match winget::install_app_quiet(app) {
-                        AppResult::Installed => String::from("installed"),
-                        AppResult::AlreadyPresent => String::from("already present"),
-                        AppResult::InstalledRebootRequired => {
-                            String::from("installed, reboot required")
+                let scan = match winget::scan() {
+                    Ok(report) => {
+                        for error in &report.errors {
+                            sys::log(&format!("apps: scan: {error}"));
                         }
-                        AppResult::Failed(code) => format!("FAILED ({code})"),
+                        report
+                    }
+                    Err(message) => {
+                        sys::log(&format!("apps: scan failed: {message}"));
+                        winget::ScanReport::default()
+                    }
+                };
+                for app in &apps {
+                    let task = match scan.state(app) {
+                        AppState::Update(_) => AppTask::Update,
+                        _ => AppTask::Install,
                     };
-                    sys::log(&format!("apps: {} ({}): {}", app.name, app.id, label));
+                    let label = winget::run(app, task, &mut |_| {}).label();
+                    sys::log(&format!(
+                        "apps: {} ({}) {}: {}",
+                        app.name,
+                        app.id,
+                        task.verb(),
+                        label
+                    ));
                     let _ = tx.send(JobMsg::AppResult {
                         id: app.id.clone(),
                         label,
@@ -412,12 +427,15 @@ impl App {
             Screen::Apps => {
                 if let Some(rx) = self.winget_probe.as_ref() {
                     match rx.try_recv() {
-                        Ok(ready) => {
-                            self.winget_ready = Some(ready);
+                        Ok(status) => {
+                            self.winget_ready = Some(status);
                             self.winget_probe = None;
                         }
                         Err(TryRecvError::Disconnected) => {
-                            self.winget_ready = Some(false);
+                            self.winget_ready = Some(WingetStatus {
+                                present: false,
+                                version: None,
+                            });
                             self.winget_probe = None;
                         }
                         Err(TryRecvError::Empty) => {}
@@ -427,7 +445,7 @@ impl App {
                 if self.winget_ready.is_none() && self.busy.is_none() {
                     let (tx, rx) = mpsc::channel();
                     thread::spawn(move || {
-                        let _ = tx.send(winget::available());
+                        let _ = tx.send(winget::winget_status());
                     });
                     self.winget_probe = Some(rx);
                 }
@@ -972,16 +990,27 @@ fn draw_declutter(frame: &mut Frame, area: Rect, app: &mut App) {
 
 fn draw_apps(frame: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(area);
-    let (banner, color) = match app.winget_ready {
-        Some(true) => (
-            "winget ready - space select, enter install, r reinstall/repair winget only",
-            Color::Green,
-        ),
-        Some(false) => (
-            "winget NOT working - r installs/repairs winget only, enter also installs selected apps",
+    let (banner, color) = match app.winget_ready.as_ref() {
+        Some(status) if status.present => {
+            let version = status
+                .version
+                .as_deref()
+                .map(|version| format!(" {version}"))
+                .unwrap_or_default();
+            (
+                format!(
+                    "winget ready{version} - space select, enter install/update, r repair winget only"
+                ),
+                Color::Green,
+            )
+        }
+        Some(_) => (
+            String::from(
+                "winget NOT working - r installs/repairs winget only, enter also installs selected apps",
+            ),
             Color::Yellow,
         ),
-        None => ("checking winget...", Color::DarkGray),
+        None => (String::from("checking winget..."), Color::DarkGray),
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
