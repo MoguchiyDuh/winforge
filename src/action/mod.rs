@@ -31,13 +31,17 @@ pub enum Which {
 }
 
 pub fn status(action: &Action, oneway: bool) -> Status {
+    return current(action, oneway).0;
+}
+
+pub fn current(action: &Action, oneway: bool) -> (Status, String) {
     return match action {
-        Action::Registry(act) => registry::status(act, oneway),
-        Action::Service(act) => service::status(act, oneway),
-        Action::Task(act) => task::status(act, oneway),
-        Action::Appx(act) => appx::status(act),
-        Action::File(act) => file::status(act),
-        Action::Command(act) => command::status(act),
+        Action::Registry(act) => registry::current(act, oneway),
+        Action::Service(act) => service::current(act, oneway),
+        Action::Task(act) => task::current(act, oneway),
+        Action::Appx(act) => appx::current(act),
+        Action::File(act) => file::current(act),
+        Action::Command(act) => command::current(act),
     };
 }
 

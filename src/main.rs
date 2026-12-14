@@ -8,6 +8,7 @@ pub mod journal;
 mod mas;
 mod schema;
 mod select;
+mod status;
 mod sys;
 mod tui;
 #[cfg(test)]

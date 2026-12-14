@@ -18,25 +18,38 @@ enum Start {
     Disabled,
 }
 
-pub fn status(act: &ServiceAction, oneway: bool) -> Status {
+pub fn current(act: &ServiceAction, oneway: bool) -> (Status, String) {
     let cur = match query_start(&act.name) {
         Ok(Some(cur)) => cur,
-        Ok(None) => return Status::Absent,
-        Err(_) => return Status::Unknown,
+        Ok(None) => return (Status::Absent, String::from("absent")),
+        Err(_) => return (Status::Unknown, String::from("unknown")),
     };
+    let text = start_text(cur);
     let apply_hit = to_start(act.apply) == cur;
     if oneway {
         return if apply_hit {
-            Status::Applied
+            (Status::Applied, text)
         } else {
-            Status::Default
+            (Status::Default, text)
         };
     }
     let reset_hit = act.reset.map(to_start) == Some(cur);
-    return match (apply_hit, reset_hit) {
+    let status = match (apply_hit, reset_hit) {
         (true, _) => Status::Applied,
         (false, true) => Status::Default,
         (false, false) => Status::Mixed,
+    };
+    return (status, text);
+}
+
+fn start_text(start: Start) -> String {
+    return match start {
+        Start::Boot => String::from("boot"),
+        Start::System => String::from("system"),
+        Start::Auto => String::from("auto"),
+        Start::AutoDelayed => String::from("auto (delayed)"),
+        Start::Demand => String::from("manual"),
+        Start::Disabled => String::from("disabled"),
     };
 }
 
@@ -328,5 +341,36 @@ mod tests {
             assert_eq!(to_start(start_word(start)), start);
         }
         assert_eq!(to_start(start_word(Start::AutoDelayed)), Start::Auto);
+    }
+}
+
+#[cfg(test)]
+mod tests_current {
+    use super::*;
+
+    #[test]
+    fn start_text_covers_every_state() {
+        assert_eq!(start_text(Start::Boot), "boot");
+        assert_eq!(start_text(Start::System), "system");
+        assert_eq!(start_text(Start::Auto), "auto");
+        assert_eq!(start_text(Start::AutoDelayed), "auto (delayed)");
+        assert_eq!(start_text(Start::Demand), "manual");
+        assert_eq!(start_text(Start::Disabled), "disabled");
+    }
+
+    #[test]
+    fn start_words_map_to_states() {
+        assert_eq!(to_start(ServiceStart::Auto), Start::Auto);
+        assert_eq!(to_start(ServiceStart::Delayed), Start::AutoDelayed);
+        assert_eq!(to_start(ServiceStart::Manual), Start::Demand);
+        assert_eq!(to_start(ServiceStart::Disabled), Start::Disabled);
+        assert_eq!(to_start(ServiceStart::Boot), Start::Boot);
+        assert_eq!(to_start(ServiceStart::System), Start::System);
+    }
+
+    #[test]
+    fn sc_words_are_stable() {
+        assert_eq!(sc_word(Start::AutoDelayed), "delayed-auto");
+        assert_eq!(sc_word(Start::Demand), "demand");
     }
 }
