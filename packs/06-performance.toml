@@ -303,6 +303,7 @@ type = "registry"
 path = 'HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter'
 name = "ActivationType"
 regtype = "dword"
+elevation = "trustedinstaller"
 apply = 0
 reset = 1
 
