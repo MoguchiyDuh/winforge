@@ -74,13 +74,27 @@ apply = '''
 $f = Get-WindowsOptionalFeature -Online -FeatureName Recall -ErrorAction SilentlyContinue
 if (-not $f) { exit 3 }
 if ($f.State -eq 'DisabledWithPayloadRemoved') { exit 0 }
-try { Disable-WindowsOptionalFeature -Online -FeatureName Recall -Remove -NoRestart -ErrorAction Stop | Out-Null } catch { exit 1 }
+try { Disable-WindowsOptionalFeature -Online -FeatureName Recall -Remove -NoRestart -ErrorAction Stop | Out-Null } catch { Write-Host $_.Exception.Message; exit 1 }
 exit 0
 '''
 reset = '''
 $f = Get-WindowsOptionalFeature -Online -FeatureName Recall -ErrorAction SilentlyContinue
-if (-not $f) { exit 0 }
-try { Enable-WindowsOptionalFeature -Online -FeatureName Recall -NoRestart -ErrorAction Stop | Out-Null } catch { exit 1 }
+if (-not $f -or $f.State -eq 'Enabled') { exit 0 }
+if ($f.State -eq 'DisabledWithPayloadRemoved') {
+    Write-Host 'Recall payload is already removed; the feature cannot be enabled'
+    exit 0
+}
+try {
+    Enable-WindowsOptionalFeature -Online -FeatureName Recall -NoRestart -ErrorAction Stop | Out-Null
+} catch {
+    $after = Get-WindowsOptionalFeature -Online -FeatureName Recall -ErrorAction SilentlyContinue
+    if ($after -and $after.State -eq 'DisabledWithPayloadRemoved') {
+        Write-Host "Recall cannot be enabled: $($_.Exception.Message)"
+        exit 0
+    }
+    Write-Host $_.Exception.Message
+    exit 1
+}
 exit 0
 '''
 check = '''
