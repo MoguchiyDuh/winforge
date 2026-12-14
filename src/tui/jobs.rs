@@ -604,6 +604,7 @@ mod tests {
                 journal: Some(temp_journal(tag)),
                 backend: Arc::new(Fake),
                 post: Arc::new(executor::NoPost),
+                ..executor::Options::default()
             },
         );
     }

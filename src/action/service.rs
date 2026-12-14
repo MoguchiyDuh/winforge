@@ -311,12 +311,46 @@ fn restore_start(act: &ServiceAction, start: ServiceStart, delayed: Option<bool>
 
 fn write_delayed(name: &str, delayed: Option<bool>) -> Result<(), String> {
     let key_path = format!(r"SYSTEM\CurrentControlSet\Services\{name}");
-    let key = match RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags(&key_path, KEY_SET_VALUE)
-    {
+    let root = RegKey::predef(HKEY_LOCAL_MACHINE);
+    return sync_delayed(&root, name, &key_path, delayed, |root, path| {
+        match root.open_subkey_with_flags(path, KEY_SET_VALUE) {
+            Ok(key) => Ok(Some(key)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(format!("cannot open service key {path}: {err}")),
+        }
+    });
+}
+
+fn sync_delayed<F>(
+    root: &RegKey,
+    name: &str,
+    key_path: &str,
+    delayed: Option<bool>,
+    open_write: F,
+) -> Result<(), String>
+where
+    F: FnOnce(&RegKey, &str) -> Result<Option<RegKey>, String>,
+{
+    let read = match root.open_subkey_with_flags(key_path, KEY_QUERY_VALUE) {
         Ok(key) => key,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(format!("cannot open service key {key_path}: {err}")),
+    };
+    let current = match read.get_raw_value("DelayedAutostart") {
+        Ok(RegValue { bytes, vtype })
+            if vtype == winreg::enums::REG_DWORD && bytes.len() == 4 =>
+        {
+            Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) != 0)
+        }
+        _ => None,
+    };
+    if current == delayed {
+        return Ok(());
+    }
+    drop(read);
+    let key = match open_write(root, key_path)? {
+        Some(key) => key,
+        None => return Ok(()),
     };
     return match delayed {
         Some(on) => key
@@ -414,6 +448,79 @@ mod tests {
                 delayed: None
             }
         );
+    }
+
+    #[test]
+    fn delayed_autostart_reads_before_opening_for_write() {
+        use winreg::enums::HKEY_CURRENT_USER;
+        let root = RegKey::predef(HKEY_CURRENT_USER);
+        let tree = r"Software\winforge-service-test";
+        let path = r"Software\winforge-service-test\delayed";
+        let _ = root.delete_subkey_all(tree);
+        let open_write = |root: &RegKey, key: &str| {
+            return root
+                .open_subkey_with_flags(key, KEY_SET_VALUE)
+                .map(Some)
+                .map_err(|err| format!("cannot open service key {key}: {err}"));
+        };
+        {
+            let (key, _) = root.create_subkey(path).unwrap();
+            key.set_value("DelayedAutostart", &0u32).unwrap();
+        }
+        let mut opened = 0usize;
+        sync_delayed(&root, "t", path, Some(false), |root, key| {
+            opened += 1;
+            return open_write(root, key);
+        })
+        .unwrap();
+        assert_eq!(opened, 0);
+        let mut opened = 0usize;
+        sync_delayed(&root, "t", path, None, |root, key| {
+            opened += 1;
+            return open_write(root, key);
+        })
+        .unwrap();
+        assert_eq!(opened, 1);
+        let key = root.open_subkey_with_flags(path, KEY_QUERY_VALUE).unwrap();
+        assert!(key.get_raw_value("DelayedAutostart").is_err());
+        drop(key);
+        let mut opened = 0usize;
+        sync_delayed(&root, "t", path, None, |root, key| {
+            opened += 1;
+            return open_write(root, key);
+        })
+        .unwrap();
+        assert_eq!(opened, 0);
+        let mut opened = 0usize;
+        sync_delayed(&root, "t", path, Some(true), |root, key| {
+            opened += 1;
+            return open_write(root, key);
+        })
+        .unwrap();
+        assert_eq!(opened, 1);
+        let key = root.open_subkey_with_flags(path, KEY_QUERY_VALUE).unwrap();
+        let value: u32 = key.get_value("DelayedAutostart").unwrap();
+        assert_eq!(value, 1);
+        drop(key);
+        let mut opened = 0usize;
+        sync_delayed(&root, "t", path, Some(true), |root, key| {
+            opened += 1;
+            return open_write(root, key);
+        })
+        .unwrap();
+        assert_eq!(opened, 0);
+        let mut opened = 0usize;
+        sync_delayed(&root, "t", path, Some(false), |root, key| {
+            opened += 1;
+            return open_write(root, key);
+        })
+        .unwrap();
+        assert_eq!(opened, 1);
+        let key = root.open_subkey_with_flags(path, KEY_QUERY_VALUE).unwrap();
+        let value: u32 = key.get_value("DelayedAutostart").unwrap();
+        assert_eq!(value, 0);
+        drop(key);
+        let _ = root.delete_subkey_all(tree);
     }
 
     #[test]

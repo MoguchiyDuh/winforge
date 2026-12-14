@@ -560,6 +560,7 @@ mod tests {
             regtype: crate::schema::RegType::Dword,
             apply: crate::schema::Value::Val(crate::schema::RegistryValue::U32(1)),
             reset: None,
+            elevation: None,
         });
         let svc = Action::Service(ServiceAction {
             os: None,
@@ -710,6 +711,7 @@ mod tests {
             regtype: crate::schema::RegType::Dword,
             apply: crate::schema::Value::Val(crate::schema::RegistryValue::U32(1)),
             reset: None,
+            elevation: None,
         });
         let state = State::Registry(RegistryState::Absent {
             key_existed: false,
