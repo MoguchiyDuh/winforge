@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -5,12 +6,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
+use winreg::RegKey;
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY};
 
 use crate::catalog;
 use crate::schema::{App, AppSource};
 use crate::sys;
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(300);
+const OP_TIMEOUT: Duration = Duration::from_secs(1800);
+const UNINSTALL_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 const UPGRADE_ARGS: [&str; 5] = [
     "upgrade",
     "--include-unknown",
@@ -79,9 +84,16 @@ pub struct UpdateInfo {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GithubScan {
+    pub installed: Option<String>,
+    pub latest: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScanReport {
     pub installed: BTreeMap<String, String>,
     pub updates: BTreeMap<String, Vec<UpdateInfo>>,
+    pub github: BTreeMap<String, GithubScan>,
     pub errors: Vec<String>,
 }
 
@@ -105,6 +117,20 @@ impl ScanReport {
     }
 
     pub fn state(&self, app: &App) -> AppState {
+        if app.source == Some(AppSource::Github) {
+            let entry = self.github.get(&app.id);
+            let installed = entry.and_then(|scan| scan.installed.as_deref());
+            let latest = entry.and_then(|scan| scan.latest.as_deref());
+            if let (Some(installed), Some(latest)) = (installed, latest)
+                && version_cmp(latest, installed) == Ordering::Greater
+            {
+                return AppState::Update(String::from(latest));
+            }
+            if installed.is_some() {
+                return AppState::Installed;
+            }
+            return AppState::Missing;
+        }
         if let Some(update) = self.update_for(app) {
             return AppState::Update(update.version.clone());
         }
@@ -237,18 +263,37 @@ fn run_winget_script(force: bool) -> Result<String, String> {
     return Ok(text.lines().last().unwrap_or("").trim().to_string());
 }
 
-pub fn scan() -> Result<ScanReport, String> {
-    let Some(exe) = winget_exe() else {
-        return Err(String::from("winget not found"));
-    };
+pub fn scan(apps: &[App]) -> Result<ScanReport, String> {
     let mut report = ScanReport::default();
-    match scan_installed(&exe) {
-        Ok(installed) => report.installed = installed,
-        Err(err) => report.errors.push(format!("installed scan: {err}")),
+    match winget_exe() {
+        Some(exe) => {
+            match scan_installed(&exe) {
+                Ok(installed) => report.installed = installed,
+                Err(err) => report.errors.push(format!("installed scan: {err}")),
+            }
+            match scan_updates(&exe) {
+                Ok(updates) => report.updates = updates,
+                Err(err) => report.errors.push(format!("update scan: {err}")),
+            }
+        }
+        None => report.errors.push(String::from("winget not found")),
     }
-    match scan_updates(&exe) {
-        Ok(updates) => report.updates = updates,
-        Err(err) => report.errors.push(format!("update scan: {err}")),
+    for app in apps
+        .iter()
+        .filter(|app| app.source == Some(AppSource::Github))
+    {
+        let mut state = GithubScan {
+            installed: uninstall_entry(app).map(|entry| entry.version),
+            latest: None,
+        };
+        match app.repo.as_deref() {
+            Some(repo) => match github_latest(repo) {
+                Ok(release) => state.latest = Some(release.tag_name),
+                Err(err) => report.errors.push(format!("{}: {err}", app.id)),
+            },
+            None => report.errors.push(format!("{}: github app has no repo", app.id)),
+        }
+        report.github.insert(app.id.clone(), state);
     }
     return Ok(report);
 }
@@ -483,6 +528,7 @@ fn trim_truncated(cell: &str) -> String {
 fn source_name(source: Option<AppSource>) -> &'static str {
     return match source {
         Some(AppSource::Msstore) => "msstore",
+        Some(AppSource::Github) => "github",
         _ => "winget",
     };
 }
@@ -537,6 +583,13 @@ where
 }
 
 fn execute(app: &App, task: AppTask) -> OpResult {
+    if app.source == Some(AppSource::Github) {
+        return execute_github(app, task);
+    }
+    return execute_winget(app, task);
+}
+
+fn execute_winget(app: &App, task: AppTask) -> OpResult {
     let Some(exe) = winget_exe() else {
         return OpResult::Failed(String::from("winget not found"));
     };
@@ -575,6 +628,7 @@ fn task_args(app: &App, task: AppTask) -> Vec<String> {
         args.push(String::from(match source {
             AppSource::Winget => "winget",
             AppSource::Msstore => "msstore",
+            AppSource::Github => "github",
         }));
     }
     if task != AppTask::Uninstall
@@ -633,6 +687,414 @@ fn classify(task: AppTask, code: i32) -> OpResult {
         0x8A150115 => OpResult::Failed(String::from("custom installer error")),
         other => OpResult::Failed(format!("0x{other:08X}")),
     };
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Release {
+    #[serde(default, rename = "tag_name")]
+    tag_name: String,
+    #[serde(default)]
+    assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ReleaseAsset {
+    #[serde(default)]
+    name: String,
+    #[serde(default, rename = "browser_download_url")]
+    url: String,
+}
+
+#[derive(Debug, Clone)]
+struct UninstallEntry {
+    version: String,
+    uninstall: Option<String>,
+    quiet_uninstall: Option<String>,
+}
+
+fn parse_release(text: &str) -> Result<Release, String> {
+    let release: Release = serde_json::from_str(text)
+        .map_err(|err| format!("cannot parse GitHub release JSON: {err}"))?;
+    if release.tag_name.trim().is_empty() {
+        return Err(String::from("GitHub release has no tag_name"));
+    }
+    return Ok(release);
+}
+
+fn github_latest(repo: &str) -> Result<Release, String> {
+    let path = temp_dir().join(format!("release-{}.json", safe_name(repo)));
+    let _ = fs::remove_file(&path);
+    let target = path.to_string_lossy().to_string();
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let args = vec![
+        "-fsSL",
+        "--max-time",
+        "60",
+        "-H",
+        "User-Agent: winforge",
+        "-H",
+        "Accept: application/vnd.github+json",
+        "-o",
+        target.as_str(),
+        url.as_str(),
+    ];
+    let curl = sys::system32("curl.exe");
+    let out = match sys::run(&curl, &args, Duration::from_secs(90)) {
+        Ok(out) => out,
+        Err(err) => return Err(format!("cannot run curl.exe: {err}")),
+    };
+    let text = fs::read_to_string(&path).ok();
+    let _ = fs::remove_file(&path);
+    if !out.status.success() {
+        let detail = sys::output_text(&out);
+        let detail = detail.lines().last().unwrap_or("").trim().to_string();
+        return Err(format!(
+            "GitHub release lookup failed (exit {}){}{}",
+            out.status.code().unwrap_or(-1),
+            if detail.is_empty() { "" } else { ": " },
+            detail
+        ));
+    }
+    let Some(text) = text else {
+        return Err(String::from("GitHub release lookup wrote no file"));
+    };
+    return parse_release(&text);
+}
+
+fn download(url: &str, dest: &Path) -> Result<(), String> {
+    let target = dest.to_string_lossy().to_string();
+    let args = vec![
+        "-fsSL",
+        "--max-time",
+        "900",
+        "-H",
+        "User-Agent: winforge",
+        "-o",
+        target.as_str(),
+        url,
+    ];
+    let curl = sys::system32("curl.exe");
+    let out = sys::run(&curl, &args, Duration::from_secs(960))?;
+    if !out.status.success() {
+        return Err(format!(
+            "installer download failed (exit {})",
+            out.status.code().unwrap_or(-1)
+        ));
+    }
+    if !dest.is_file() {
+        return Err(String::from("installer download produced no file"));
+    }
+    return Ok(());
+}
+
+fn execute_github(app: &App, task: AppTask) -> OpResult {
+    return match task {
+        AppTask::Uninstall => github_uninstall(app),
+        AppTask::Install | AppTask::Update => github_install(app),
+    };
+}
+
+fn github_install(app: &App) -> OpResult {
+    let Some(repo) = app.repo.as_deref() else {
+        return OpResult::Failed(String::from("github app has no repo"));
+    };
+    let Some(pattern) = app.asset.as_deref() else {
+        return OpResult::Failed(String::from("github app has no asset"));
+    };
+    let release = match github_latest(repo) {
+        Ok(release) => release,
+        Err(err) => return OpResult::Failed(err),
+    };
+    let Some(asset) = release
+        .assets
+        .iter()
+        .find(|asset| glob_match(pattern, &asset.name))
+    else {
+        return OpResult::Failed(format!(
+            "no asset matches {pattern} in {}",
+            release.tag_name
+        ));
+    };
+    let name = format!(
+        "{}-{}-{}",
+        safe_name(repo),
+        safe_name(&release.tag_name),
+        safe_name(&asset.name)
+    );
+    let path = temp_dir().join(name);
+    if let Err(err) = download(&asset.url, &path) {
+        return OpResult::Failed(err);
+    }
+    sys::log(&format!(
+        "github {}: {} {}",
+        app.id, release.tag_name, asset.name
+    ));
+    let result = run_installer(&path, app.args.as_deref());
+    let _ = fs::remove_file(&path);
+    return result;
+}
+
+fn github_uninstall(app: &App) -> OpResult {
+    let Some(entry) = uninstall_entry(app) else {
+        return OpResult::Failed(String::from("not installed"));
+    };
+    let Some(command) = entry.quiet_uninstall.or(entry.uninstall) else {
+        return OpResult::Failed(String::from("no uninstall string in the registry"));
+    };
+    if let Some(args) = msi_uninstall_args(&command) {
+        return run_process(&sys::system32("msiexec.exe"), &args, true);
+    }
+    let (program, args) = split_command(&command);
+    if program.as_os_str().is_empty() {
+        return OpResult::Failed(format!("cannot parse uninstall command: {command}"));
+    }
+    return run_process(&program, &args, false);
+}
+
+fn uninstall_entry(app: &App) -> Option<UninstallEntry> {
+    let pattern = app.match_.as_deref().unwrap_or(&app.name).trim().to_lowercase();
+    if pattern.is_empty() {
+        return None;
+    }
+    for (hive, view) in [
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+        (HKEY_CURRENT_USER, KEY_WOW64_64KEY),
+    ] {
+        let Ok(root) =
+            RegKey::predef(hive).open_subkey_with_flags(UNINSTALL_KEY, KEY_READ | view)
+        else {
+            continue;
+        };
+        for name in root.enum_keys().flatten() {
+            let Ok(key) = root.open_subkey_with_flags(&name, KEY_READ | view) else {
+                continue;
+            };
+            let Ok(display) = key.get_value::<String, _>("DisplayName") else {
+                continue;
+            };
+            if !display.to_lowercase().starts_with(&pattern) {
+                continue;
+            }
+            if key.get_value::<u32, _>("SystemComponent").unwrap_or(0) == 1 {
+                continue;
+            }
+            return Some(UninstallEntry {
+                version: key.get_value::<String, _>("DisplayVersion").unwrap_or_default(),
+                uninstall: key.get_value::<String, _>("UninstallString").ok(),
+                quiet_uninstall: key.get_value::<String, _>("QuietUninstallString").ok(),
+            });
+        }
+    }
+    return None;
+}
+
+fn run_installer(file: &Path, args: Option<&str>) -> OpResult {
+    let extension = file
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    return match extension.as_str() {
+        "msi" => {
+            let mut argv = vec![
+                String::from("/i"),
+                file.to_string_lossy().to_string(),
+                String::from("/qn"),
+                String::from("/norestart"),
+            ];
+            if let Some(extra) = args {
+                argv.extend(split_args(extra));
+            }
+            run_process(&sys::system32("msiexec.exe"), &argv, true)
+        }
+        "exe" => match args {
+            Some(extra) => run_process(file, &split_args(extra), false),
+            None => OpResult::Failed(String::from(".exe asset needs args")),
+        },
+        other => OpResult::Failed(format!("unsupported installer type '.{other}'")),
+    };
+}
+
+fn run_process(program: &Path, args: &[String], msi: bool) -> OpResult {
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = match sys::run(program, &refs, OP_TIMEOUT) {
+        Ok(out) => out,
+        Err(err) => return OpResult::Failed(err),
+    };
+    let code = out.status.code().unwrap_or(-1);
+    if !out.status.success()
+        && let Some(line) = sys::output_text(&out)
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+    {
+        sys::log(&format!("{}: {}", program.display(), line.trim()));
+    }
+    sys::log(&format!("{} exit {code}", program.display()));
+    return classify_installer(code, msi);
+}
+
+fn classify_installer(code: i32, msi: bool) -> OpResult {
+    return match code {
+        0 => OpResult::Ok,
+        3010 | 1641 => OpResult::RebootRequired,
+        1638 => OpResult::AlreadyPresent,
+        5 => OpResult::Failed(String::from("needs admin")),
+        1602 => OpResult::Failed(String::from("cancelled by user")),
+        1603 => OpResult::Failed(String::from("installer failed")),
+        1605 => OpResult::Failed(String::from("product is not installed")),
+        1618 => OpResult::Failed(String::from("another installation in progress")),
+        1625 => OpResult::Failed(String::from("blocked by policy")),
+        1633 => OpResult::Failed(String::from("unsupported platform")),
+        _ => match msi {
+            true => OpResult::Failed(format!("msiexec exit {code}")),
+            false => OpResult::Failed(format!("installer exit {code}")),
+        },
+    };
+}
+
+fn split_command(command: &str) -> (PathBuf, Vec<String>) {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return (PathBuf::new(), Vec::new());
+    }
+    if !trimmed.starts_with('"') {
+        let lower = trimmed.to_lowercase();
+        for marker in [".exe", ".com", ".bat", ".cmd", ".msi"] {
+            if let Some(index) = lower.find(marker) {
+                let end = index + marker.len();
+                let program = trimmed.get(..end).unwrap_or(trimmed);
+                let rest = trimmed.get(end..).unwrap_or("").trim();
+                return (PathBuf::from(program), split_args(rest));
+            }
+        }
+    }
+    let mut tokens = split_args(trimmed);
+    if tokens.is_empty() {
+        return (PathBuf::new(), Vec::new());
+    }
+    let program = PathBuf::from(tokens.remove(0));
+    return (program, tokens);
+}
+
+fn split_args(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for ch in text.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            ch if ch.is_whitespace() && !quoted => {
+                if started || !current.is_empty() {
+                    out.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            ch => {
+                current.push(ch);
+                started = true;
+            }
+        }
+    }
+    if started || !current.is_empty() {
+        out.push(current);
+    }
+    return out;
+}
+
+fn msi_uninstall_args(command: &str) -> Option<Vec<String>> {
+    if !command.to_lowercase().contains("msiexec") {
+        return None;
+    }
+    let guid = braced_guid(command)?;
+    return Some(vec![
+        String::from("/x"),
+        guid,
+        String::from("/qn"),
+        String::from("/norestart"),
+    ]);
+}
+
+fn braced_guid(text: &str) -> Option<String> {
+    let start = text.find('{')?;
+    let offset = text.get(start..)?.find('}')?;
+    return Some(text.get(start..=start + offset)?.to_string());
+}
+
+fn glob_match(pattern: &str, name: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    let mut p = 0usize;
+    let mut n = 0usize;
+    let mut star: Option<(usize, usize)> = None;
+    while n < name.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == name[n]) {
+            p += 1;
+            n += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star = Some((p, n));
+            p += 1;
+        } else if let Some((star_p, star_n)) = star {
+            p = star_p + 1;
+            n = star_n + 1;
+            star = Some((star_p, star_n + 1));
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == '*' {
+        p += 1;
+    }
+    return p == pattern.len();
+}
+
+fn version_cmp(left: &str, right: &str) -> Ordering {
+    let left = version_parts(left);
+    let right = version_parts(right);
+    for index in 0..left.len().max(right.len()) {
+        let a = left.get(index).copied().unwrap_or(0);
+        let b = right.get(index).copied().unwrap_or(0);
+        if a != b {
+            return a.cmp(&b);
+        }
+    }
+    return Ordering::Equal;
+}
+
+fn version_parts(text: &str) -> Vec<u64> {
+    let text = text.trim().trim_start_matches(['v', 'V']);
+    let mut parts: Vec<u64> = Vec::new();
+    for part in text.split(['.', '-', '+', '_', ' ']) {
+        if part.is_empty() {
+            continue;
+        }
+        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+        parts.push(digits.parse().unwrap_or(0));
+    }
+    return parts;
+}
+
+fn temp_dir() -> PathBuf {
+    let dir = sys::temp_file("winforge");
+    let _ = fs::create_dir_all(&dir);
+    return dir;
+}
+
+fn safe_name(text: &str) -> String {
+    return text
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
 }
 
 #[cfg(test)]
@@ -697,6 +1159,10 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             id: String::from(id),
             source,
             override_: override_.map(String::from),
+            repo: None,
+            asset: None,
+            args: None,
+            match_: None,
         };
     }
 
@@ -790,6 +1256,7 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
         let report = ScanReport {
             installed: BTreeMap::new(),
             updates: parse_upgrades(UPGRADE_SAMPLE),
+            github: BTreeMap::new(),
             errors: Vec::new(),
         };
         let long = app("Some.Publisher.TruncatedApplicationIdentifier", None, None);
@@ -1054,5 +1521,315 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             }
         }
         assert!(seen >= 60);
+    }
+
+    const RELEASE_SAMPLE: &str = r###"{
+  "url": "https://api.github.com/repos/rustdesk/rustdesk/releases/270000000",
+  "assets_url": "https://api.github.com/repos/rustdesk/rustdesk/releases/270000000/assets",
+  "upload_url": "https://uploads.github.com/repos/rustdesk/rustdesk/releases/270000000/assets{?name,label}",
+  "html_url": "https://github.com/rustdesk/rustdesk/releases/tag/1.5.5",
+  "id": 270000000,
+  "author": { "login": "rustdesk", "id": 1, "node_id": "MDQ6VXNlcjE=", "type": "User" },
+  "node_id": "RE_kwDOBdM3M84QGm3A",
+  "tag_name": "1.5.5",
+  "target_commitish": "master",
+  "name": "1.5.5",
+  "draft": false,
+  "immutable": false,
+  "prerelease": false,
+  "created_at": "2026-11-20T08:00:00Z",
+  "published_at": "2026-11-20T08:12:00Z",
+  "assets": [
+    {
+      "url": "https://api.github.com/repos/rustdesk/rustdesk/releases/assets/1001",
+      "id": 1001,
+      "node_id": "RA_kwDOBdM3M84ADQ",
+      "name": "rustdesk-1.5.5-x86_64.msi",
+      "label": "",
+      "uploader": { "login": "github-actions[bot]", "id": 41898282, "type": "Bot" },
+      "content_type": "application/x-msi",
+      "state": "uploaded",
+      "size": 30214144,
+      "download_count": 12345,
+      "created_at": "2026-11-20T08:03:00Z",
+      "updated_at": "2026-11-20T08:05:00Z",
+      "browser_download_url": "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.msi"
+    },
+    {
+      "name": "rustdesk-1.5.5-x86_64.exe",
+      "browser_download_url": "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.exe"
+    },
+    {
+      "name": "rustdesk-1.5.5-aarch64.msi",
+      "browser_download_url": "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-aarch64.msi"
+    },
+    {
+      "name": "rustdesk-1.5.5-x86-sciter.exe",
+      "browser_download_url": "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86-sciter.exe"
+    },
+    {
+      "name": "rustdesk-1.5.5-arm64.apk",
+      "browser_download_url": "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-arm64.apk"
+    }
+  ],
+  "tarball_url": "https://api.github.com/repos/rustdesk/rustdesk/tarball/1.5.5",
+  "zipball_url": "https://api.github.com/repos/rustdesk/rustdesk/zipball/1.5.5",
+  "body": "## What's Changed\r\n* update\r\n"
+}"###;
+
+    fn github_app(id: &str, repo: &str, asset: &str, args: Option<&str>, match_: Option<&str>) -> App {
+        return App {
+            name: String::from("Test App"),
+            desc: String::from("Test application"),
+            id: String::from(id),
+            source: Some(AppSource::Github),
+            override_: None,
+            repo: Some(String::from(repo)),
+            asset: Some(String::from(asset)),
+            args: args.map(String::from),
+            match_: match_.map(String::from),
+        };
+    }
+
+    #[test]
+    fn release_json_parses_real_shape() {
+        let release = parse_release(RELEASE_SAMPLE).expect("release JSON");
+        assert_eq!(release.tag_name, "1.5.5");
+        assert_eq!(release.assets.len(), 5);
+        assert_eq!(release.assets[0].name, "rustdesk-1.5.5-x86_64.msi");
+        assert_eq!(
+            release.assets[0].url,
+            "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.msi"
+        );
+    }
+
+    #[test]
+    fn release_json_rejects_garbage() {
+        assert!(parse_release("not json").is_err());
+        assert!(parse_release(r#"{ "assets": [] }"#).is_err());
+        let minimal = parse_release(r#"{ "tag_name": "v2.0.0" }"#).expect("minimal release");
+        assert_eq!(minimal.tag_name, "v2.0.0");
+        assert!(minimal.assets.is_empty());
+    }
+
+    #[test]
+    fn assets_select_one_glob() {
+        let release = parse_release(RELEASE_SAMPLE).expect("release JSON");
+        let chosen = release
+            .assets
+            .iter()
+            .find(|asset| glob_match("rustdesk-*-x86_64.msi", &asset.name));
+        assert_eq!(
+            chosen.map(|asset| asset.name.as_str()),
+            Some("rustdesk-1.5.5-x86_64.msi")
+        );
+        let exe = release
+            .assets
+            .iter()
+            .find(|asset| glob_match("rustdesk-?.?.?-x86_64.exe", &asset.name));
+        assert_eq!(
+            exe.map(|asset| asset.name.as_str()),
+            Some("rustdesk-1.5.5-x86_64.exe")
+        );
+        assert!(
+            !release
+                .assets
+                .iter()
+                .any(|asset| glob_match("rustdesk-*-aarch64.msi", &asset.name)
+                    && asset.name.contains("x86_64"))
+        );
+    }
+
+    #[test]
+    fn glob_matching_rules() {
+        assert!(glob_match("a*b", "ab"));
+        assert!(glob_match("a*b", "axxxb"));
+        assert!(glob_match("*", "anything"));
+        assert!(glob_match("rustdesk-*-x86_64.msi", "RustDesk-1.5.5-X86_64.MSI"));
+        assert!(glob_match("file.???", "file.msi"));
+        assert!(!glob_match("file.??", "file.msi"));
+        assert!(glob_match("file.??", "file.ms"));
+        assert!(!glob_match("a*b", "ac"));
+        assert!(!glob_match("rustdesk-*-x86_64.msi", "rustdesk-1.5.5-x86-sciter.exe"));
+    }
+
+    #[test]
+    fn versions_compare_numerically() {
+        assert_eq!(version_cmp("1.5.5", "1.5.5"), Ordering::Equal);
+        assert_eq!(version_cmp("v1.5.5", "1.5.5"), Ordering::Equal);
+        assert_eq!(version_cmp("V1.5.5", "v1.5.5"), Ordering::Equal);
+        assert_eq!(version_cmp("1.5.10", "1.5.9"), Ordering::Greater);
+        assert_eq!(version_cmp("1.5", "1.5.0"), Ordering::Equal);
+        assert_eq!(version_cmp("1.5.0.0", "1.5"), Ordering::Equal);
+        assert_eq!(version_cmp("1.5.5-beta", "1.5.5"), Ordering::Equal);
+        assert_eq!(version_cmp("1.5.5.1", "1.5.5"), Ordering::Greater);
+        assert_eq!(version_cmp("", "0"), Ordering::Equal);
+        assert_eq!(version_cmp("v", ""), Ordering::Equal);
+        assert_eq!(version_cmp("2.0", "10.0"), Ordering::Less);
+    }
+
+    #[test]
+    fn github_state_compares_installed_with_latest() {
+        let mut report = ScanReport::default();
+        report.github.insert(
+            String::from("rustdesk/rustdesk"),
+            GithubScan {
+                installed: Some(String::from("1.5.4")),
+                latest: Some(String::from("1.5.5")),
+            },
+        );
+        report.github.insert(
+            String::from("vendor/current"),
+            GithubScan {
+                installed: Some(String::from("v2.0")),
+                latest: Some(String::from("2.0.0")),
+            },
+        );
+        report.github.insert(
+            String::from("vendor/missing"),
+            GithubScan {
+                installed: None,
+                latest: Some(String::from("1.0")),
+            },
+        );
+        report.github.insert(
+            String::from("vendor/offline"),
+            GithubScan {
+                installed: Some(String::from("3.1")),
+                latest: None,
+            },
+        );
+        let app_at = |id: &str| github_app(id, "vendor/repo", "a*.msi", None, None);
+        assert_eq!(
+            report.state(&app_at("rustdesk/rustdesk")),
+            AppState::Update(String::from("1.5.5"))
+        );
+        assert_eq!(
+            report.state(&app_at("vendor/current")),
+            AppState::Installed
+        );
+        assert_eq!(report.state(&app_at("vendor/missing")), AppState::Missing);
+        assert_eq!(report.state(&app_at("vendor/offline")), AppState::Installed);
+    }
+
+    #[test]
+    fn msi_uninstall_commands_are_normalised() {
+        assert_eq!(
+            msi_uninstall_args("MsiExec.exe /I{24559D0F-481C-F3BE-8DD0-D908923A38F8}"),
+            Some(vec![
+                String::from("/x"),
+                String::from("{24559D0F-481C-F3BE-8DD0-D908923A38F8}"),
+                String::from("/qn"),
+                String::from("/norestart"),
+            ])
+        );
+        assert_eq!(
+            msi_uninstall_args("msiexec /x {ABCDEF01-2345-6789-ABCD-EF0123456789} /qb"),
+            Some(vec![
+                String::from("/x"),
+                String::from("{ABCDEF01-2345-6789-ABCD-EF0123456789}"),
+                String::from("/qn"),
+                String::from("/norestart"),
+            ])
+        );
+        assert_eq!(msi_uninstall_args("C:\\Program Files\\RustDesk\\uninstall.exe /S"), None);
+        assert_eq!(msi_uninstall_args("msiexec /x no-guid-here"), None);
+    }
+
+    #[test]
+    fn exe_uninstall_commands_split_into_program_and_args() {
+        let (program, args) =
+            split_command("\"C:\\Program Files\\RustDesk\\uninstall.exe\" --uninstall --silent");
+        assert_eq!(program, PathBuf::from(r"C:\Program Files\RustDesk\uninstall.exe"));
+        assert_eq!(args, vec![String::from("--uninstall"), String::from("--silent")]);
+        let (program, args) = split_command("C:\\Program Files\\App Name\\uninstall.exe /S");
+        assert_eq!(
+            program,
+            PathBuf::from(r"C:\Program Files\App Name\uninstall.exe")
+        );
+        assert_eq!(args, vec![String::from("/S")]);
+        let (program, args) = split_command("   ");
+        assert!(program.as_os_str().is_empty());
+        assert!(args.is_empty());
+    }
+
+    #[test]
+    fn installer_args_are_split() {
+        assert_eq!(
+            split_args("/S --mode silent"),
+            vec![String::from("/S"), String::from("--mode"), String::from("silent")]
+        );
+        assert_eq!(
+            split_args("/D=\"C:\\Program Files\\App\""),
+            vec![String::from("/D=C:\\Program Files\\App")]
+        );
+        assert!(split_args("").is_empty());
+        assert_eq!(split_args("  /S  "), vec![String::from("/S")]);
+    }
+
+    #[test]
+    fn installed_versions_parse() {
+        assert_eq!(version_parts("v1.5.5"), vec![1, 5, 5]);
+        assert_eq!(version_parts("1.5.5-beta"), vec![1, 5, 5, 0]);
+        assert_eq!(version_parts(""), Vec::<u64>::new());
+        assert_eq!(version_parts("1..2"), vec![1, 2]);
+    }
+
+    #[test]
+    fn github_source_fields_are_validated() {
+        let good = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"RustDesk\"\ndesc = \"Remote desktop\"\nid = \"rustdesk/rustdesk\"\nsource = \"github\"\nrepo = \"rustdesk/rustdesk\"\nasset = \"rustdesk-*-x86_64.msi\"\nmatch = \"RustDesk\"\n";
+        let parsed = group(good);
+        assert_eq!(parsed.app[0].source, Some(AppSource::Github));
+        assert_eq!(parsed.app[0].repo.as_deref(), Some("rustdesk/rustdesk"));
+        assert_eq!(parsed.app[0].asset.as_deref(), Some("rustdesk-*-x86_64.msi"));
+
+        let no_repo = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"App\"\ndesc = \"d\"\nid = \"a/b\"\nsource = \"github\"\nasset = \"a*.msi\"\n";
+        let err = toml::from_str::<AppGroup>(no_repo).expect_err("repo is required");
+        assert!(err.to_string().contains("requires repo"), "{err}");
+
+        let no_asset = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"App\"\ndesc = \"d\"\nid = \"a/b\"\nsource = \"github\"\nrepo = \"a/b\"\n";
+        let err = toml::from_str::<AppGroup>(no_asset).expect_err("asset is required");
+        assert!(err.to_string().contains("requires asset"), "{err}");
+
+        let bad_repo = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"App\"\ndesc = \"d\"\nid = \"a/b\"\nsource = \"github\"\nrepo = \"ab\"\nasset = \"a*.msi\"\n";
+        let err = toml::from_str::<AppGroup>(bad_repo).expect_err("repo must be owner/name");
+        assert!(err.to_string().contains("owner/name"), "{err}");
+
+        let stray = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"App\"\ndesc = \"d\"\nid = \"Vendor.App\"\nrepo = \"a/b\"\n";
+        let err = toml::from_str::<AppGroup>(stray).expect_err("repo needs source github");
+        assert!(err.to_string().contains("only allowed"), "{err}");
+
+        let stray_asset = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"App\"\ndesc = \"d\"\nid = \"Vendor.App\"\nsource = \"winget\"\nasset = \"a*.msi\"\n";
+        let err = toml::from_str::<AppGroup>(stray_asset).expect_err("asset needs source github");
+        assert!(err.to_string().contains("only allowed"), "{err}");
+    }
+
+    #[test]
+    fn catalog_github_apps_resolve_their_assets() {
+        let release = parse_release(RELEASE_SAMPLE).expect("release JSON");
+        let mut github = 0;
+        for app_group in catalog::app_groups() {
+            for app in &app_group.app {
+                if app.source != Some(AppSource::Github) {
+                    continue;
+                }
+                github += 1;
+                let repo = app.repo.as_deref().expect("repo");
+                let pattern = app.asset.as_deref().expect("asset");
+                assert_eq!(repo, "rustdesk/rustdesk");
+                let chosen = release
+                    .assets
+                    .iter()
+                    .find(|asset| glob_match(pattern, &asset.name));
+                assert_eq!(
+                    chosen.map(|asset| asset.name.as_str()),
+                    Some("rustdesk-1.5.5-x86_64.msi"),
+                    "app {} asset {pattern}",
+                    app.id
+                );
+                assert!(chosen.is_some_and(|asset| asset.url.ends_with(".msi")));
+            }
+        }
+        assert_eq!(github, 1);
     }
 }

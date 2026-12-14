@@ -215,7 +215,7 @@ fn spawn_job(packs: Arc<Vec<Pack>>, job: Job) -> Receiver<JobMsg> {
                 if !winget::available() {
                     sys::log("apps: winget is still unavailable");
                 }
-                let scan = match winget::scan() {
+                let scan = match winget::scan(&apps) {
                     Ok(report) => {
                         for error in &report.errors {
                             sys::log(&format!("apps: scan: {error}"));
