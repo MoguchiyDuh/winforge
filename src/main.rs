@@ -4,6 +4,7 @@ compile_error!("winforge targets Windows only");
 mod action;
 mod catalog;
 mod engine;
+mod executor;
 pub mod journal;
 mod mas;
 mod schema;
@@ -15,8 +16,10 @@ mod tui;
 mod validate;
 mod winget;
 
+use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use crate::action::Status;
 use crate::schema::{Pack, Preset};
@@ -45,6 +48,7 @@ options:
   --apply             apply the selection
   --reset             reset the selection to Windows defaults
   --yes               skip confirmation
+  --jobs <n>          run tweaks on n parallel workers (default 4; 1 = serial)
   --dump              print the embedded pack catalog as JSON
   --list              list packs, tweaks and their status
   --winget-repair     install or repair winget (internet), install no apps
@@ -63,6 +67,7 @@ struct Cli {
     preset: Option<Tier>,
     mode: Mode,
     yes: bool,
+    jobs: usize,
 }
 
 fn main() -> ExitCode {
@@ -153,6 +158,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut preset: Option<Tier> = None;
     let mut mode: Option<Mode> = None;
     let mut yes = false;
+    let mut jobs = executor::DEFAULT_JOBS;
     let mut index = 0usize;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -185,6 +191,17 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
                 });
                 index += 1;
             }
+            "--jobs" => {
+                index += 1;
+                let Some(value) = args.get(index) else {
+                    return Err(String::from("--jobs requires a worker count of 1 or more"));
+                };
+                jobs = match value.parse::<usize>() {
+                    Ok(count) if count >= 1 => count,
+                    _ => return Err(format!("invalid --jobs value '{value}'; expected 1 or more")),
+                };
+                index += 1;
+            }
             "--apply" | "--reset" => {
                 if mode.is_some() {
                     return Err(String::from("--apply and --reset are mutually exclusive"));
@@ -211,6 +228,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
         preset,
         mode,
         yes,
+        jobs,
     });
 }
 
@@ -278,31 +296,60 @@ fn execute(packs: &[Pack], selection: &Selection, cli: &Cli) -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
-    let mut total_failed = 0usize;
-    for pack in packs {
-        let pack_ids: Vec<String> = pack
-            .tweak
-            .iter()
-            .filter(|tweak| ids.contains(&tweak.id))
-            .map(|tweak| tweak.id.clone())
-            .collect();
-        if pack_ids.is_empty() {
-            continue;
-        }
-        let report = if apply {
-            engine::apply_tweaks(pack, &pack_ids)
-        } else {
-            engine::reset_tweaks(pack, &pack_ids)
-        };
-        total_failed += report.failed;
-        print_report(&format!("winforge: {}", pack.meta.id), &report);
+    let targets = collect_targets(packs, &ids);
+    if targets.is_empty() {
+        return ExitCode::SUCCESS;
     }
-    run_refresh();
-    return if total_failed == 0 {
+    let mode = match cli.mode {
+        Mode::Apply => executor::Mode::Apply,
+        Mode::Reset => executor::Mode::Reset,
+    };
+    let options = executor::Options {
+        jobs: cli.jobs,
+        post: Arc::new(executor::Refresh),
+        ..executor::Options::default()
+    };
+    let run = match executor::run(packs, &targets, mode, options) {
+        Ok(run) => run,
+        Err(message) => {
+            println!("{}", err(&format!("winforge: {message}")));
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = run.summary.report();
+    for pack in run.summary.packs() {
+        print_report(
+            &format!("winforge: {}", packs[pack].meta.id),
+            &run.summary.pack_report(pack),
+        );
+    }
+    for line in &run.post {
+        if line.warn {
+            println!("{}", warn(&line.text));
+        } else {
+            println!("{}", dim(&line.text));
+        }
+    }
+    return if report.ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     };
+}
+
+fn collect_targets(packs: &[Pack], ids: &[String]) -> Vec<executor::Target> {
+    let mut targets = Vec::new();
+    for (pack_index, pack) in packs.iter().enumerate() {
+        for (tweak_index, tweak) in pack.tweak.iter().enumerate() {
+            if ids.iter().any(|id| id == &tweak.id) {
+                targets.push(executor::Target {
+                    pack: pack_index,
+                    tweak: tweak_index,
+                });
+            }
+        }
+    }
+    return targets;
 }
 
 fn selection_hits_oneway(packs: &[Pack], selection: &Selection) -> bool {
@@ -318,14 +365,38 @@ fn selection_hits_oneway(packs: &[Pack], selection: &Selection) -> bool {
 
 fn cmd_list() -> ExitCode {
     sys::enable_vt();
-    let packs = catalog::packs();
+    let packs = Arc::new(catalog::packs());
     if packs.is_empty() {
         eprintln!("winforge: no packs embedded");
         return ExitCode::FAILURE;
     }
-    for pack in &packs {
+    let evaluator = Arc::new(status::RealEvaluator::new(Arc::clone(&packs)));
+    let (service, events) = status::Service::start(evaluator);
+    let generation = service.submit(status::order(&packs, None, &[]));
+    let mut statuses: HashMap<(usize, usize), Status> = HashMap::new();
+    while let Ok(message) = events.recv() {
+        match message {
+            status::StatusMsg::Evaluated { target, eval, .. } => {
+                statuses.insert((target.pack, target.tweak), eval.status);
+            }
+            status::StatusMsg::Idle { generation: done }
+                if done == generation
+                    && service.generation() == generation
+                    && service.pending() == 0 =>
+            {
+                break;
+            }
+            _ => {}
+        }
+    }
+    drop(service);
+    for (pack_index, pack) in packs.iter().enumerate() {
         println!("# {}  {}", pack.meta.id, pack.meta.title);
-        for (tweak, status) in engine::tweak_statuses(pack) {
+        for (tweak_index, tweak) in pack.tweak.iter().enumerate() {
+            let status = statuses
+                .get(&(pack_index, tweak_index))
+                .copied()
+                .unwrap_or_else(|| engine::single_status(pack, tweak_index));
             let letter = match status {
                 Status::Applied | Status::Neutral => 'A',
                 Status::Default => 'D',
@@ -422,35 +493,6 @@ fn cmd_dump() -> ExitCode {
     }
 }
 
-fn run_refresh() {
-    let Some(script) = catalog::script("refresh.ps1") else {
-        return;
-    };
-    println!("{}", dim("running refresh..."));
-    match sys::run_script(script, sys::TIMEOUT_SCRIPT) {
-        Ok(out) if out.status.success() => {
-            sys::log("refresh.ps1 done");
-        }
-        Ok(out) => {
-            sys::log(&format!(
-                "refresh.ps1 exit {}",
-                out.status.code().unwrap_or(-1)
-            ));
-            println!(
-                "{}",
-                warn(&format!(
-                    "winforge: refresh exited {}",
-                    out.status.code().unwrap_or(-1)
-                ))
-            );
-        }
-        Err(message) => {
-            sys::log(&format!("refresh.ps1 failed: {message}"));
-            println!("{}", warn(&format!("winforge: refresh failed: {message}")));
-        }
-    }
-}
-
 fn print_report(label: &str, report: &engine::Report) {
     let line = format!(
         "{label}: {} done, {} skipped, {} failed",
@@ -509,4 +551,55 @@ fn wait_enter() {
     let _ = io::stdout().flush();
     let mut line = String::new();
     let _ = io::stdin().lock().read_line(&mut line);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        return list.iter().map(|item| (*item).to_owned()).collect();
+    }
+
+    #[test]
+    fn jobs_defaults_to_the_pool_size() {
+        let cli = parse_args(&args(&["--select", "x", "--apply"])).unwrap();
+        assert_eq!(cli.jobs, executor::DEFAULT_JOBS);
+    }
+
+    #[test]
+    fn jobs_flag_is_parsed() {
+        let cli = parse_args(&args(&["--select", "x", "--apply", "--jobs", "1"])).unwrap();
+        assert_eq!(cli.jobs, 1);
+        let cli = parse_args(&args(&["--jobs", "7", "--select", "x", "--reset"])).unwrap();
+        assert_eq!(cli.jobs, 7);
+    }
+
+    #[test]
+    fn jobs_flag_rejects_bad_values() {
+        assert!(parse_args(&args(&["--select", "x", "--apply", "--jobs"])).is_err());
+        assert!(parse_args(&args(&["--select", "x", "--apply", "--jobs", "0"])).is_err());
+        assert!(parse_args(&args(&["--select", "x", "--apply", "--jobs", "-1"])).is_err());
+        assert!(parse_args(&args(&["--select", "x", "--apply", "--jobs", "two"])).is_err());
+    }
+
+    #[test]
+    fn targets_follow_catalog_order() {
+        let packs = catalog::packs();
+        let ids = packs
+            .iter()
+            .flat_map(|pack| pack.tweak.iter().map(|tweak| tweak.id.clone()))
+            .collect::<Vec<String>>();
+        let targets = collect_targets(&packs, &ids);
+        let mut expected = 0usize;
+        for (pack_index, pack) in packs.iter().enumerate() {
+            for (tweak_index, _) in pack.tweak.iter().enumerate() {
+                let target = targets[expected];
+                assert_eq!(target.pack, pack_index);
+                assert_eq!(target.tweak, tweak_index);
+                expected += 1;
+            }
+        }
+        assert_eq!(expected, targets.len());
+    }
 }

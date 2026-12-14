@@ -682,9 +682,7 @@ fn log_path() -> Option<PathBuf> {
 
 pub fn log(line: &str) {
     let stamp = timestamp();
-    let tag = TAG
-        .try_with(|cell| cell.borrow().clone())
-        .unwrap_or(None);
+    let tag = TAG.try_with(|cell| cell.borrow().clone()).unwrap_or(None);
     let text = match tag {
         Some(tag) => format!("{stamp} [{tag}] {line}"),
         None => format!("{stamp} {line}"),
