@@ -4,6 +4,7 @@ compile_error!("winforge targets Windows only");
 mod action;
 mod catalog;
 mod engine;
+pub mod journal;
 mod mas;
 mod schema;
 mod select;

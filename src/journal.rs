@@ -1,0 +1,847 @@
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::action::{Outcome, registry, service, task};
+use crate::schema::{Action, ServiceStart};
+
+pub const VERSION: u32 = 1;
+pub const FILE_NAME: &str = "journal.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JournalFile {
+    pub version: u32,
+    #[serde(default)]
+    pub entries: BTreeMap<String, Entry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub tweak: String,
+    pub captured: String,
+    pub state: State,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum State {
+    Registry(RegistryState),
+    Service(ServiceState),
+    Task(TaskState),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum RegistryState {
+    Dword {
+        data: u32,
+    },
+    Qword {
+        data: u64,
+    },
+    Sz {
+        data: String,
+    },
+    ExpandSz {
+        data: String,
+    },
+    MultiSz {
+        data: Vec<String>,
+    },
+    Binary {
+        data: Vec<u8>,
+    },
+    Other {
+        vtype: u32,
+        data: Vec<u8>,
+    },
+    Absent {
+        key_existed: bool,
+        #[serde(default)]
+        created: Vec<String>,
+    },
+}
+
+impl RegistryState {
+    pub fn created_mut(&mut self) -> Option<&mut Vec<String>> {
+        return match self {
+            RegistryState::Absent { created, .. } => Some(created),
+            _ => None,
+        };
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum ServiceState {
+    Present { start: ServiceStart, delayed: bool },
+    Absent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum TaskState {
+    Present { enabled: bool },
+    Absent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Msg {
+    Capture {
+        key: String,
+        tweak: String,
+        state: State,
+    },
+    Restored {
+        key: String,
+    },
+    Flush,
+}
+
+#[derive(Debug)]
+pub struct Journal {
+    path: PathBuf,
+    data: JournalFile,
+}
+
+impl Journal {
+    pub fn open(path: PathBuf) -> Result<Journal, String> {
+        let data = match fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str::<JournalFile>(&text)
+                .map_err(|err| format!("journal {} is corrupt: {err}", path.display()))?,
+            Err(err) if err.kind() == ErrorKind::NotFound => JournalFile {
+                version: VERSION,
+                entries: BTreeMap::new(),
+            },
+            Err(err) => {
+                return Err(format!("cannot read journal {}: {err}", path.display()));
+            }
+        };
+        if data.version != VERSION {
+            return Err(format!(
+                "journal {} has unsupported version {}",
+                path.display(),
+                data.version
+            ));
+        }
+        return Ok(Journal { path, data });
+    }
+
+    pub fn open_default() -> Result<Journal, String> {
+        return Journal::open(default_path());
+    }
+
+    pub fn path(&self) -> &Path {
+        return &self.path;
+    }
+
+    pub fn entries(&self) -> &BTreeMap<String, Entry> {
+        return &self.data.entries;
+    }
+
+    pub fn len(&self) -> usize {
+        return self.data.entries.len();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        return self.data.entries.is_empty();
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        return self.data.entries.contains_key(key);
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Entry> {
+        return self.data.entries.get(key);
+    }
+
+    pub fn capture(&mut self, key: String, tweak: &str, state: State) -> bool {
+        return self.capture_at(key, tweak, state, now_rfc3339());
+    }
+
+    pub fn capture_at(
+        &mut self,
+        key: String,
+        tweak: &str,
+        state: State,
+        captured: String,
+    ) -> bool {
+        if self.data.entries.contains_key(&key) {
+            return false;
+        }
+        self.data.entries.insert(
+            key,
+            Entry {
+                tweak: tweak.to_owned(),
+                captured,
+                state,
+            },
+        );
+        return true;
+    }
+
+    pub fn take(&mut self, key: &str) -> Option<Entry> {
+        return self.data.entries.remove(key);
+    }
+
+    pub fn apply(&mut self, msg: &Msg) -> bool {
+        return match msg {
+            Msg::Capture { key, tweak, state } => {
+                self.capture(key.clone(), tweak, state.clone())
+            }
+            Msg::Restored { key } => self.take(key).is_some(),
+            Msg::Flush => false,
+        };
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(&self.data)
+            .map_err(|err| format!("cannot serialize journal: {err}"))?;
+        if let Some(parent) = self.path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|err| {
+                format!("cannot create journal directory {}: {err}", parent.display())
+            })?;
+        }
+        let temp = temp_path(&self.path);
+        fs::write(&temp, text.as_bytes())
+            .map_err(|err| format!("cannot write journal {}: {err}", temp.display()))?;
+        fs::rename(&temp, &self.path)
+            .map_err(|err| format!("cannot replace journal {}: {err}", self.path.display()))?;
+        return Ok(());
+    }
+}
+
+pub struct Writer {
+    tx: Sender<Msg>,
+    handle: JoinHandle<()>,
+}
+
+impl Writer {
+    pub fn spawn(path: PathBuf) -> Result<Writer, String> {
+        let journal = Journal::open(path)?;
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::spawn(move || run(journal, rx));
+        return Ok(Writer { tx, handle });
+    }
+
+    pub fn spawn_default() -> Result<Writer, String> {
+        return Writer::spawn(default_path());
+    }
+
+    pub fn sender(&self) -> Sender<Msg> {
+        return self.tx.clone();
+    }
+
+    pub fn capture(&self, key: String, tweak: &str, state: State) {
+        let _ = self.tx.send(Msg::Capture {
+            key,
+            tweak: tweak.to_owned(),
+            state,
+        });
+    }
+
+    pub fn restored(&self, key: &str) {
+        let _ = self.tx.send(Msg::Restored {
+            key: key.to_owned(),
+        });
+    }
+
+    pub fn flush(&self) {
+        let _ = self.tx.send(Msg::Flush);
+    }
+
+    pub fn finish(self) -> Result<(), String> {
+        drop(self.tx);
+        return self
+            .handle
+            .join()
+            .map_err(|_| String::from("journal writer thread panicked"));
+    }
+}
+
+pub fn run(mut journal: Journal, rx: Receiver<Msg>) {
+    loop {
+        let msg = match rx.recv() {
+            Ok(msg) => msg,
+            Err(_) => return,
+        };
+        journal.apply(&msg);
+        while let Ok(next) = rx.try_recv() {
+            journal.apply(&next);
+        }
+        if let Err(err) = journal.save() {
+            crate::sys::log(&format!("journal save failed: {err}"));
+        }
+    }
+}
+
+pub fn default_path() -> PathBuf {
+    let base = env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    return base.join("winforge").join(FILE_NAME);
+}
+
+fn temp_path(path: &Path) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_else(|| FILE_NAME.into());
+    name.push(".tmp");
+    return path.with_file_name(name);
+}
+
+pub fn current_user_sid() -> Option<String> {
+    return crate::sys::current_user_sid();
+}
+
+pub fn key_for(action: &Action) -> Option<String> {
+    let sid = match action {
+        Action::Registry(_) => current_user_sid(),
+        _ => None,
+    };
+    return key_for_sid(action, sid.as_deref());
+}
+
+pub fn key_for_sid(action: &Action, sid: Option<&str>) -> Option<String> {
+    return match action {
+        Action::Registry(act) => Some(registry_key(&act.path, &act.name, sid)),
+        Action::Service(act) => Some(service_key(&act.name)),
+        Action::Task(act) => Some(task_key(&act.path, &act.name)),
+        Action::Appx(_) | Action::File(_) | Action::Command(_) => None,
+    };
+}
+
+pub fn registry_key(path: &str, name: &str, sid: Option<&str>) -> String {
+    let mut full = match path.split_once('\\') {
+        Some((head, rest)) if head.eq_ignore_ascii_case("HKCU") => match sid {
+            Some(sid) => format!("HKU\\{sid}\\{rest}"),
+            None => format!("HKCU\\{rest}"),
+        },
+        Some((head, rest)) => format!("{head}\\{rest}"),
+        None => path.to_owned(),
+    };
+    full.push('\\');
+    full.push_str(name);
+    return format!("reg:{full}").to_lowercase();
+}
+
+pub fn service_key(name: &str) -> String {
+    return format!("svc:{name}").to_lowercase();
+}
+
+pub fn capture_action(action: &Action) -> Result<Option<State>, String> {
+    return match action {
+        Action::Registry(act) => Ok(Some(State::Registry(registry::capture(act)?))),
+        Action::Service(act) => Ok(Some(State::Service(service::capture(act)?))),
+        Action::Task(act) => Ok(Some(State::Task(task::capture(act)?))),
+        Action::Appx(_) | Action::File(_) | Action::Command(_) => Ok(None),
+    };
+}
+
+pub fn ensure_target(action: &Action) -> Result<Option<Vec<String>>, String> {
+    return match action {
+        Action::Registry(act) => registry::ensure_key(&act.path).map(Some),
+        _ => Ok(None),
+    };
+}
+
+pub fn restore_action(action: &Action, state: &State) -> Option<Outcome> {
+    return match (action, state) {
+        (Action::Registry(act), State::Registry(record)) => Some(registry::restore(act, record)),
+        (Action::Service(act), State::Service(record)) => Some(service::restore(act, record)),
+        (Action::Task(act), State::Task(record)) => Some(task::restore(act, record)),
+        _ => None,
+    };
+}pub fn task_key(path: &str, name: &str) -> String {
+    let full = if path.ends_with('\\') {
+        format!("{path}{name}")
+    } else {
+        format!("{path}\\{name}")
+    };
+    return format!("task:{full}").to_lowercase();
+}
+
+pub fn now_rfc3339() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|diff| diff.as_secs())
+        .unwrap_or(0);
+    return rfc3339_from_unix(secs);
+}
+
+pub fn rfc3339_from_unix(secs: u64) -> String {
+    let days = (secs / 86400) as i64;
+    let rem = secs % 86400;
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    return format!(
+        "{year:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::{RegistryAction, ServiceAction, TaskAction};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn nanos() -> u128 {
+        return SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|diff| diff.as_nanos())
+            .unwrap_or(0);
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!(
+            "winforge-journal-{tag}-{}-{}",
+            std::process::id(),
+            nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        return dir;
+    }
+
+    fn sample_states() -> Vec<State> {
+        return vec![
+            State::Registry(RegistryState::Dword { data: 42 }),
+            State::Registry(RegistryState::Qword {
+                data: 0x1122_3344_5566_7788,
+            }),
+            State::Registry(RegistryState::Sz {
+                data: String::from("hello"),
+            }),
+            State::Registry(RegistryState::ExpandSz {
+                data: String::from("%SystemRoot%\\x"),
+            }),
+            State::Registry(RegistryState::MultiSz {
+                data: vec![String::from("a"), String::from("b")],
+            }),
+            State::Registry(RegistryState::Binary {
+                data: vec![0, 1, 255],
+            }),
+            State::Registry(RegistryState::Other {
+                vtype: 5,
+                data: vec![1, 2, 3, 4],
+            }),
+            State::Registry(RegistryState::Absent {
+                key_existed: false,
+                created: vec![String::from("Winforge"), String::from("Sub")],
+            }),
+            State::Service(ServiceState::Present {
+                start: ServiceStart::Auto,
+                delayed: true,
+            }),
+            State::Service(ServiceState::Present {
+                start: ServiceStart::Disabled,
+                delayed: false,
+            }),
+            State::Service(ServiceState::Absent),
+            State::Task(TaskState::Present { enabled: false }),
+            State::Task(TaskState::Absent),
+        ];
+    }
+
+    #[test]
+    fn rfc3339_formats_utc() {
+        assert_eq!(rfc3339_from_unix(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339_from_unix(1_700_000_000), "2023-11-14T22:13:20Z");
+        assert_eq!(rfc3339_from_unix(1_767_225_599), "2025-12-31T23:59:59Z");
+    }
+
+    #[test]
+    fn now_is_rfc3339_shaped() {
+        let stamp = now_rfc3339();
+        assert_eq!(stamp.len(), 20);
+        assert!(stamp.ends_with('Z'));
+        assert_eq!(&stamp[4..5], "-");
+        assert_eq!(&stamp[10..11], "T");
+    }
+
+    #[test]
+    fn hkcu_is_normalised_to_hku_sid() {
+        let key = registry_key(
+            r"HKCU\Software\Winforge\Test",
+            "Value",
+            Some("S-1-5-21-1"),
+        );
+        assert_eq!(key, r"reg:hku\s-1-5-21-1\software\winforge\test\value");
+    }
+
+    #[test]
+    fn hkcu_without_sid_keeps_hkcu() {
+        assert_eq!(
+            registry_key(r"HKCU\Software\X", "Y", None),
+            r"reg:hkcu\software\x\y"
+        );
+    }
+
+    #[test]
+    fn hkcu_prefix_is_case_insensitive() {
+        let key = registry_key(r"hkcu\Software\X", "Y", Some("S-1-5-21-9"));
+        assert_eq!(key, r"reg:hku\s-1-5-21-9\software\x\y");
+    }
+
+    #[test]
+    fn other_hives_are_lowercased() {
+        assert_eq!(
+            registry_key(
+                r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+                "UBR",
+                Some("S-1-5-21-1")
+            ),
+            r"reg:hklm\software\microsoft\windows nt\currentversion\ubr"
+        );
+        assert_eq!(
+            registry_key(r"HKU\S-1-5-18\Software\X", "Y", Some("S-1-5-21-1")),
+            r"reg:hku\s-1-5-18\software\x\y"
+        );
+    }
+
+    #[test]
+    fn service_and_task_keys_are_lowercased() {
+        assert_eq!(service_key("DiagTrack"), "svc:diagtrack");
+        assert_eq!(
+            task_key(r"\Microsoft\Windows\Foo", "Bar"),
+            r"task:\microsoft\windows\foo\bar"
+        );
+        assert_eq!(
+            task_key(r"\Microsoft\Windows\", "Bar"),
+            r"task:\microsoft\windows\bar"
+        );
+    }
+
+    #[test]
+    fn key_for_covers_only_capturable_actions() {
+        let reg = Action::Registry(RegistryAction {
+            os: None,
+            path: String::from(r"HKCU\Software\X"),
+            name: String::from("Y"),
+            regtype: crate::schema::RegType::Dword,
+            apply: crate::schema::Value::Val(crate::schema::RegistryValue::U32(1)),
+            reset: None,
+        });
+        let svc = Action::Service(ServiceAction {
+            os: None,
+            name: String::from("Svc"),
+            apply: ServiceStart::Manual,
+            reset: None,
+        });
+        let task = Action::Task(TaskAction {
+            os: None,
+            path: String::from(r"\Microsoft\Windows\X"),
+            name: String::from("Y"),
+            apply: crate::schema::TaskState::Disabled,
+            reset: None,
+        });
+        let command = Action::Command(crate::schema::CommandAction {
+            os: None,
+            apply: String::from("echo"),
+            reset: None,
+            check: String::from("echo"),
+        });
+        assert_eq!(
+            key_for_sid(&reg, Some("S-1-5-21-2")),
+            Some(String::from(r"reg:hku\s-1-5-21-2\software\x\y"))
+        );
+        assert_eq!(key_for_sid(&svc, None), Some(String::from("svc:svc")));
+        assert_eq!(
+            key_for_sid(&task, None),
+            Some(String::from(r"task:\microsoft\windows\x\y"))
+        );
+        assert_eq!(key_for_sid(&command, None), None);
+    }
+
+    #[test]
+    fn every_state_variant_round_trips() {
+        let mut entries = BTreeMap::new();
+        for (index, state) in sample_states().into_iter().enumerate() {
+            entries.insert(
+                format!("key{index}"),
+                Entry {
+                    tweak: String::from("tweak"),
+                    captured: String::from("2026-12-14T10:00:00Z"),
+                    state,
+                },
+            );
+        }
+        let file = JournalFile {
+            version: VERSION,
+            entries,
+        };
+        let text = serde_json::to_string(&file).unwrap();
+        let parsed: JournalFile = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed, file);
+    }
+
+    #[test]
+    fn json_shape_matches_spec() {
+        let value = serde_json::to_value(State::Registry(RegistryState::Dword { data: 5 })).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"kind": "registry", "type": "dword", "data": 5})
+        );
+        let absent = serde_json::to_value(State::Registry(RegistryState::Absent {
+            key_existed: true,
+            created: vec![String::from("A")],
+        }))
+        .unwrap();
+        assert_eq!(
+            absent,
+            serde_json::json!({
+                "kind": "registry",
+                "type": "absent",
+                "key_existed": true,
+                "created": ["A"]
+            })
+        );
+        let service = serde_json::to_value(State::Service(ServiceState::Present {
+            start: ServiceStart::Auto,
+            delayed: true,
+        }))
+        .unwrap();
+        assert_eq!(
+            service,
+            serde_json::json!({
+                "kind": "service",
+                "type": "present",
+                "start": "auto",
+                "delayed": true
+            })
+        );
+        let absent_service = serde_json::to_value(State::Service(ServiceState::Absent)).unwrap();
+        assert_eq!(
+            absent_service,
+            serde_json::json!({"kind": "service", "type": "absent"})
+        );
+        let task = serde_json::to_value(State::Task(TaskState::Present { enabled: false })).unwrap();
+        assert_eq!(
+            task,
+            serde_json::json!({"kind": "task", "type": "present", "enabled": false})
+        );
+    }
+
+    #[test]
+    fn first_capture_wins() {
+        let dir = temp_dir("wins");
+        let mut journal = Journal::open(dir.join(FILE_NAME)).unwrap();
+        assert!(journal.capture_at(
+            String::from("svc:x"),
+            "tweak-a",
+            State::Service(ServiceState::Present {
+                start: ServiceStart::Auto,
+                delayed: false,
+            }),
+            String::from("2026-12-14T10:00:00Z"),
+        ));
+        assert!(!journal.capture_at(
+            String::from("svc:x"),
+            "tweak-b",
+            State::Service(ServiceState::Absent),
+            String::from("2026-12-14T11:00:00Z"),
+        ));
+        let entry = journal.get("svc:x").unwrap();
+        assert_eq!(entry.tweak, "tweak-a");
+        assert_eq!(entry.captured, "2026-12-14T10:00:00Z");
+        assert_eq!(
+            entry.state,
+            State::Service(ServiceState::Present {
+                start: ServiceStart::Auto,
+                delayed: false
+            })
+        );
+        assert_eq!(journal.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn take_removes_entry() {
+        let dir = temp_dir("take");
+        let mut journal = Journal::open(dir.join(FILE_NAME)).unwrap();
+        journal.capture(
+            String::from("svc:x"),
+            "tweak",
+            State::Service(ServiceState::Absent),
+        );
+        assert!(journal.take("svc:x").is_some());
+        assert!(journal.take("svc:x").is_none());
+        assert!(journal.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_handles_messages() {
+        let dir = temp_dir("apply");
+        let mut journal = Journal::open(dir.join(FILE_NAME)).unwrap();
+        assert!(journal.apply(&Msg::Capture {
+            key: String::from("task:a"),
+            tweak: String::from("t"),
+            state: State::Task(TaskState::Present { enabled: true }),
+        }));
+        assert!(!journal.apply(&Msg::Capture {
+            key: String::from("task:a"),
+            tweak: String::from("u"),
+            state: State::Task(TaskState::Absent),
+        }));
+        assert!(!journal.apply(&Msg::Flush));
+        assert!(journal.apply(&Msg::Restored {
+            key: String::from("task:a"),
+        }));
+        assert!(journal.apply(&Msg::Restored {
+            key: String::from("task:a"),
+        }) == false);
+        assert!(journal.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_and_load_round_trip() {
+        let dir = temp_dir("round");
+        let path = dir.join("nested").join(FILE_NAME);
+        let mut journal = Journal::open(path.clone()).unwrap();
+        assert!(journal.is_empty());
+        for (index, state) in sample_states().into_iter().enumerate() {
+            journal.capture_at(
+                format!("key{index}"),
+                "tweak",
+                state,
+                String::from("2026-12-14T10:00:00Z"),
+            );
+        }
+        journal.save().unwrap();
+        assert!(path.exists());
+        assert!(!temp_path(&path).exists());
+        let loaded = Journal::open(path.clone()).unwrap();
+        assert_eq!(loaded.entries(), journal.entries());
+        assert_eq!(loaded.path(), path.as_path());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_file_loads_empty() {
+        let dir = temp_dir("missing");
+        let journal = Journal::open(dir.join(FILE_NAME)).unwrap();
+        assert!(journal.is_empty());
+        assert_eq!(journal.len(), 0);
+        assert!(!journal.contains("svc:x"));
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn corrupt_file_is_an_error() {
+        let dir = temp_dir("corrupt");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE_NAME);
+        fs::write(&path, b"not json at all").unwrap();
+        let err = Journal::open(path.clone()).unwrap_err();
+        assert!(err.contains("corrupt"), "{err}");
+        fs::write(&path, br#"{"version": 2, "entries": {}}"#).unwrap();
+        let err = Journal::open(path.clone()).unwrap_err();
+        assert!(err.contains("unsupported version"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_path_is_program_data() {
+        let path = default_path();
+        assert_eq!(path.file_name().unwrap(), FILE_NAME);
+        assert_eq!(path.parent().unwrap().file_name().unwrap(), "winforge");
+    }
+
+    #[test]
+    fn writer_processes_message_sequence() {
+        let dir = temp_dir("writer");
+        let path = dir.join(FILE_NAME);
+        let writer = Writer::spawn(path.clone()).unwrap();
+        writer.capture(
+            String::from("svc:one"),
+            "tweak-a",
+            State::Service(ServiceState::Absent),
+        );
+        writer.capture(
+            String::from("svc:one"),
+            "tweak-b",
+            State::Service(ServiceState::Present {
+                start: ServiceStart::Manual,
+                delayed: false,
+            }),
+        );
+        writer.capture(
+            String::from("task:two"),
+            "tweak-a",
+            State::Task(TaskState::Present { enabled: true }),
+        );
+        writer.restored("task:two");
+        writer.flush();
+        writer.finish().unwrap();
+        let journal = Journal::open(path.clone()).unwrap();
+        assert_eq!(journal.len(), 1);
+        let entry = journal.get("svc:one").unwrap();
+        assert_eq!(entry.tweak, "tweak-a");
+        assert_eq!(entry.state, State::Service(ServiceState::Absent));
+        assert!(!journal.contains("task:two"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dispatchers_ignore_uncapturable_actions() {
+        let command = Action::Command(crate::schema::CommandAction {
+            os: None,
+            apply: String::from("echo"),
+            reset: None,
+            check: String::from("echo"),
+        });
+        assert!(capture_action(&command).unwrap().is_none());
+        assert!(ensure_target(&command).unwrap().is_none());
+        assert!(restore_action(&command, &State::Task(TaskState::Absent)).is_none());
+        let file = Action::File(crate::schema::FileAction {
+            os: None,
+            from: String::from("a"),
+            to: String::from("b"),
+        });
+        assert!(capture_action(&file).unwrap().is_none());
+        assert!(ensure_target(&file).unwrap().is_none());
+    }
+
+    #[test]
+    fn writer_sender_accepts_messages() {
+        let dir = temp_dir("sender");
+        let path = dir.join(FILE_NAME);
+        let writer = Writer::spawn(path.clone()).unwrap();
+        let tx = writer.sender();
+        tx.send(Msg::Capture {
+            key: String::from("reg:x"),
+            tweak: String::from("t"),
+            state: State::Registry(RegistryState::Binary { data: vec![9] }),
+        })
+        .unwrap();
+        drop(tx);
+        writer.finish().unwrap();
+        let journal = Journal::open(path.clone()).unwrap();
+        assert!(journal.contains("reg:x"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
