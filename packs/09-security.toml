@@ -1,315 +1,465 @@
-meta = { id = "security", title = "Security", description = "Defender policy, preferences, services and scan tasks off, Security Center autostart and nags off, SmartScreen, UAC and firewall off; needs Tamper Protection off" }
+meta = { id = "security", title = "Security", description = "Defender off via policy, preferences, services, drivers and scan tasks, Windows Security autostart and nags off, SmartScreen off, UAC prompts off and the firewall off; Tamper Protection must already be off" }
 
 [[tweak]]
 id = "defender-policy"
-name = "Defender: DisableAntiSpyware/DisableAntiVirus policy"
+name = "Defender: disable through policy"
 group = "Defender"
-desc = "Turns off Defender through policy: antivirus engine, real-time protection, behavior monitoring, network scanning, cloud lookup and sample submission. Tamper Protection has to be off first, and current client builds ignore the main disable switches. Leaves the PC without antivirus."
+desc = "Turns Defender off through policy: the antivirus engine, real-time and behavior monitoring, network scanning, cloud lookup and sample submission. Requires Tamper Protection to be off first and fails with an instruction until it is. Leaves the PC without antivirus."
 needs = "reboot"
-preset = "max"
-
-[[tweak.action]]
-type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
-name = "DisableAntiSpyware"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
-name = "DisableAntiVirus"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
-name = "DisableRoutinelyTakingAction"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
-name = "DisableRealtimeMonitoring"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
-name = "DisableBehaviorMonitoring"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
-name = "DisableOnAccessProtection"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
-name = "DisableScanOnRealtimeEnable"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
-name = "DisableScanThroughNetwork"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
-name = "DisableIOAVProtection"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Spynet'
-name = "SpynetReporting"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Spynet'
-name = "SubmitSamplesConsent"
-regtype = "dword"
-apply = 2
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Spynet'
-name = "DisableBlockAtFirstSeen"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak]]
-id = "defender-mppreference"
-name = "Defender: Set-MpPreference kill switches"
-group = "Defender"
-desc = "Switches off Defender's real-time, behavior, script, archive, removable-drive and downloaded-file scanning plus cloud lookup and sample submission, using Defender's own settings. Tamper Protection undoes these unless it is off first. Leaves the PC without antivirus."
 preset = "max"
 
 [[tweak.action]]
 type = "command"
 apply = '''
-Set-MpPreference -DisableRealtimeMonitoring $true
-Set-MpPreference -DisableBehaviorMonitoring $true
-Set-MpPreference -DisableIOAVProtection $true
-Set-MpPreference -DisableScriptScanning $true
-Set-MpPreference -DisableArchiveScanning $true
-Set-MpPreference -DisableBlockAtFirstSeen $true
-Set-MpPreference -DisableRemovableDriveScanning $true
-Set-MpPreference -MAPSReporting Disabled
-Set-MpPreference -SubmitSamplesConsent NeverSend
-Set-MpPreference -PUAProtection Disabled
-Set-MpPreference -EnableNetworkProtection Disabled
+$tp = $null
+try { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch {}
+if ($tp -eq $true) { Write-Output 'turn off Tamper Protection in Windows Security first'; exit 5 }
+$base = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+$sets = @(
+    @($base, 'DisableAntiSpyware', 1),
+    @($base, 'DisableAntiVirus', 1),
+    @($base, 'DisableRoutinelyTakingAction', 1),
+    @("$base\Real-Time Protection", 'DisableRealtimeMonitoring', 1),
+    @("$base\Real-Time Protection", 'DisableBehaviorMonitoring', 1),
+    @("$base\Real-Time Protection", 'DisableOnAccessProtection', 1),
+    @("$base\Real-Time Protection", 'DisableScanOnRealtimeEnable', 1),
+    @("$base\Real-Time Protection", 'DisableScanThroughNetwork', 1),
+    @("$base\Real-Time Protection", 'DisableIOAVProtection', 1),
+    @("$base\Spynet", 'SpynetReporting', 0),
+    @("$base\Spynet", 'SubmitSamplesConsent', 2),
+    @("$base\Spynet", 'DisableBlockAtFirstSeen', 1)
+)
+foreach ($s in $sets) {
+    $r = & reg.exe add $s[0] /v $s[1] /t REG_DWORD /d $s[2] /f 2>&1
+    if ($LASTEXITCODE -ne 0) { Write-Output ($r -join ' '); exit 5 }
+}
 '''
 check = '''
-try { $p = Get-MpPreference -ErrorAction Stop } catch { exit 2 }
-$names = @('DisableRealtimeMonitoring', 'DisableBehaviorMonitoring', 'DisableIOAVProtection', 'DisableScriptScanning', 'DisableArchiveScanning', 'DisableBlockAtFirstSeen', 'DisableRemovableDriveScanning')
+$base = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender'
+$sets = @(
+    @($base, 'DisableAntiSpyware', 1),
+    @($base, 'DisableAntiVirus', 1),
+    @($base, 'DisableRoutinelyTakingAction', 1),
+    @("$base\Real-Time Protection", 'DisableRealtimeMonitoring', 1),
+    @("$base\Real-Time Protection", 'DisableBehaviorMonitoring', 1),
+    @("$base\Real-Time Protection", 'DisableOnAccessProtection', 1),
+    @("$base\Real-Time Protection", 'DisableScanOnRealtimeEnable', 1),
+    @("$base\Real-Time Protection", 'DisableScanThroughNetwork', 1),
+    @("$base\Real-Time Protection", 'DisableIOAVProtection', 1),
+    @("$base\Spynet", 'SpynetReporting', 0),
+    @("$base\Spynet", 'SubmitSamplesConsent', 2),
+    @("$base\Spynet", 'DisableBlockAtFirstSeen', 1)
+)
+$hit = 0
+foreach ($s in $sets) {
+    $v = (Get-ItemProperty -Path $s[0] -Name $s[1] -ErrorAction SilentlyContinue).($s[1])
+    if ($null -ne $v -and [int]$v -eq $s[2]) { $hit++ }
+}
+if ($hit -eq $sets.Count) { exit 0 }
+if ($hit -eq 0) { exit 1 }
+exit 2
+'''
+reset = '''
+$base = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender'
+$names = @(
+    @($base, 'DisableAntiSpyware'),
+    @($base, 'DisableAntiVirus'),
+    @($base, 'DisableRoutinelyTakingAction'),
+    @("$base\Real-Time Protection", 'DisableRealtimeMonitoring'),
+    @("$base\Real-Time Protection", 'DisableBehaviorMonitoring'),
+    @("$base\Real-Time Protection", 'DisableOnAccessProtection'),
+    @("$base\Real-Time Protection", 'DisableScanOnRealtimeEnable'),
+    @("$base\Real-Time Protection", 'DisableScanThroughNetwork'),
+    @("$base\Real-Time Protection", 'DisableIOAVProtection'),
+    @("$base\Spynet", 'SpynetReporting'),
+    @("$base\Spynet", 'SubmitSamplesConsent'),
+    @("$base\Spynet", 'DisableBlockAtFirstSeen')
+)
+foreach ($s in $names) { & reg.exe delete ($s[0] -replace '^HKLM:', 'HKLM') /v $s[1] /f 2>$null | Out-Null }
+foreach ($sub in @("$base\Real-Time Protection", "$base\Spynet")) {
+    $k = Get-Item -Path $sub -ErrorAction SilentlyContinue
+    if ($null -ne $k -and @($k.GetValueNames()).Count -eq 0 -and @($k.GetSubKeyNames()).Count -eq 0) {
+        Remove-Item -Path $sub -Force -ErrorAction SilentlyContinue
+    }
+}
+'''
+
+[[tweak]]
+id = "defender-mppreference"
+name = "Defender: turn off real-time scanning preferences"
+group = "Defender"
+desc = "Switches off Defender's real-time, behavior, script, archive and downloaded-file scanning plus cloud lookup and sample submission, using Defender's own settings. Requires Tamper Protection to be off first. Leaves the PC without antivirus."
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$tp = $null
+try { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch {}
+if ($tp -eq $true) { Write-Output 'turn off Tamper Protection in Windows Security first'; exit 5 }
+try {
+    Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -DisableScriptScanning $true -DisableArchiveScanning $true -DisableBlockAtFirstSeen $true -DisableRemovableDriveScanning $true -MAPSReporting Disabled -SubmitSamplesConsent NeverSend -PUAProtection Disabled -EnableNetworkProtection Disabled -ErrorAction Stop
+} catch {
+    $start = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend' -Name Start -ErrorAction SilentlyContinue).Start
+    if ($start -eq 4) { exit 0 }
+    Write-Output $_.Exception.Message
+    exit 5
+}
+'''
+check = '''
+try { $p = Get-MpPreference -ErrorAction Stop } catch {
+    $start = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend' -Name Start -ErrorAction SilentlyContinue).Start
+    if ($start -eq 4) { exit 0 }
+    exit 2
+}
 $applied = 0
 $default = 0
-foreach ($n in $names) {
-    $v = $p.$n
-    if ($v -eq $true) { $applied++ }
-    elseif ($v -eq $false) { $default++ }
-    else { exit 2 }
+foreach ($n in @('DisableRealtimeMonitoring', 'DisableBehaviorMonitoring', 'DisableIOAVProtection', 'DisableScriptScanning', 'DisableArchiveScanning', 'DisableBlockAtFirstSeen')) {
+    if ($p.$n -eq $true) { $applied++ } elseif ($p.$n -eq $false) { $default++ } else { exit 2 }
 }
-if ([int]$p.MAPSReporting -eq 0) { $applied++ }
-elseif ($null -eq $p.MAPSReporting -or [int]$p.MAPSReporting -eq 2) { $default++ }
-else { exit 2 }
-if ([int]$p.SubmitSamplesConsent -eq 2) { $applied++ }
-elseif ($null -eq $p.SubmitSamplesConsent -or [int]$p.SubmitSamplesConsent -eq 1) { $default++ }
-else { exit 2 }
+if ([int]$p.MAPSReporting -eq 0) { $applied++ } elseif ([int]$p.MAPSReporting -eq 2) { $default++ } else { exit 2 }
+if ([int]$p.SubmitSamplesConsent -eq 2) { $applied++ } elseif ([int]$p.SubmitSamplesConsent -eq 1) { $default++ } else { exit 2 }
+if ([int]$p.PUAProtection -eq 0) { $applied++ } elseif ([int]$p.PUAProtection -eq 2) { $default++ } else { exit 2 }
 if ($applied -eq 9) { exit 0 }
 if ($default -eq 9) { exit 1 }
 exit 2
 '''
 reset = '''
-Set-MpPreference -DisableRealtimeMonitoring $false
-Set-MpPreference -DisableBehaviorMonitoring $false
-Set-MpPreference -DisableIOAVProtection $false
-Set-MpPreference -DisableScriptScanning $false
-Set-MpPreference -DisableArchiveScanning $false
-Set-MpPreference -DisableBlockAtFirstSeen $false
-Set-MpPreference -DisableRemovableDriveScanning $false
-Set-MpPreference -MAPSReporting Advanced
-Set-MpPreference -SubmitSamplesConsent SendSafeSamples
-Set-MpPreference -PUAProtection Disabled
-Set-MpPreference -EnableNetworkProtection Disabled
+try {
+    Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -DisableRemovableDriveScanning $true -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection AuditMode -EnableNetworkProtection Disabled -ErrorAction Stop
+} catch {
+    $svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
+    if ($null -ne $svc -and $svc.Status -eq 'Running') { Write-Output $_.Exception.Message; exit 5 }
+    $dir = 'C:\ProgramData\winforge'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $lines = @(
+        '$ok = $false',
+        'for ($i = 0; $i -lt 60 -and -not $ok; $i++) {',
+        '    try {',
+        '        Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -DisableRemovableDriveScanning $true -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection AuditMode -EnableNetworkProtection Disabled -ErrorAction Stop',
+        '        $ok = $true',
+        '    } catch { Start-Sleep -Seconds 5 }',
+        '}',
+        '& schtasks.exe /delete /tn winforge-prefs /f 2>$null | Out-Null',
+        'Remove-Item -LiteralPath ''C:\ProgramData\winforge\prefs-restore.ps1'' -Force -ErrorAction SilentlyContinue'
+    )
+    Set-Content -LiteralPath "$dir\prefs-restore.ps1" -Value $lines -Encoding UTF8
+    & schtasks.exe /create /tn 'winforge-prefs' /tr 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\winforge\prefs-restore.ps1' /sc onstart /ru SYSTEM /rl HIGHEST /f 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Output 'could not schedule the preference restore'; exit 5 }
+}
 '''
 
 [[tweak]]
 id = "defender-services"
-name = "Defender: services and drivers disabled"
+name = "Defender: stop services and drivers"
 group = "Defender"
-desc = "Disables the Defender antivirus service, its network inspection service, the security center services and the Defender drivers, so nothing scans files or reports threats. Tamper Protection must be off first and Defender may switch parts of itself back on. Leaves the PC without antivirus."
+desc = "Stops the Defender services and drivers, the network inspection and Windows Security services from starting, so nothing scans files, checks downloads or shows alerts. Needs Tamper Protection off first; the PC restarts into Safe Mode once to finish. Leaves the PC without antivirus."
 needs = "reboot"
-preset = "max"
-
-[[tweak.action]]
-type = "service"
-name = "WinDefend"
-apply = "disabled"
-reset = "auto"
-
-[[tweak.action]]
-type = "service"
-name = "WdNisSvc"
-apply = "disabled"
-reset = "manual"
-
-[[tweak.action]]
-type = "service"
-name = "Sense"
-apply = "disabled"
-reset = "manual"
-
-[[tweak.action]]
-type = "service"
-name = "SecurityHealthService"
-apply = "disabled"
-reset = "manual"
-
-[[tweak.action]]
-type = "service"
-name = "wscsvc"
-apply = "disabled"
-reset = "delayed"
-
-[[tweak.action]]
-type = "service"
-name = "WdNisDrv"
-apply = "disabled"
-reset = "manual"
-
-[[tweak.action]]
-type = "service"
-name = "WdFilter"
-apply = "disabled"
-reset = "boot"
-
-[[tweak.action]]
-type = "service"
-name = "WdBoot"
-apply = "disabled"
-reset = "boot"
-
-[[tweak]]
-id = "defender-tamperprotection"
-name = "Defender: pin TamperProtection off"
-group = "Defender"
-desc = "Clears Defender's Tamper Protection flag so other tools can change Defender settings. While Tamper Protection is still on in Windows Security the write is ignored, so turn it off there first. Removes the guard that stops malware from disabling Defender."
-needs = "reboot"
-preset = "max"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows Defender\Features'
-name = "TamperProtection"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak]]
-id = "defender-realtime-suspend"
-name = "Security: suspend Defender real-time monitoring (red warning)"
-group = "Defender"
-desc = "Pauses Defender real-time scanning, so files are no longer checked as they are opened or downloaded. Windows Security shows a red warning for as long as it is off. Leaves the PC without real-time antivirus."
 preset = "max"
 
 [[tweak.action]]
 type = "command"
 apply = '''
+$tp = $null
+try { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch {}
+if ($tp -eq $true) { Write-Output 'turn off Tamper Protection in Windows Security first'; exit 5 }
+$services = @(
+    @('WinDefend', 2),
+    @('WdNisSvc', 3),
+    @('WdNisDrv', 3),
+    @('WdFilter', 0),
+    @('WdBoot', 0),
+    @('Sense', 3),
+    @('SecurityHealthService', 3),
+    @('wscsvc', 2),
+    @('MDCoreSvc', 2)
+)
+$present = @()
+foreach ($s in $services) {
+    $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$($s[0])"
+    $start = (Get-ItemProperty -Path $key -Name Start -ErrorAction SilentlyContinue).Start
+    if ($null -ne $start) { $present += [pscustomobject]@{ Name = $s[0]; Stock = $s[1]; Start = [int]$start } }
+}
+if (@($present | Where-Object { $_.Start -ne 4 }).Count -eq 0) { exit 0 }
+$dir = 'C:\ProgramData\winforge'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$lines = @(
+    '@echo off',
+    'set LOG=C:\ProgramData\winforge\defender-off.log',
+    '(',
+    'echo winforge defender-off %DATE% %TIME%',
+    'bcdedit /deletevalue {current} safeboot'
+)
+foreach ($s in $present) {
+    $lines += 'reg add "HKLM\SYSTEM\CurrentControlSet\Services\' + $s.Name + '" /v Start /t REG_DWORD /d 4 /f'
+}
+$lines += 'reg delete "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winforge-defoff" /f'
+$lines += 'sc delete winforge-defoff'
+$lines += 'echo done %DATE% %TIME%'
+$lines += ') >> "%LOG%" 2>&1'
+$lines += 'shutdown /r /t 20 /c "winforge: finishing Defender disable"'
+Set-Content -LiteralPath "$dir\defender-off.cmd" -Value $lines -Encoding Ascii
+$svc = 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defoff'
+if (-not (Test-Path $svc)) { New-Item -Path $svc -Force | Out-Null }
+Set-ItemProperty -Path $svc -Name ImagePath -Value 'C:\Windows\System32\cmd.exe /c C:\ProgramData\winforge\defender-off.cmd' -Type ExpandString
+Set-ItemProperty -Path $svc -Name Type -Value 16 -Type DWord
+Set-ItemProperty -Path $svc -Name Start -Value 2 -Type DWord
+Set-ItemProperty -Path $svc -Name ErrorControl -Value 1 -Type DWord
+Set-ItemProperty -Path $svc -Name ObjectName -Value 'LocalSystem' -Type String
+Set-ItemProperty -Path $svc -Name DisplayName -Value 'winforge defender safe-mode worker' -Type String
+$sb = 'HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winforge-defoff'
+if (-not (Test-Path $sb)) { New-Item -Path $sb -Force | Out-Null }
+Set-ItemProperty -Path $sb -Name '(Default)' -Value 'Service'
+& bcdedit.exe /set '{current}' safeboot minimal | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Output 'could not set the safe-mode boot flag'; exit 5 }
+'''
+check = '''
+$services = @(
+    @('WinDefend', 2),
+    @('WdNisSvc', 3),
+    @('WdNisDrv', 3),
+    @('WdFilter', 0),
+    @('WdBoot', 0),
+    @('Sense', 3),
+    @('SecurityHealthService', 3),
+    @('wscsvc', 2),
+    @('MDCoreSvc', 2)
+)
+$present = 0
+$hit = 0
+$stock = 0
+foreach ($s in $services) {
+    $start = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$($s[0])" -Name Start -ErrorAction SilentlyContinue).Start
+    if ($null -eq $start) { continue }
+    $present++
+    if ([int]$start -eq 4) { $hit++ }
+    if ([int]$start -eq $s[1]) { $stock++ }
+}
+if ($present -gt 0 -and $hit -eq $present) { exit 0 }
+if ((Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defoff') -and (Test-Path 'C:\ProgramData\winforge\defender-off.cmd')) { exit 0 }
+if ($present -gt 0 -and $stock -eq $present) { exit 1 }
+exit 2
+'''
+reset = '''
+$dir = 'C:\ProgramData\winforge'
+Remove-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winforge-defoff' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defoff' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$dir\defender-off.cmd" -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$dir\defender-off.log" -Force -ErrorAction SilentlyContinue
+& bcdedit.exe /deletevalue '{current}' safeboot 2>$null | Out-Null
+$services = @(
+    @('WinDefend', 2),
+    @('WdNisSvc', 3),
+    @('WdNisDrv', 3),
+    @('WdFilter', 0),
+    @('WdBoot', 0),
+    @('Sense', 3),
+    @('SecurityHealthService', 3),
+    @('wscsvc', 2),
+    @('MDCoreSvc', 2)
+)
+$need = @()
+foreach ($s in $services) {
+    $start = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$($s[0])" -Name Start -ErrorAction SilentlyContinue).Start
+    if ($null -ne $start -and [int]$start -ne $s[1]) { $need += [pscustomobject]@{ Name = $s[0]; Stock = $s[1] } }
+}
+if ($need.Count -eq 0) { exit 0 }
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Remove-Item -LiteralPath "$dir\restore.done" -Force -ErrorAction SilentlyContinue
+$lines = @()
+foreach ($s in $need) {
+    $lines += "Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\$($s.Name)' -Name Start -Value $($s.Stock) -Type DWord -ErrorAction SilentlyContinue"
+    if ($s.Name -eq 'wscsvc') {
+        $lines += "Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\wscsvc' -Name DelayedAutostart -Value 1 -Type DWord -ErrorAction SilentlyContinue"
+    }
+}
+$lines += "'done' | Set-Content -LiteralPath 'C:\ProgramData\winforge\restore.done'"
+Set-Content -LiteralPath "$dir\restore.ps1" -Value $lines -Encoding UTF8
+& schtasks.exe /create /tn 'winforge-restore' /tr 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\winforge\restore.ps1' /sc once /st 00:00 /ru SYSTEM /rl HIGHEST /f 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Output 'could not create the restore task'; exit 5 }
+& schtasks.exe /run /tn 'winforge-restore' 2>&1 | Out-Null
+$deadline = (Get-Date).AddSeconds(120)
+while (-not (Test-Path "$dir\restore.done") -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+$done = Test-Path "$dir\restore.done"
+& schtasks.exe /delete /tn 'winforge-restore' /f 2>&1 | Out-Null
+Remove-Item -LiteralPath "$dir\restore.ps1" -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$dir\restore.done" -Force -ErrorAction SilentlyContinue
+if (-not $done) { Write-Output 'the restore task did not finish'; exit 5 }
+'''
+
+[[tweak]]
+id = "defender-tamperprotection"
+name = "Defender: require Tamper Protection off"
+group = "Defender"
+desc = "Checks that Tamper Protection is turned off in Windows Security. If it is still on, this row fails and asks you to turn it off; nothing can switch it off from the registry. Tamper Protection is the guard that stops other programs from changing Defender settings."
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$tp = $null
+try { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch {}
+if ($tp -eq $true) { Write-Output 'turn off Tamper Protection in Windows Security first'; exit 5 }
+exit 0
+'''
+check = '''
+$tp = $null
+try { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch { exit 0 }
+if ($tp -eq $true) { exit 1 }
+exit 0
+'''
+reset = '''
+exit 0
+'''
+
+[[tweak]]
+id = "defender-realtime-suspend"
+name = "Defender: suspend real-time monitoring"
+group = "Defender"
+desc = "Pauses Defender real-time scanning, so files are no longer checked as they are opened or downloaded. Windows Security shows a red warning while it is off. Requires Tamper Protection to be off first. Leaves the PC without real-time antivirus."
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$tp = $null
+try { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch {}
+if ($tp -eq $true) { Write-Output 'turn off Tamper Protection in Windows Security first'; exit 5 }
 try {
     Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
 } catch {
-    Write-Output 'blocked: turn Tamper Protection off in Windows Security first'
-    exit 3
+    Write-Output $_.Exception.Message
+    exit 5
 }
+'''
+check = '''
+try { $p = Get-MpPreference -ErrorAction Stop } catch {
+    $start = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend' -Name Start -ErrorAction SilentlyContinue).Start
+    if ($start -eq 4) { exit 0 }
+    exit 2
+}
+if ($p.DisableRealtimeMonitoring -eq $true) { exit 0 }
+if ($p.DisableRealtimeMonitoring -eq $false) { exit 1 }
+exit 2
 '''
 reset = '''
 try {
     Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
 } catch {
-    exit 3
+    $svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
+    if ($null -ne $svc -and $svc.Status -eq 'Running') { Write-Output $_.Exception.Message; exit 5 }
 }
-'''
-check = '''
-try { $p = Get-MpPreference -ErrorAction Stop } catch { exit 2 }
-if ($p.DisableRealtimeMonitoring -eq $true) { exit 0 }
-if ($p.DisableRealtimeMonitoring -eq $false) { exit 1 }
-exit 2
 '''
 
 [[tweak]]
 id = "defender-scan-tasks"
-name = "Defender: scheduled scan tasks disabled"
+name = "Defender: disable scheduled scans"
 group = "Defender"
-desc = "Turns off Defender's five maintenance tasks, including the weekly scheduled scan, so nothing scans unless you start a scan yourself. Quick scan from the Windows Security app still works."
+desc = "Turns off Defender's maintenance tasks, including the weekly scheduled scan, so nothing scans unless you start a scan yourself. Requires Tamper Protection to be off first. Leaves the PC without scheduled antivirus scans."
 preset = "max"
 
 [[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Windows Defender\'
-name = "Windows Defender Cache Maintenance"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Windows Defender\'
-name = "Windows Defender Cleanup"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Windows Defender\'
-name = "Windows Defender Scheduled Scan"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Windows Defender\'
-name = "Windows Defender Verification"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Windows Defender\'
-name = "Windows Defender History Scan"
-apply = "disabled"
-reset = "enabled"
+type = "command"
+apply = '''
+$tp = $null
+try { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch {}
+if ($tp -eq $true) { Write-Output 'turn off Tamper Protection in Windows Security first'; exit 5 }
+$path = '\Microsoft\Windows\Windows Defender\'
+foreach ($t in @('Cache Maintenance', 'Cleanup', 'Scheduled Scan', 'Verification')) {
+    $name = "Windows Defender $t"
+    & schtasks.exe /query /tn "$path$name" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { continue }
+    & schtasks.exe /change /tn "$path$name" /disable 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Output "could not disable $name"; exit 5 }
+}
+'''
+check = '''
+$path = '\Microsoft\Windows\Windows Defender\'
+$present = 0
+$disabled = 0
+foreach ($t in @('Cache Maintenance', 'Cleanup', 'Scheduled Scan', 'Verification')) {
+    $lines = & schtasks.exe /query /tn "$($path)Windows Defender $t" /fo list 2>$null
+    if ($LASTEXITCODE -ne 0) { continue }
+    $present++
+    $status = @($lines | Where-Object { $_ -match '^Status:' }) -join ''
+    if ($status -match 'Disabled') { $disabled++; continue }
+    $state = "$((Get-ScheduledTask -TaskPath $path -TaskName "Windows Defender $t" -ErrorAction SilentlyContinue).State)"
+    if ($state -eq 'Disabled') { $disabled++ }
+}
+if ($present -eq 0) {
+    $start = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend' -Name Start -ErrorAction SilentlyContinue).Start
+    if ($start -eq 4) { exit 0 }
+    exit 1
+}
+if ($disabled -eq $present) { exit 0 }
+if ($disabled -eq 0) { exit 1 }
+exit 2
+'''
+reset = '''
+$path = '\Microsoft\Windows\Windows Defender\'
+$tasks = @(
+    @('Cache Maintenance', 'Periodic maintenance task.', '-IdleTask -TaskName WdCacheMaintenance', 'P7D'),
+    @('Cleanup', 'Periodic cleanup task.', '-IdleTask -TaskName WdCleanup', 'P7D'),
+    @('Scheduled Scan', 'Periodic scan task.', 'Scan -ScheduleJob -ScanTrigger 55 -IdleScheduledJob', 'P7D'),
+    @('Verification', 'Periodic verification task.', '-IdleTask -TaskName WdVerification', 'P1DT1H')
+)
+foreach ($t in $tasks) {
+    $name = "Windows Defender $($t[0])"
+    $task = Get-ScheduledTask -TaskPath $path -TaskName $name -ErrorAction SilentlyContinue
+    if ($null -ne $task) {
+        & schtasks.exe /change /tn "$path$name" /enable 2>&1 | Out-Null
+        continue
+    }
+    if (-not (Test-Path 'C:\Program Files\Windows Defender\MpCmdRun.exe')) { continue }
+    $xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>$($t[1])</Description>
+    <URI>$path$name</URI>
+  </RegistrationInfo>
+  <Principals>
+    <Principal id="LocalSystem">
+      <UserId>S-1-5-18</UserId>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <IdleSettings>
+      <Duration>PT10M</Duration>
+      <WaitTimeout>PT1H</WaitTimeout>
+      <StopOnIdleEnd>true</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>
+    <MaintenanceSettings>
+      <Period>P1D</Period>
+      <Deadline>$($t[3])</Deadline>
+    </MaintenanceSettings>
+  </Settings>
+  <Triggers />
+  <Actions Context="LocalSystem">
+    <Exec>
+      <Command>C:\Program Files\Windows Defender\MpCmdRun.exe</Command>
+      <Arguments>$($t[2])</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"@
+    $file = Join-Path $env:TEMP 'winforge-defender-task.xml'
+    Set-Content -LiteralPath $file -Value $xml -Encoding Unicode
+    & schtasks.exe /create /tn "$path$name" /xml $file /f 2>&1 | Out-Null
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+}
+'''
 
 [[tweak]]
 id = "securityhealth-autostart"
-name = "Security: SecurityHealth systray autostart removed"
+name = "Security Center: remove tray autostart"
 group = "Security Center"
 desc = "Removes the Windows Security shield from the notification area, so the tray no longer shows Defender and firewall state at a glance. The app still opens from the Start menu."
 needs = "logoff"
@@ -325,7 +475,7 @@ reset = '%windir%\system32\SecurityHealthSystray.exe'
 
 [[tweak]]
 id = "securityhealth-account-state"
-name = "Security: MS account protection page flag"
+name = "Security Center: clear Microsoft account nag"
 group = "Security Center"
 desc = "Clears the Windows Security flag that nags about linking a Microsoft account for extra account protection, so that warning disappears from the app. Nothing else about the account or Defender changes."
 preset = "max"
@@ -340,10 +490,10 @@ reset = { delete = true }
 
 [[tweak]]
 id = "security-nags"
-name = "Security: nags, systray and Watson reporting off"
+name = "Security Center: hide notifications and tray"
 group = "Security Center"
-desc = "Turns off Windows Security notifications, hides its tray icon and stops its generic error reports, so Defender detections, failed scans and switched-off protections are no longer announced. Detection history stays in the Windows Security app."
-needs = "reboot"
+desc = "Hides Windows Security notifications and its tray control and stops Defender's error reports, so detections, failed scans and switched-off protections are no longer announced. Detection history stays in the Windows Security app."
+needs = "logoff"
 preset = "max"
 
 [[tweak.action]]
@@ -357,6 +507,14 @@ reset = { delete = true }
 [[tweak.action]]
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications'
+name = "DisableEnhancedNotifications"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Reporting'
 name = "DisableEnhancedNotifications"
 regtype = "dword"
 apply = 1
@@ -372,32 +530,8 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows Defender Security Center\Notifications'
-name = "DisableNotifications"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\UX Configuration'
-name = "NotificationSuppress"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\UX Configuration'
 name = "Notification_Suppress"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Reporting'
-name = "DisableEnhancedNotifications"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
@@ -412,9 +546,9 @@ reset = { delete = true }
 
 [[tweak]]
 id = "smartscreen-off"
-name = "Security: SmartScreen off"
+name = "SmartScreen: off in Windows, Edge and Store"
 group = "SmartScreen, UAC, Firewall"
-desc = "Turns off SmartScreen in Windows and Edge, so downloaded files and apps are no longer checked against Microsoft's reputation data and unrecognized programs run without a warning. Removes one of the barriers against malware from the web."
+desc = "Turns off SmartScreen in Windows, Edge and Store apps, so downloaded files and apps are no longer checked against Microsoft's reputation data and unknown programs run without a warning. Leaves the PC with one less barrier against malware from the web."
 preset = "max"
 
 [[tweak.action]]
@@ -427,17 +561,49 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer'
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "SmartScreenEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "SmartScreenPuaEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer'
 name = "SmartScreenEnabled"
 regtype = "sz"
 apply = "Off"
 reset = { delete = true }
 
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppHost'
+name = "EnableWebContentEvaluation"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\AppHost'
+name = "EnableWebContentEvaluation"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
 [[tweak]]
 id = "uac-never-notify"
-name = "UAC: never notify (EnableLUA stays on)"
+name = "UAC: never notify"
 group = "SmartScreen, UAC, Firewall"
-desc = "Stops User Account Control prompting: anything started by an administrator gets full administrator rights without asking, and the screen no longer dims. Standard users are still refused elevation. Leaves the PC open to malware that silently gains administrator rights."
+desc = "Stops User Account Control prompting: programs started by an administrator get full rights without asking and the screen no longer dims. Standard users are still refused elevation. Leaves the PC open to malware that silently gains administrator rights."
 preset = "max"
 
 [[tweak.action]]
@@ -466,7 +632,7 @@ reset = 1
 
 [[tweak]]
 id = "firewall-disable"
-name = "Firewall: all profiles disabled"
+name = "Firewall: all profiles off"
 group = "SmartScreen, UAC, Firewall"
 desc = "Turns off Windows Firewall on domain, private and public networks, so nothing filters incoming connections and services listening on this PC are reachable from the network. Leaves the PC without a firewall."
 preset = "max"
