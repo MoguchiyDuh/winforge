@@ -1,4 +1,5 @@
 use super::{Outcome, Status, Which};
+use crate::journal::TaskState as RecordedTask;
 use crate::schema::{TaskAction, TaskState};
 use crate::sys;
 
@@ -109,4 +110,83 @@ fn change(act: &TaskAction, which: Which) -> Outcome {
         ));
     }
     return Outcome::Done;
+}
+
+pub fn capture(act: &TaskAction) -> Result<RecordedTask, String> {
+    let id = task_id(&act.path, &act.name);
+    let current = query_state(&id)?;
+    return Ok(capture_state(current));
+}
+
+fn capture_state(current: Option<TaskState>) -> RecordedTask {
+    return match current {
+        Some(TaskState::Enabled) => RecordedTask::Present { enabled: true },
+        Some(TaskState::Disabled) => RecordedTask::Present { enabled: false },
+        None => RecordedTask::Absent,
+    };
+}
+
+pub fn restore(act: &TaskAction, state: &RecordedTask) -> Outcome {
+    return match state {
+        RecordedTask::Present { enabled } => restore_enabled(act, *enabled),
+        RecordedTask::Absent => {
+            sys::log(&format!(
+                "task {} was absent before apply, nothing to restore",
+                task_id(&act.path, &act.name)
+            ));
+            Outcome::Skipped
+        }
+    };
+}
+
+fn restore_enabled(act: &TaskAction, enabled: bool) -> Outcome {
+    let id = task_id(&act.path, &act.name);
+    match query_state(&id) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            sys::log(&format!("task {id} not found, skipped"));
+            return Outcome::Skipped;
+        }
+        Err(err) => return Outcome::Failed(err),
+    }
+    let flag_arg = if enabled { "/ENABLE" } else { "/DISABLE" };
+    let out = match sys::run(
+        &sys::system32("schtasks.exe"),
+        &["/Change", "/TN", &id, flag_arg],
+        sys::TIMEOUT_PROBE,
+    ) {
+        Ok(out) => out,
+        Err(err) => return Outcome::Failed(err),
+    };
+    if !out.status.success() {
+        return Outcome::Failed(format!(
+            "schtasks /Change {id} failed: {}",
+            sys::output_text(&out)
+        ));
+    }
+    return Outcome::Done;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_state_maps_task_states() {
+        assert_eq!(
+            capture_state(Some(TaskState::Enabled)),
+            RecordedTask::Present { enabled: true }
+        );
+        assert_eq!(
+            capture_state(Some(TaskState::Disabled)),
+            RecordedTask::Present { enabled: false }
+        );
+        assert_eq!(capture_state(None), RecordedTask::Absent);
+    }
+
+    #[test]
+    fn task_id_joins_path_and_name() {
+        assert_eq!(task_id(r"\Microsoft\Windows\X", "Y"), r"\Microsoft\Windows\X\Y");
+        assert_eq!(task_id(r"\Microsoft\Windows\", "Y"), r"\Microsoft\Windows\Y");
+    }
 }
