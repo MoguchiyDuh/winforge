@@ -538,6 +538,7 @@ mod tests {
     fn key_for_covers_only_capturable_actions() {
         let reg = Action::Registry(RegistryAction {
             os: None,
+            build: None,
             path: String::from(r"HKCU\Software\X"),
             name: String::from("Y"),
             regtype: crate::schema::RegType::Dword,
@@ -546,12 +547,14 @@ mod tests {
         });
         let svc = Action::Service(ServiceAction {
             os: None,
+            build: None,
             name: String::from("Svc"),
             apply: ServiceStart::Manual,
             reset: None,
         });
         let task = Action::Task(TaskAction {
             os: None,
+            build: None,
             path: String::from(r"\Microsoft\Windows\X"),
             name: String::from("Y"),
             apply: crate::schema::TaskState::Disabled,
@@ -559,6 +562,7 @@ mod tests {
         });
         let command = Action::Command(crate::schema::CommandAction {
             os: None,
+            build: None,
             apply: String::from("echo"),
             reset: None,
             check: String::from("echo"),
@@ -810,6 +814,7 @@ mod tests {
     fn dispatchers_ignore_uncapturable_actions() {
         let command = Action::Command(crate::schema::CommandAction {
             os: None,
+            build: None,
             apply: String::from("echo"),
             reset: None,
             check: String::from("echo"),
@@ -819,6 +824,7 @@ mod tests {
         assert!(restore_action(&command, &State::Task(TaskState::Absent)).is_none());
         let file = Action::File(crate::schema::FileAction {
             os: None,
+            build: None,
             from: String::from("a"),
             to: String::from("b"),
         });
