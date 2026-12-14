@@ -783,10 +783,9 @@ if ($LASTEXITCODE -ne 0) { exit 1 }
 exit 0
 '''
 check = '''
-$o = (& "$env:SystemRoot\System32\compact.exe" /compactos:query) -join ' '
-if ($o -match 'not compressed' -or $o -match 'not in the Compact state') { exit 1 }
-if ($o -match 'is compressed' -or $o -match 'in the Compact state') { exit 0 }
-exit 2
+$state = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\Setup' -Name Compact -ErrorAction SilentlyContinue).Compact
+if ($null -ne $state -and [uint32]$state -ne 0) { exit 0 }
+exit 1
 '''
 
 [[tweak]]
@@ -820,9 +819,9 @@ exit 0
 '''
 reset = 'exit 0'
 check = '''
-$o = (& "$env:SystemRoot\System32\fsutil.exe" behavior query disabledeletenotify) -join ' '
-if ($LASTEXITCODE -ne 0) { exit 2 }
-if ($o -match 'NTFS DisableDeleteNotify\s*=\s*0') { exit 0 }
+$v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name DisableDeleteNotification -ErrorAction SilentlyContinue).DisableDeleteNotification
+if ($null -eq $v) { exit 2 }
+if ([uint32]$v -eq 0) { exit 0 }
 exit 1
 '''
 
