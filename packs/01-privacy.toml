@@ -960,9 +960,15 @@ reset = { delete = true }
 id = "wmi-autologgers-off"
 name = "Background: telemetry boot trace sessions off"
 group = "Background telemetry"
-desc = "Stops the diagnostic trace sessions Windows starts at boot, so the telemetry staging and diagnostic event trace files stop being written. Nothing visible changes and no feature is lost."
+desc = "Disables the Windows telemetry service and stops the diagnostic trace sessions Windows starts at boot, so telemetry staging and diagnostic event trace files stop being written. Nothing visible changes and no feature is lost."
 needs = "reboot"
 preset = "min"
+
+[[tweak.action]]
+type = "service"
+name = "DiagTrack"
+apply = "disabled"
+reset = "auto"
 
 [[tweak.action]]
 type = "registry"
@@ -1062,6 +1068,7 @@ type = "registry"
 path = 'HKLM\SYSTEM\CurrentControlSet\Control\Ubpm'
 name = "CriticalMaintenance_UsageDataReporting"
 regtype = "sz"
+elevation = "trustedinstaller"
 apply = { delete = true }
 reset = 'NT Task\Microsoft\Windows\Flighting\FeatureConfig\UsageDataReporting'
 

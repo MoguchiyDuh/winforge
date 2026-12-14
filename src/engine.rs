@@ -86,6 +86,7 @@ mod tests {
             regtype: RegType::Dword,
             apply: Value::Val(RegistryValue::U32(1)),
             reset: Some(Value::Val(RegistryValue::U32(0))),
+            elevation: None,
         });
     }
 

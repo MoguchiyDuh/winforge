@@ -172,6 +172,13 @@ impl Action {
         }
         return build_matches(self.build(), build);
     }
+
+    pub fn elevation(&self) -> Option<Elevation> {
+        return match self {
+            Action::Registry(act) => act.elevation,
+            _ => None,
+        };
+    }
 }
 
 pub fn os_matches(want: Option<Os>, current: Option<Os>) -> bool {
@@ -219,6 +226,12 @@ pub enum Value {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum Elevation {
+    TrustedInstaller,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RegType {
     Dword,
     Qword,
@@ -241,6 +254,8 @@ pub struct RegistryAction {
     pub apply: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elevation: Option<Elevation>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -741,6 +756,46 @@ reset = 0
 "#;
         let pack = toml::from_str::<Pack>(empty).unwrap();
         assert!(pack.for_target(Some(Os::Win11), None).is_none());
+    }
+
+    #[test]
+    fn elevation_parses_and_serializes() {
+        let text = r#"
+meta = { id = "privacy", title = "Privacy", description = "privacy" }
+
+[[tweak]]
+id = "protected"
+name = "Protected"
+group = "Diagnostic data"
+desc = "Writes a protected value."
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "Value"
+regtype = "dword"
+apply = 0
+reset = 1
+elevation = "trustedinstaller"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "Plain"
+regtype = "dword"
+apply = 0
+reset = 1
+"#;
+        let pack = toml::from_str::<Pack>(text).unwrap();
+        let elevated = &pack.tweak[0].action[0];
+        let plain = &pack.tweak[0].action[1];
+        assert_eq!(elevated.elevation(), Some(Elevation::TrustedInstaller));
+        assert_eq!(plain.elevation(), None);
+        let value = serde_json::to_value(elevated).unwrap();
+        assert_eq!(value["elevation"], "trustedinstaller");
+        let value = serde_json::to_value(plain).unwrap();
+        assert!(value.get("elevation").is_none());
     }
 
     #[test]

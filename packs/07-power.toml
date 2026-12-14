@@ -606,8 +606,32 @@ if (Test-Path -LiteralPath $hib -PathType Leaf) { exit 1 }
 exit 0
 '''
 reset = '''
-powercfg /hibernate on
-if ($LASTEXITCODE -ne 0) { exit 1 }
+$s4 = $false
+$known = $false
+try {
+    if (-not ('WinforgePower' -as [type])) {
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WinforgePower { [DllImport("powrprof.dll")] public static extern byte GetPwrCapabilities(IntPtr p); }' -ErrorAction Stop
+    }
+    $buf = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(128)
+    try {
+        if ([WinforgePower]::GetPwrCapabilities($buf) -ne 0) {
+            $s4 = ([System.Runtime.InteropServices.Marshal]::ReadByte($buf, 6) -ne 0)
+            $known = $true
+        }
+    } finally {
+        [System.Runtime.InteropServices.Marshal]::FreeHGlobal($buf)
+    }
+} catch { }
+if ($known -and -not $s4) {
+    Write-Output 'hibernation is not supported by this system, skipped'
+    exit 0
+}
+$out = (& powercfg.exe /hibernate on 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0) {
+    $text = $out.Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) { Write-Output 'powercfg /hibernate on failed' } else { Write-Output $text }
+    exit 1
+}
 exit 0
 '''
 check = '''

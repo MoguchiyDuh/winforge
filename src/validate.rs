@@ -572,6 +572,74 @@ check = "dism /online /get-featureinfo /featurename:Microsoft-Windows-Subsystem-
     }
 
     #[test]
+    fn elevation_rules() {
+        let valid = REGISTRY_TWEAK.replace(
+            "regtype = \"dword\"",
+            "regtype = \"dword\"\nelevation = \"trustedinstaller\"",
+        );
+        assert_eq!(check("01-privacy.toml", &valid), Vec::<String>::new());
+        let invalid = REGISTRY_TWEAK.replace(
+            "regtype = \"dword\"",
+            "regtype = \"dword\"\nelevation = \"administrator\"",
+        );
+        let errors = check("01-privacy.toml", &invalid);
+        assert!(
+            joined(&errors).contains("trustedinstaller"),
+            "{errors:?}"
+        );
+        for (name, oneway, action) in [
+            (
+                "service",
+                false,
+                "type = \"service\"\nname = \"S\"\napply = \"disabled\"\nreset = \"auto\"\nelevation = \"trustedinstaller\"",
+            ),
+            (
+                "task",
+                false,
+                "type = \"task\"\npath = '\\X\\'\nname = \"T\"\napply = \"disabled\"\nreset = \"enabled\"\nelevation = \"trustedinstaller\"",
+            ),
+            (
+                "command",
+                false,
+                "type = \"command\"\napply = \"exit 0\"\nreset = \"exit 0\"\ncheck = \"exit 0\"\nelevation = \"trustedinstaller\"",
+            ),
+            (
+                "file",
+                false,
+                "type = \"file\"\nfrom = \"a.bmp\"\nto = 'C:\\a.bmp'\nelevation = \"trustedinstaller\"",
+            ),
+            (
+                "appx",
+                true,
+                "type = \"appx\"\npattern = \"X\"\napply = \"both\"\nelevation = \"trustedinstaller\"",
+            ),
+        ] {
+            let flag = if oneway { "oneway = true\n" } else { "" };
+            let text = format!(
+                r#"
+meta = {{ id = "p", title = "P", description = "p" }}
+
+[[tweak]]
+id = "t"
+name = "T"
+group = "g"
+desc = "d"
+preset = "manual"
+{flag}
+[[tweak.action]]
+{action}
+"#
+            );
+            let errors = check("01-privacy.toml", &text);
+            let text = joined(&errors);
+            assert!(
+                text.contains("elevation") || text.contains("unknown field"),
+                "{name}: {text}"
+            );
+        }
+    }
+
+    #[test]
     fn os_contradiction() {
         let text = REGISTRY_TWEAK
             .replace("preset = \"min\"", "preset = \"min\"\nos = \"10\"")
