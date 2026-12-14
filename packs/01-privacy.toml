@@ -1,10 +1,10 @@
-meta = { id = "privacy", title = "Privacy & telemetry", description = "Telemetry diagnostic data, error reporting, activity history and location off, ad suggestions off, Cortana and web search consent off, telemetry tasks and binaries blocked" }
+meta = { id = "privacy", title = "Privacy & telemetry", description = "Diagnostic data capped and thinned, CEIP and WER off, DPS/telemetry tasks and boot trace sessions off, app compatibility reporting off, activity history and location off, ads and suggestions off, search and typing personalisation off, cross-device clipboard and phone linking off, WPBT blocked" }
 
 [[tweak]]
 id = "telemetry-registry"
-name = "Telemetry: privacy values, opt-outs, env vars"
+name = "Telemetry: ad ID, tailored tips, speech, input and feedback values"
 group = "Diagnostic data"
-desc = "Turns off the advertising ID, diagnostic-data tips, online speech recognition, inking and typing personalisation, Start app-launch tracking and feedback prompts, and opts PowerShell and .NET CLI tools out of telemetry. Suggestions and online dictation stop improving from your usage."
+desc = "Turns off the advertising ID, diagnostic-data-driven tips and offers, online speech recognition, inking and typing personalisation, Start app-launch tracking and feedback prompts, and opts PowerShell and .NET tools out of telemetry. Suggestions and dictation stop improving from your usage."
 needs = "logoff"
 preset = "min"
 
@@ -14,6 +14,14 @@ path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo'
 name = "Enabled"
 regtype = "dword"
 apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo'
+name = "DisabledByGroupPolicy"
+regtype = "dword"
+apply = 1
 reset = { delete = true }
 
 [[tweak.action]]
@@ -23,7 +31,7 @@ path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy'
 name = "TailoredExperiencesWithDiagnosticDataEnabled"
 regtype = "dword"
 apply = 0
-reset = { delete = true }
+reset = 1
 
 [[tweak.action]]
 type = "registry"
@@ -33,6 +41,14 @@ name = "TailoredExperiencesWithDiagnosticDataEnabled"
 regtype = "dword"
 apply = 0
 reset = 2
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableTailoredExperiencesWithDiagnosticData"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
@@ -52,19 +68,11 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKCU\Software\Microsoft\InputPersonalization'
-name = "RestrictImplicitInkCollection"
+path = 'HKLM\SOFTWARE\Microsoft\Input\TIPC'
+name = "Enabled"
 regtype = "dword"
-apply = 1
-reset = 0
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\InputPersonalization'
-name = "RestrictImplicitTextCollection"
-regtype = "dword"
-apply = 1
-reset = 0
+apply = 0
+reset = 1
 
 [[tweak.action]]
 type = "registry"
@@ -103,7 +111,7 @@ type = "registry"
 path = 'HKCU\Software\Microsoft\Siuf\Rules'
 name = "PeriodInNanoSeconds"
 regtype = "dword"
-apply = { delete = true }
+apply = 0
 reset = { delete = true }
 
 [[tweak.action]]
@@ -124,55 +132,15 @@ reset = { delete = true }
 
 [[tweak]]
 id = "telemetry-policy"
-name = "Telemetry: diagnostic policy at every location"
+name = "Telemetry: diagnostic data level and upload policy"
 group = "Diagnostic data"
-desc = "Sets Windows diagnostic data to the lowest level the edition allows, stops extra diagnostic logs, dumps and settings downloads, and turns off feedback requests and Microsoft's product experiments. On Pro and Home the lowest setting still sends the Required level."
+desc = "Caps Windows diagnostic data at the lowest level the edition allows, blocks the telemetry service from using an authenticated proxy to upload, and turns off feedback requests. On Home and Pro the lowest level still sends Required data; only Enterprise and IoT editions send none."
 preset = "min"
 
 [[tweak.action]]
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
 name = "AllowTelemetry"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\WOW6432Node\Policies\Microsoft\Windows\DataCollection'
-name = "AllowTelemetry"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection'
-name = "AllowTelemetry"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Policies\Microsoft\Windows\DataCollection'
-name = "AllowTelemetry"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
-name = "AllowCommercialDataPipeline"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
-name = "AllowDeviceNameInTelemetry"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
@@ -188,42 +156,64 @@ reset = { delete = true }
 [[tweak.action]]
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
-name = "DisableTelemetryOptInSettingsUx"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
-name = "DisableTelemetryOptIn"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
 name = "DoNotShowFeedbackNotifications"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
 
+[[tweak]]
+id = "ceip"
+name = "Telemetry: Customer Experience Improvement Program off"
+group = "Diagnostic data"
+desc = "Opts the PC out of the Customer Experience Improvement Program, so Windows stops sending usage statistics and periodic software inventory to Microsoft. Nothing visible changes."
+preset = "min"
+
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
-name = "AllowBuildPreview"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\SQMClient\Windows'
+name = "CEIPEnable"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
-name = "AllowExperimentation"
+path = 'HKLM\SOFTWARE\Microsoft\SQMClient\Windows'
+name = "CEIPEnable"
 regtype = "dword"
 apply = 0
+reset = 0
+
+[[tweak]]
+id = "telemetry-optin-ux"
+name = "Telemetry: diagnostic settings UI locked and change notifications off"
+group = "Diagnostic data"
+desc = "Greys out the diagnostic-data choice in Settings so neither you nor an app can raise the level, and stops the notification Windows shows when the diagnostic setting changes. Changing the level afterwards means undoing this tweak first."
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "ConfigureTelemetryOptInSettingsUx"
+regtype = "dword"
+apply = 1
 reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "ConfigureTelemetryOptInChangeNotification"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "telemetry-limits"
+name = "Telemetry: optional diagnostic logs and crash dumps limited"
+group = "Diagnostic data"
+desc = "Stops Windows attaching extra diagnostic log files and crash dumps to the optional diagnostic data it sends. Microsoft receives less detail about problems; the diagnostic level itself is unchanged."
+preset = "min"
+os = "11"
 
 [[tweak.action]]
 type = "registry"
@@ -241,68 +231,50 @@ regtype = "dword"
 apply = 1
 reset = { delete = true }
 
+[[tweak]]
+id = "telemetry-onesettings"
+name = "Telemetry: OneSettings configuration downloads off"
+group = "Diagnostic data"
+desc = "Stops Windows periodically downloading Microsoft's OneSettings configuration files, which switch features and experiments on and off remotely. Feature rollouts driven by those settings may not arrive."
+preset = "min"
+os = "11"
+
 [[tweak.action]]
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
-name = "LimitEnhancedDiagnosticDataWindowsAnalytics"
+name = "DisableOneSettingsDownloads"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "privacy-oobe"
+name = "Privacy: first-sign-in privacy screens skipped"
+group = "Diagnostic data"
+desc = "Skips the privacy-settings screens Windows shows a new user at first sign-in. Only affects accounts created afterwards; existing accounts keep the privacy choices they already made."
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+name = "DisablePrivacyExperience"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\PreviewBuilds'
-name = "EnableConfigFlighting"
+path = 'HKCU\Software\Policies\Microsoft\Windows\OOBE'
+name = "DisablePrivacyExperience"
 regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak]]
-id = "ceip"
-name = "Telemetry: CEIP opt-out"
-group = "Diagnostic data"
-desc = "Opts out of the Customer Experience Improvement Program, so Windows and Internet Explorer stop sending usage statistics and periodic inventory data to Microsoft. Nothing visible changes."
-preset = "min"
-
-[[tweak.action]]
-type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\Microsoft\SQMClient\Windows'
-name = "CEIPEnable"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-os = "11"
-path = 'HKLM\SOFTWARE\Microsoft\SQMClient\Windows'
-name = "CEIPEnable"
-regtype = "dword"
-apply = 0
-reset = 0
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\SQMClient\IE'
-name = "CEIPEnable"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Messenger\Client'
-name = "UCJoinLevel"
-regtype = "dword"
-apply = 0
+apply = 1
 reset = { delete = true }
 
 [[tweak]]
 id = "wer"
-name = "Telemetry: Windows Error Reporting off"
+name = "Error reporting: Windows Error Reporting off"
 group = "Error reporting"
-desc = "Turns off Windows Error Reporting, so crashes are not logged, queued or sent to Microsoft and the \"check for a solution\" dialogs stop appearing. Crash details are no longer available for support or for fixing your own apps."
+desc = "Turns off Windows Error Reporting, so crashes are not logged, queued or sent to Microsoft and the check-for-a-solution dialog stops appearing. Crash details are no longer available for support or for fixing your own apps."
 needs = "reboot"
 preset = "min"
 
@@ -340,26 +312,27 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting'
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting\Consent'
 name = "DefaultConsent"
 regtype = "dword"
-apply = 0
+apply = 1
 reset = { delete = true }
 
 [[tweak.action]]
-type = "command"
-apply = '''
-try { Disable-WindowsErrorReporting -ErrorAction Stop } catch { exit 1 }
-'''
-reset = '''
-try { Enable-WindowsErrorReporting -ErrorAction Stop } catch { exit 1 }
-'''
-check = '''
-try { $w = Get-WindowsErrorReporting -ErrorAction Stop } catch { exit 2 }
-if ($w -eq 'Disabled') { exit 0 }
-if ($w -eq 'Enabled') { exit 1 }
-exit 2
-'''
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting\Consent'
+name = "DefaultOverrideBehavior"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting'
+name = "Disabled"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
 
 [[tweak.action]]
 type = "service"
@@ -375,9 +348,9 @@ reset = "manual"
 
 [[tweak]]
 id = "wu-mrt-reporting-off"
-name = "Updates: MRT infection reporting off"
+name = "Error reporting: MRT infection reporting off"
 group = "Error reporting"
-desc = "Stops the monthly Malicious Software Removal Tool from telling Microsoft what it found. The tool still scans and removes malware; only the report is suppressed."
+desc = "Stops the monthly Malicious Software Removal Tool from reporting what it found to Microsoft. The tool itself still scans for and removes malware."
 preset = "min"
 
 [[tweak.action]]
@@ -390,18 +363,10 @@ reset = { delete = true }
 
 [[tweak]]
 id = "appcompat"
-name = "Telemetry: app compat, inventory, PCA off"
+name = "App compatibility: usage and inventory reporting off"
 group = "App compatibility"
-desc = "Stops Windows collecting application usage data: the compatibility engine, program inventory, Compatibility Assistant and compatibility troubleshooting all turn off. Older installers and some security products may stop working, and Windows will no longer suggest compatibility fixes."
+desc = "Stops Windows collecting application usage and installed-software inventory data for compatibility statistics. The compatibility engine itself keeps working; only the reporting stops."
 preset = "min"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
-name = "DisableEngine"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
@@ -419,10 +384,18 @@ regtype = "dword"
 apply = 1
 reset = { delete = true }
 
+[[tweak]]
+id = "appcompat-engine"
+name = "App compatibility: shim engine, PCA and troubleshooting off"
+group = "App compatibility"
+desc = "Turns off the application compatibility engine, the Program Compatibility Assistant, compatibility troubleshooting and the Compatibility tab in file properties. Many older installers and some antivirus installers stop working, and Windows no longer offers compatibility fixes."
+needs = "reboot"
+preset = "max"
+
 [[tweak.action]]
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
-name = "DisableUAR"
+name = "DisableEngine"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
@@ -435,11 +408,28 @@ regtype = "dword"
 apply = 1
 reset = { delete = true }
 
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableUAR"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisablePropPage"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
 [[tweak]]
 id = "activity-history"
-name = "Telemetry: activity history upload off"
+name = "Activity history: publish and upload off"
 group = "Activity & location"
-desc = "Stops Windows publishing what you open to the activity timeline and uploading your activity history to your Microsoft account. The local timeline keeps working on Windows 10; Windows 11 has no timeline, so nothing changes there."
+desc = "Turns off the Windows activity timeline: apps no longer publish what you open and your activity history is not uploaded to your Microsoft account. Windows 11 has no timeline, so nothing changes there."
+needs = "logoff"
 preset = "min"
 
 [[tweak.action]]
@@ -447,7 +437,7 @@ type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
 name = "EnableActivityFeed"
 regtype = "dword"
-apply = 1
+apply = 0
 reset = { delete = true }
 
 [[tweak.action]]
@@ -468,17 +458,43 @@ reset = { delete = true }
 
 [[tweak]]
 id = "location"
-name = "Telemetry: location service and consent off"
+name = "Location: service, provider, sensors and consent off"
 group = "Activity & location"
-desc = "Turns off the location service and denies location access to apps, scripts and sensors for the machine and your account. Maps, weather, Find My Device and automatic time zone stop working or become inaccurate."
+desc = "Turns off the location service and denies location access to apps, scripts and sensors for this PC and your account. Maps, weather, Find My Device and automatic time zone stop working or become inaccurate."
 needs = "reboot"
 preset = "min"
 
 [[tweak.action]]
-type = "service"
-name = "lfsvc"
-apply = "disabled"
-reset = "manual"
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'
+name = "DisableLocation"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'
+name = "DisableLocationScripting"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'
+name = "DisableWindowsLocationProvider"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'
+name = "DisableSensors"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
@@ -486,7 +502,7 @@ path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\C
 name = "Value"
 regtype = "sz"
 apply = "Deny"
-reset = { delete = true }
+reset = "Allow"
 
 [[tweak.action]]
 type = "registry"
@@ -494,7 +510,7 @@ path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\C
 name = "Value"
 regtype = "sz"
 apply = "Deny"
-reset = { delete = true }
+reset = "Deny"
 
 [[tweak.action]]
 type = "registry"
@@ -503,6 +519,14 @@ name = "SensorPermissionState"
 regtype = "dword"
 apply = 0
 reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Sensor\Overrides\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}'
+name = "Value"
+regtype = "sz"
+apply = "Deny"
+reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
@@ -522,27 +546,26 @@ regtype = "dword"
 apply = 0
 reset = { delete = true }
 
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'
-name = "DisableLocation"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
+[[tweak]]
+id = "find-my-device"
+name = "Location: Find My Device registration off"
+group = "Activity & location"
+desc = "Stops Windows registering this PC with your Microsoft account for Find My Device, so the device can no longer be located or locked from the account website. Other location uses are unaffected."
+preset = "min"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'
-name = "DisableLocationScripts"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\FindMyDevice'
+name = "AllowFindMyDevice"
 regtype = "dword"
-apply = 1
+apply = 0
 reset = { delete = true }
 
 [[tweak]]
 id = "consumer-features"
-name = "Telemetry: consumer features and spotlight off"
+name = "Ads: promoted apps, soft landing and account content off"
 group = "Ads & suggestions"
-desc = "Stops Windows suggesting and auto-installing promoted apps, showing Microsoft account welcome tips, and placing Spotlight suggestions in Settings. Microsoft documents these policies for Enterprise and Education only, so on Home and Pro they may do little."
+desc = "Stops Windows suggesting and auto-installing promoted Store apps and showing Microsoft account tips, third-party suggestions and Spotlight panels in Settings and Action Center. Documented for Enterprise, Education and IoT editions only, so on Home and Pro it may do little."
 needs = "reboot"
 preset = "min"
 
@@ -565,7 +588,7 @@ reset = { delete = true }
 [[tweak.action]]
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
-name = "DisableTailoredExperiencesWithDiagnosticData"
+name = "DisableConsumerAccountStateContent"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
@@ -604,9 +627,10 @@ reset = { delete = true }
 
 [[tweak]]
 id = "content-delivery-off"
-name = "Content: suggestions, spotlight, silent installs off"
+name = "Ads: Start, lock screen and Store suggestions off"
 group = "Ads & suggestions"
-desc = "Turns off Start menu and lock screen suggestions, the rotating Spotlight lock screen pictures and automatic installs of promoted Store apps for this account. The lock screen falls back to one picture you pick yourself."
+desc = "Turns off Start menu and lock screen suggestions, the rotating Spotlight lock screen, the finish-setting-up tips and automatic installs of promoted Store apps for this account. The lock screen falls back to a single picture you choose."
+needs = "logoff"
 preset = "min"
 
 [[tweak.action]]
@@ -639,7 +663,7 @@ path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
 name = "SubscribedContent-338389Enabled"
 regtype = "dword"
 apply = 0
-reset = { delete = true }
+reset = 1
 
 [[tweak.action]]
 type = "registry"
@@ -684,6 +708,22 @@ reset = 1
 [[tweak.action]]
 type = "registry"
 path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "OemPreInstalledAppsEnabled"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "PreInstalledAppsEnabled"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
 name = "SoftLandingEnabled"
 regtype = "dword"
 apply = 0
@@ -713,28 +753,100 @@ regtype = "dword"
 apply = 0
 reset = 1
 
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
-name = "PreInstalledAppsEnabled"
-regtype = "dword"
-apply = 0
-reset = 1
-
 [[tweak]]
-id = "cortana-user-search"
-name = "Cortana: per-user Bing/consent/location off"
-group = "Search & typing"
-desc = "Stops web results and Bing suggestions in the Start search box, turns off Cortana consent and stops search from using your location. Files, apps and settings still search locally."
+id = "consumer-spotlight"
+name = "Ads: Spotlight suggestions off for this account"
+group = "Ads & suggestions"
+desc = "Turns off Windows Spotlight suggestions and promotional content for this account, including the Spotlight panes in Settings and on the lock screen. Spotlight pictures already downloaded stay until the lock screen background is changed."
 needs = "logoff"
 preset = "min"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Search'
-name = "BingSearchEnabled"
+path = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableWindowsSpotlightFeatures"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "search-highlights"
+name = "Ads: search highlights and search location off"
+group = "Ads & suggestions"
+desc = "Turns off search highlights, the daily picture and trending suggestions in the Start menu search box, and stops search from using your location. Local search results are unchanged."
+needs = "logoff"
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "EnableDynamicContentInWSB"
 regtype = "dword"
 apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "AllowSearchToUseLocation"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "search-suggestions"
+name = "Ads: File Explorer search history suggestions off"
+group = "Ads & suggestions"
+desc = "Stops the File Explorer search box from showing your recent searches and suggestions. Web results in the Start menu search box are controlled separately."
+needs = "logoff"
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "DisableSearchBoxSuggestions"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "start-account-notifications"
+name = "Ads: account, sync and backup nudges on Start off"
+group = "Ads & suggestions"
+desc = "Stops the Microsoft account, sync and backup reminders that Windows shows on the Start menu user tile. The account itself and its sync settings are unchanged."
+needs = "logoff"
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\AccountNotifications'
+name = "DisableAccountNotifications"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "cortana-user-search"
+name = "Search: web results and Cortana consent off"
+group = "Search & typing"
+desc = "Stops the Start menu search box from sending your queries to Bing for web answers, and on Windows 10 withdraws the Cortana consent flag. Files, apps and settings still search locally."
+needs = "logoff"
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "ConnectedSearchUseWeb"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "DisableWebSearch"
+regtype = "dword"
+apply = 1
 reset = { delete = true }
 
 [[tweak.action]]
@@ -746,19 +858,11 @@ regtype = "dword"
 apply = 0
 reset = { delete = true }
 
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Search'
-name = "AllowSearchToUseLocation"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
 [[tweak]]
 id = "cortana-search-policy"
-name = "Cortana: policy kill"
+name = "Search: Cortana and cloud search blocked by policy"
 group = "Search & typing"
-desc = "Start menu search returns only local apps, settings and files: no web answers, no Cortana, no search highlights or trending images. Cortana and web results stay off until the tweak is undone."
+desc = "Blocks Cortana and cloud search by policy, including the above-lock-screen prompt on Windows 10, so search cannot query OneDrive, SharePoint or Microsoft's servers. Windows 11 has no Cortana app, so only cloud search is affected there."
 needs = "logoff"
 preset = "min"
 
@@ -788,46 +892,13 @@ regtype = "dword"
 apply = 0
 reset = { delete = true }
 
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "ConnectedSearchUseWeb"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "DisableWebSearch"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "DoNotAllowWebSearch"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "DisableCortana"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "EnableDynamicContentInWSB"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
+[[tweak]]
+id = "telemetry-input-personalization"
+name = "Typing: online speech and implicit inking/typing learning off"
+group = "Search & typing"
+desc = "Turns off online speech recognition and stops Windows learning your typing and handwriting patterns from implicit collection. Dictation and voice typing stop working, and text suggestions stop improving."
+needs = "logoff"
+preset = "min"
 
 [[tweak.action]]
 type = "registry"
@@ -837,11 +908,43 @@ regtype = "dword"
 apply = 0
 reset = { delete = true }
 
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\InputPersonalization'
+name = "RestrictImplicitTextCollection"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\InputPersonalization'
+name = "RestrictImplicitInkCollection"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak]]
+id = "clipboard-cloud-off"
+name = "Cross-device: clipboard cloud sync off"
+group = "Cross-device"
+desc = "Stops the clipboard from syncing between this PC and other devices signed in to the same Microsoft account. Clipboard history and Win+V keep working on this PC."
+needs = "logoff"
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "AllowCrossDeviceClipboard"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
 [[tweak]]
 id = "phone-link-off"
-name = "Telemetry: Phone Link / phone-PC linking off"
+name = "Cross-device: phone-PC linking and Continue on PC off"
 group = "Cross-device"
-desc = "Blocks linking a phone to this PC: Settings can no longer add a phone and this PC is removed from the device list of phones it was linked to. Continue on PC and cross-device features stop working; the Phone Link app stays installed."
+desc = "Blocks linking a phone to this PC, so Settings can no longer add a phone and Continue-on-PC features stop working. The Phone Link app stays installed."
 needs = "reboot"
 preset = "std"
 
@@ -855,76 +958,34 @@ reset = { delete = true }
 
 [[tweak]]
 id = "wmi-autologgers-off"
-name = "Autologgers: WMI telemetry ETW logs off"
+name = "Background: telemetry boot trace sessions off"
 group = "Background telemetry"
-desc = "Stops the diagnostic trace sessions Windows starts at boot: telemetry staging, setup and network tracing. Nothing visible changes, the trace files just stop being written."
+desc = "Stops the diagnostic trace sessions Windows starts at boot, so the telemetry staging and diagnostic event trace files stop being written. Nothing visible changes and no feature is lost."
 needs = "reboot"
 preset = "min"
 
 [[tweak.action]]
-type = "command"
-apply = '''
-foreach ($n in @('DiagTrack-Listener', 'SQMLogger', 'SetupPlatformTel', 'DiagLog', 'NetTrace')) {
-    $p = "HKLM:\SYSTEM\CurrentControlSet\Control\WMI\Autologger\$n"
-    if (Test-Path -LiteralPath $p) {
-        New-ItemProperty -LiteralPath $p -Name Start -Value 0 -PropertyType DWord -Force | Out-Null
-    }
-}
-exit 0
-'''
-reset = '''
-foreach ($n in @('DiagTrack-Listener', 'SQMLogger', 'SetupPlatformTel', 'DiagLog', 'NetTrace')) {
-    $p = "HKLM:\SYSTEM\CurrentControlSet\Control\WMI\Autologger\$n"
-    if (Test-Path -LiteralPath $p) {
-        New-ItemProperty -LiteralPath $p -Name Start -Value 1 -PropertyType DWord -Force | Out-Null
-    }
-}
-exit 0
-'''
-check = '''
-$applied = 0
-$default = 0
-$existing = 0
-foreach ($n in @('DiagTrack-Listener', 'SQMLogger', 'SetupPlatformTel', 'DiagLog', 'NetTrace')) {
-    $p = "HKLM:\SYSTEM\CurrentControlSet\Control\WMI\Autologger\$n"
-    if (-not (Test-Path -LiteralPath $p)) { continue }
-    $existing++
-    $v = (Get-ItemProperty -LiteralPath $p -Name Start -ErrorAction SilentlyContinue).Start
-    if ($v -eq 0) { $applied++ } else { $default++ }
-}
-if ($existing -eq 0) { exit 1 }
-if ($applied -eq $existing) { exit 0 }
-if ($applied -eq 0) { exit 1 }
-exit 2
-'''
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\WMI\Autologger\DiagTrack-Listener'
+name = "Start"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\WMI\Autologger\DiagLog'
+name = "Start"
+regtype = "dword"
+apply = 0
+reset = 1
 
 [[tweak]]
 id = "tasks-telemetry-off"
-name = "Tasks: telemetry, CEIP, maps, diagnostics, Office off"
+name = "Background: telemetry, CEIP, diagnostic and feedback tasks off"
 group = "Background telemetry"
-desc = "Turns off the scheduled tasks behind customer experience feedback, compatibility checks, disk and memory diagnostics, offline map updates, Office telemetry, error-report queuing and family safety reports. Cumulative updates bring some of them back, so re-apply afterwards."
+desc = "Turns off the scheduled tasks behind customer experience feedback, error-report queuing, disk diagnostic reporting, the program inventory collector and the feedback app's downloads. Updates re-register some of them, so re-apply after a feature update."
 preset = "min"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Application Experience\'
-name = "Microsoft Compatibility Appraiser"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Application Experience\'
-name = "ProgramDataUpdater"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Application Experience\'
-name = "Autochk Proxy"
-apply = "disabled"
-reset = "enabled"
 
 [[tweak.action]]
 type = "task"
@@ -949,36 +1010,15 @@ reset = "enabled"
 
 [[tweak.action]]
 type = "task"
+path = '\Microsoft\Windows\Autochk\'
+name = "Proxy"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak.action]]
+type = "task"
 path = '\Microsoft\Windows\DiskDiagnostic\'
 name = "Microsoft-Windows-DiskDiagnosticDataCollector"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Maps\'
-name = "MapsToastTask"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Maps\'
-name = "MapsUpdateTask"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\MemoryDiagnostic\'
-name = "ProcessMemoryDiagnosticEvents"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\MemoryDiagnostic\'
-name = "RunFullMemoryDiagnostic"
 apply = "disabled"
 reset = "enabled"
 
@@ -991,13 +1031,6 @@ reset = "enabled"
 
 [[tweak.action]]
 type = "task"
-path = '\Microsoft\Windows\Power Efficiency Diagnostics\'
-name = "AnalyzeSystem"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
 path = '\Microsoft\Windows\Windows Error Reporting\'
 name = "QueueReporting"
 apply = "disabled"
@@ -1005,72 +1038,38 @@ reset = "enabled"
 
 [[tweak.action]]
 type = "task"
-path = '\Microsoft\Windows\Feedback\'
+path = '\Microsoft\Windows\ErrorDetails\'
+name = "EnableErrorDetailsUpdate"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\Feedback\Siuf\'
 name = "DmClient"
 apply = "disabled"
 reset = "enabled"
 
 [[tweak.action]]
 type = "task"
-path = '\Microsoft\Windows\Feedback\'
+path = '\Microsoft\Windows\Feedback\Siuf\'
 name = "DmClientOnScenarioDownload"
 apply = "disabled"
 reset = "enabled"
 
 [[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Shell\'
-name = "FamilySafetyMonitor"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Shell\'
-name = "FamilySafetyRefreshTask"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Office\'
-name = "OfficeTelemetryAgentFallBack2019"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Office\'
-name = "OfficeTelemetryAgentLogOn2019"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Office\'
-name = "OfficeTelemetryAgentTask"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Office\'
-name = "Office 15 Subscription Heartbeat"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\AppxDeploymentClient\'
-name = "UCPD velocity"
-apply = "disabled"
-reset = "enabled"
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Ubpm'
+name = "CriticalMaintenance_UsageDataReporting"
+regtype = "sz"
+apply = { delete = true }
+reset = 'NT Task\Microsoft\Windows\Flighting\FeatureConfig\UsageDataReporting'
 
 [[tweak]]
 id = "ifeo-telemetry-block"
-name = "Performance: IFEO block telemetry binaries (taskkill)"
+name = "Background: telemetry and promo binaries blocked"
 group = "Background telemetry"
-desc = "Makes the background programs that collect app compatibility and device inventory data, and that install promotional Microsoft apps, exit as soon as they start. Compatibility fixes that depend on that data and some promoted app installs stop happening."
+desc = "Makes the background programs that collect app-compatibility and device-inventory data, and that download promotional Microsoft apps, exit as soon as they start. Compatibility data collection and those promotional installs stop happening."
 preset = "min"
 
 [[tweak.action]]
@@ -1131,9 +1130,9 @@ reset = { delete = true }
 
 [[tweak]]
 id = "wpbt"
-name = "Telemetry: WPBT firmware payload execution off"
+name = "Background: firmware (WPBT) payload execution off"
 group = "Background telemetry"
-desc = "Stops Windows running firmware-supplied programs that the motherboard injects at every boot. That mechanism is used by vendor recovery and anti-theft tools, which then stop working, and is also abused to reinstall unwanted software."
+desc = "Stops Windows running firmware-supplied programs that the motherboard injects at every boot. Vendor recovery and anti-theft tools that rely on that mechanism stop working, and so does firmware that quietly reinstalls software."
 needs = "reboot"
 preset = "min"
 

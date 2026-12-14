@@ -1,10 +1,10 @@
-meta = { id = "services", title = "Background services", description = "Xbox, demo, media and wallet services off, print spooler and SSDP off in max, legacy network services manual, Remote Assistance off" }
+meta = { id = "services", title = "Background services", description = "Optional service shutdowns grouped by what they cost: consumer bloat, background services that run by default, legacy network helpers, incoming remote help, and low-value vendor maintenance tasks" }
 
 [[tweak]]
 id = "svc-xblauthmanager"
-name = "Advanced: XblAuthManager service disabled"
+name = "Xbox Live sign-in service off"
 group = "Bloat services"
-desc = "Disables Xbox Live sign-in, so the Xbox app, Game Pass and any game that signs in with a Microsoft/Xbox account stop working. Microsoft Store games using Xbox services are affected too."
+desc = "Stops the Xbox Live sign-in service, so the Xbox app, Game Pass and games that sign in with a Microsoft or Xbox account cannot start. Store games that use Xbox services are affected too."
 needs = "reboot"
 preset = "std"
 
@@ -16,9 +16,9 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-xblgamesave"
-name = "Advanced: XblGameSave service disabled"
+name = "Xbox cloud saves off"
 group = "Bloat services"
-desc = "Disables Xbox cloud saves, so game progress stops syncing between this PC and other PCs or consoles. Saves already on this PC stay where they are."
+desc = "Stops Xbox cloud saves, so game progress no longer syncs between this PC and other PCs or consoles. Saves already stored on this PC are kept."
 needs = "reboot"
 preset = "std"
 
@@ -30,9 +30,9 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-xboxnetapisvc"
-name = "Advanced: XboxNetApiSvc service disabled"
+name = "Xbox Live networking off"
 group = "Bloat services"
-desc = "Disables the Xbox Live networking service used for multiplayer, matchmaking and friends in Xbox and Game Pass titles. Games that use only their own online services keep working."
+desc = "Stops the Xbox Live networking service used for multiplayer, matchmaking and friends lists in Xbox and Game Pass titles. Games that use only their own online services keep working."
 needs = "reboot"
 preset = "std"
 
@@ -44,9 +44,9 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-retaildemo"
-name = "Advanced: RetailDemo service disabled"
+name = "Retail demo service off"
 group = "Bloat services"
-desc = "Disables the Retail Demo service, which powers the in-store demonstration mode that wipes itself on exit. Home and work PCs never use it, so nothing changes."
+desc = "Turns off the in-store demonstration mode that resets the PC when a shopper walks away. Home and work PCs never use it, so nothing changes."
 needs = "reboot"
 preset = "std"
 
@@ -58,9 +58,9 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-wmpnetworksvc"
-name = "Advanced: WMPNetworkSvc service disabled"
+name = "Media Player network sharing off"
 group = "Bloat services"
-desc = "Disables Windows Media Player Network Sharing, so this PC stops publishing its music and video library to other devices on the network. Local playback is unaffected."
+desc = "Stops Windows Media Player media sharing, so this PC no longer publishes its music and video library to TVs and other devices on the network. Local playback is unchanged."
 needs = "reboot"
 preset = "std"
 
@@ -72,9 +72,9 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-walletservice"
-name = "Advanced: WalletService service disabled"
+name = "Wallet service off"
 group = "Bloat services"
-desc = "Disables the Wallet service that holds saved payment and loyalty cards for the old Microsoft Wallet. Wallet is no longer part of current Windows, so expect no visible change."
+desc = "Stops the old Microsoft Wallet service that held saved payment and loyalty cards. Wallet is no longer part of Windows, so expect no visible change."
 needs = "reboot"
 preset = "std"
 
@@ -86,9 +86,9 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-semgrsvc"
-name = "Advanced: SEMgrSvc service disabled"
+name = "Secure element and tap-to-pay off"
 group = "Bloat services"
-desc = "Disables the secure-element and NFC payments service, so tapping a card or phone to pay in a store, or using a security key that relies on the secure element, stops working. Wallet features tied to it stop too."
+desc = "Stops the secure-element service behind tap-to-pay, so paying by tapping the PC or using a security key that needs the secure element stops working."
 needs = "reboot"
 preset = "std"
 
@@ -100,9 +100,9 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-phonesvc"
-name = "Advanced: PhoneSvc service disabled"
+name = "Phone link service off"
 group = "Bloat services"
-desc = "Disables the Phone Service behind Phone Link, so your phone no longer pairs with this PC for calls, texts and notifications. Cellular modems and some VoIP integrations also rely on it."
+desc = "Stops the phone service behind Phone Link, so your phone no longer pairs with this PC for calls, texts and notifications. Cellular modems and some voice apps need it too."
 needs = "reboot"
 preset = "std"
 
@@ -113,10 +113,38 @@ apply = "disabled"
 reset = "manual"
 
 [[tweak]]
+id = "svc-wisvc"
+name = "Windows Insider service off"
+group = "Bloat services"
+desc = "Stops the Windows Insider service, so the PC can no longer enroll in or receive Insider Preview builds. Normal Windows updates are unaffected."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "service"
+name = "wisvc"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-mapsbroker"
+name = "Offline map data service off"
+group = "Bloat services"
+desc = "Stops the map data service, so the Maps app cannot download or update offline maps. Apps that only show maps from the internet are unaffected."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "service"
+name = "MapsBroker"
+apply = "disabled"
+reset = "delayed"
+
+[[tweak]]
 id = "spooler-disable"
-name = "Spooler: print service disabled"
+name = "Print Spooler off"
 group = "Running by default"
-desc = "Disables the Print Spooler, so nothing prints, including PDF printers, and installed printers vanish until the service is turned back on. Also removes the component that printer-worm attacks such as PrintNightmare abuse."
+desc = "Disables the Print Spooler, so nothing prints, including PDF printers, and installed printers disappear until it is turned back on. Also removes the component abused by printer-worm attacks such as PrintNightmare."
 needs = "reboot"
 preset = "max"
 
@@ -128,9 +156,9 @@ reset = "auto"
 
 [[tweak]]
 id = "svc-ssdpsrv"
-name = "Advanced: SSDPSRV service disabled"
+name = "SSDP discovery off"
 group = "Running by default"
-desc = "Disables SSDP discovery, so Windows stops finding UPnP devices and media servers on the local network, such as smart TVs, NAS drives and routers. Connecting to them by address still works."
+desc = "Stops SSDP discovery, so Windows stops finding UPnP devices and media servers on the local network, such as smart TVs, NAS drives and routers. Connecting to them by address still works."
 needs = "reboot"
 preset = "max"
 
@@ -141,10 +169,52 @@ apply = "disabled"
 reset = "manual"
 
 [[tweak]]
+id = "svc-pcasvc"
+name = "Program Compatibility Assistant off"
+group = "Running by default"
+desc = "Disables the Program Compatibility Assistant, which watches for programs that failed or need older-Windows settings and then shows fix-it prompts. Compatibility settings you apply by hand still work."
+needs = "reboot"
+preset = "max"
+
+[[tweak.action]]
+type = "service"
+name = "PcaSvc"
+apply = "disabled"
+reset = "delayed"
+
+[[tweak]]
+id = "svc-trkwks"
+name = "Shortcut tracking off"
+group = "Running by default"
+desc = "Stops the Distributed Link Tracking service that repairs shortcuts when the file they point to is moved or renamed on this PC. Shortcuts to files moved on another PC stop resolving."
+needs = "reboot"
+preset = "max"
+
+[[tweak.action]]
+type = "service"
+name = "TrkWks"
+apply = "disabled"
+reset = "auto"
+
+[[tweak]]
+id = "svc-storsvc"
+name = "Storage service on demand"
+group = "Running by default"
+desc = "Makes the Storage Service start on demand instead of automatically, so Storage settings and Storage Sense open a moment later the first time. Nothing else changes."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "service"
+name = "StorSvc"
+apply = "manual"
+reset = "delayed"
+
+[[tweak]]
 id = "svc-upnphost"
-name = "Advanced: upnphost service disabled"
+name = "UPnP media server off"
 group = "Network & legacy"
-desc = "Disables the UPnP device host, so this PC can no longer stream or serve media to other devices as a DLNA/UPnP server and Play To stops working. Playing media from elsewhere on the network is also affected."
+desc = "Stops the UPnP device host, so this PC can no longer serve or stream media to other devices as a DLNA server and Play To stops working. Playing media hosted elsewhere is also affected."
 needs = "reboot"
 preset = "manual"
 
@@ -156,9 +226,9 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-lltdsvc"
-name = "Advanced: lltdsvc service disabled"
+name = "Network map off"
 group = "Network & legacy"
-desc = "Disables Link-Layer Topology Discovery, so the Network map and the device list in File Explorer can no longer draw what is plugged into the network. Opening shares by name or address still works."
+desc = "Stops Link-Layer Topology Discovery, so the Network map and the device list in File Explorer can no longer show what is connected to the network. Opening shares by name or address still works."
 needs = "reboot"
 preset = "manual"
 
@@ -170,9 +240,9 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-tapisrv"
-name = "Advanced: TapiSrv service disabled"
+name = "Telephony service off"
 group = "Network & legacy"
-desc = "Disables the Telephony service, so older programs that place calls or send faxes over a modem or phone line stop working. Internet access and normal voice apps are unaffected."
+desc = "Stops the Telephony service, so older programs that place calls or send faxes over a modem or phone line stop working. Internet access and normal voice apps are unaffected."
 needs = "reboot"
 preset = "manual"
 
@@ -184,9 +254,9 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-icssvc"
-name = "Advanced: icssvc service disabled"
+name = "Mobile hotspot service off"
 group = "Network & legacy"
-desc = "Disables Internet Connection Sharing, so Mobile hotspot and sharing this PC's connection with other devices stop working. Normal Wi-Fi and Ethernet use is unaffected."
+desc = "Stops the Mobile Hotspot service, so the Wi-Fi hotspot that shares this PC's connection with phones and tablets can no longer be switched on."
 needs = "reboot"
 preset = "manual"
 
@@ -198,10 +268,11 @@ reset = "manual"
 
 [[tweak]]
 id = "svc-pnrpsvc"
-name = "Advanced: PnrpSvc service disabled"
+name = "Peer Name Resolution off"
 group = "Network & legacy"
-desc = "Disables Peer Name Resolution Protocol, which lets peer-to-peer apps find other PCs by name over the local network. Homegroups are gone, so few programs still depend on it."
+desc = "Stops Peer Name Resolution Protocol, which older peer-to-peer apps use to find other PCs by name on the local network. Windows 10 only; Windows 11 no longer ships the service."
 needs = "reboot"
+os = "10"
 preset = "manual"
 
 [[tweak.action]]
@@ -211,10 +282,52 @@ apply = "disabled"
 reset = "manual"
 
 [[tweak]]
+id = "svc-sharedaccess"
+name = "Internet Connection Sharing off"
+group = "Network & legacy"
+desc = "Stops Internet Connection Sharing, so this PC can no longer act as a router for other devices on a small network. Normal Wi-Fi and Ethernet use is unaffected."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "service"
+name = "SharedAccess"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-cscservice"
+name = "Offline Files off"
+group = "Network & legacy"
+desc = "Stops the Offline Files service, so network folders are no longer cached for use without a connection and their sync stops. Normal access to network shares is unchanged."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "service"
+name = "CscService"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-lfsvc"
+name = "Location service off"
+group = "Network & legacy"
+desc = "Stops the location service, so apps can no longer get this PC's position and features such as Find my device and automatic time zone stop working."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "service"
+name = "lfsvc"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
 id = "remote-assistance-off"
-name = "Remote Assistance: incoming help requests off"
+name = "Incoming Remote Assistance off"
 group = "Remote access"
-desc = "Refuses incoming Windows Remote Assistance invitations, so nobody can connect to view or control this PC through a help invitation you accept. Remote Desktop and third-party remote tools are unaffected."
+desc = "Refuses incoming Windows Remote Assistance invitations, so nobody can connect to watch or control this PC through a help invitation you accept. Remote Desktop and third-party remote tools are unaffected."
 preset = "std"
 
 [[tweak.action]]
@@ -232,3 +345,59 @@ name = "fAllowFullControl"
 regtype = "dword"
 apply = 0
 reset = 1
+
+[[tweak]]
+id = "tasks-vendor-maintenance"
+name = "Vendor maintenance tasks off"
+group = "Scheduled tasks"
+desc = "Turns off the scheduled tasks behind offline map updates, family safety reports, Office actions, startup app logging and the backup migration helper. Feature updates bring them back, so re-apply afterwards."
+preset = "std"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\Maps\'
+name = "MapsUpdateTask"
+apply = "disabled"
+reset = "disabled"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\Shell\'
+name = "FamilySafetyMonitor"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Office\'
+name = "Office Actions Server"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\Application Experience\'
+name = "MareBackup"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\Application Experience\'
+name = "StartupAppTask"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak]]
+id = "tasks-power-diagnostics"
+name = "Energy trace task off"
+group = "Scheduled tasks"
+desc = "Turns off the scheduled energy trace that feeds the battery and power efficiency reports. The PC runs exactly the same; only that diagnostic data stops being collected."
+preset = "max"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\Power Efficiency Diagnostics\'
+name = "AnalyzeSystem"
+apply = "disabled"
+reset = "enabled"

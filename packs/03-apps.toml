@@ -1,10 +1,10 @@
-meta = { id = "apps", title = "Edge, OneDrive & Store apps", description = "Edge telemetry and updater off, Edge, OneDrive and consumer Store apps removed, legacy fallbacks kept" }
+meta = { id = "apps", title = "Edge, OneDrive & Store apps", description = "Microsoft Edge policies, Edge update shutdown and removal, OneDrive sync controls and removal, Teams, Outlook, the Store app set, legacy fallbacks for removed inbox apps, Widgets and Internet Explorer." }
 
 [[tweak]]
 id = "edge-browser-policy"
-name = "Edge: first-run, telemetry, shopping, rewards off"
+name = "Edge: first-run, shopping and rewards prompts off"
 group = "Edge settings"
-desc = "Turns off Edge's first-run wizard and default-browser prompt, diagnostics and personalisation reporting, Rewards, the shopping assistant, feedback and the Bing search that replaces error pages. Do Not Track is always sent and Collections is off; browsing and updates are unaffected."
+desc = "Stops Edge's first-run wizard and default-browser prompt, its usage and personalisation reporting, Microsoft Rewards, the shopping assistant, feedback requests and the Bing error-page replacement. Do Not Track is always sent and Collections is off. Browsing and updates are unaffected."
 preset = "min"
 
 [[tweak.action]]
@@ -88,60 +88,82 @@ apply = 0
 reset = { delete = true }
 
 [[tweak]]
-id = "edge-update-policy"
-name = "Edge: block update/redeploy via EdgeUpdate keys"
-group = "Edge updates & removal"
-desc = "Stops Microsoft Edge Update from installing or updating Edge and from creating its desktop shortcut. Edge stops getting security fixes while this is on, so it should not be used for browsing until this is undone."
-needs = "reboot"
-preset = "std"
+id = "edge-debloat-extras"
+name = "Edge: new tab content and promo banners off"
+group = "Edge settings"
+desc = "Empties Edge's new tab page of Microsoft's feed and promoted sites and turns off recommendation nudges, the Acrobat subscription button, wallet donation prompts, promotional tabs and the default-browser nag on first launch. The new tab keeps your own shortcuts."
+preset = "min"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\EdgeUpdate'
-name = "UpdateDefault"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "NewTabPageContentEnabled"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\EdgeUpdate'
-name = "DoNotUpdateToEdgeWithChromium"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "NewTabPageHideDefaultTopSites"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate'
-name = "UpdateDefault"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "ShowRecommendationsEnabled"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate'
-name = "DoNotUpdateToEdgeWithChromium"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate'
-name = "UpdateDefault"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "SpotlightExperiencesAndRecommendationsEnabled"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate'
-name = "DoNotUpdateToEdgeWithChromium"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "DefaultBrowserSettingEnabled"
 regtype = "dword"
-apply = 1
+apply = 0
 reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "ShowAcrobatSubscriptionButton"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "WalletDonationEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "PromotionalTabsEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "edge-desktop-shortcut"
+name = "Edge: no desktop shortcut on install or update"
+group = "Edge settings"
+desc = "Stops Edge from placing a shortcut on the desktop when Edge Update installs or updates the browser. Shortcuts that are already on the desktop stay where they are."
+preset = "min"
 
 [[tweak.action]]
 type = "registry"
@@ -152,10 +174,42 @@ apply = 0
 reset = { delete = true }
 
 [[tweak]]
-id = "edge-updater-services"
-name = "Edge: disable updater services"
+id = "edge-update-policy"
+name = "Edge: Edge Update installs and updates blocked"
 group = "Edge updates & removal"
-desc = "Disables the three Edge update services, so Edge and its separate updater stop updating themselves in the background. Edge keeps working but stays on its current version and misses security fixes until you update it by hand."
+desc = "Stops Edge Update from installing or updating Microsoft Edge, so the browser stays at the version on disk and stops receiving security fixes. The installed Edge keeps working. The separate WebView2 runtime has its own update settings and is not affected."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate'
+name = "UpdateDefault"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate'
+name = "Install{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate'
+name = "Update{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "edge-updater-services"
+name = "Edge: update services disabled"
+group = "Edge updates & removal"
+desc = "Disables the three background services Edge installs to keep the browser and its updater current, so nothing checks for Edge updates. Edge keeps working; updates have to be installed by hand after re-enabling them."
 needs = "reboot"
 preset = "std"
 
@@ -163,11 +217,11 @@ preset = "std"
 type = "service"
 name = "edgeupdate"
 apply = "disabled"
-reset = "auto"
+reset = "delayed"
 
 [[tweak.action]]
 type = "service"
-name = "edgeupdatemsvc"
+name = "edgeupdatem"
 apply = "disabled"
 reset = "manual"
 
@@ -179,39 +233,43 @@ reset = "manual"
 
 [[tweak]]
 id = "edge-updater-tasks"
-name = "Edge: disable EdgeUpdate scheduled tasks"
+name = "Edge: update scheduled tasks disabled"
 group = "Edge updates & removal"
-desc = "Turns off the scheduled tasks that check for and install Microsoft Edge updates, so Edge stops updating on its own. Security fixes for Edge are missed until it is updated another way."
+desc = "Disables the scheduled tasks Edge Update creates at boot to check for new Edge versions. The tasks stay in Task Scheduler, so resetting re-enables them instead of recreating them."
 preset = "std"
 
 [[tweak.action]]
 type = "command"
 apply = '''
-Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -like '*EdgeUpdate*' } | ForEach-Object {
-  try { Disable-ScheduledTask -InputObject $_ -ErrorAction Stop | Out-Null } catch { }
+$ErrorActionPreference = 'Continue'
+$tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'MicrosoftEdgeUpdateTaskMachine*' })
+$failed = 0
+foreach ($task in $tasks) {
+  try { Disable-ScheduledTask -InputObject $task -ErrorAction Stop | Out-Null } catch { $failed = $failed + 1 }
 }
+if ($failed -gt 0) { Write-Host "$failed Edge update tasks could not be disabled"; exit 1 }
 exit 0
 '''
 reset = '''
-Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -like '*EdgeUpdate*' } | ForEach-Object {
-  try { Enable-ScheduledTask -InputObject $_ -ErrorAction Stop | Out-Null } catch { }
+$ErrorActionPreference = 'Continue'
+$tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'MicrosoftEdgeUpdateTaskMachine*' })
+foreach ($task in $tasks) {
+  try { Enable-ScheduledTask -InputObject $task -ErrorAction Stop | Out-Null } catch { }
 }
 exit 0
 '''
 check = '''
-$tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -like '*EdgeUpdate*' })
-if ($tasks.Count -eq 0) { exit 1 }
-$enabled = @($tasks | Where-Object { $_.State -ne 'Disabled' })
-if ($enabled.Count -eq 0) { exit 0 }
-if ($enabled.Count -eq $tasks.Count) { exit 1 }
-exit 2
+$tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'MicrosoftEdgeUpdateTaskMachine*' })
+if ($tasks.Count -eq 0) { exit 0 }
+if (@($tasks | Where-Object { $_.State -ne 'Disabled' }).Count -eq 0) { exit 0 }
+exit 1
 '''
 
 [[tweak]]
 id = "edge-uninstall"
-name = "Edge: forced uninstall + leftover cleanup"
+name = "Edge: forced uninstall"
 group = "Edge updates & removal"
-desc = "Force-uninstalls Microsoft Edge, deletes its program folders and deletes the Edge profile with its history, favourites and saved passwords. WebView2 stays, so apps that embed it keep working; getting Edge back means downloading it again. Cannot be undone."
+desc = "Force-uninstalls Microsoft Edge, its shortcuts and its startup entries but keeps your profile, bookmarks and passwords. WebView2 and the apps that embed it keep working; PWAs and widgets hosted by the Edge browser stop working. Getting Edge back means downloading it again. Cannot be undone."
 preset = "std"
 oneway = true
 
@@ -219,56 +277,62 @@ oneway = true
 type = "command"
 apply = '''
 $ErrorActionPreference = 'Continue'
-foreach ($n in 'msedge','MicrosoftEdge','MicrosoftEdgeCP','MicrosoftEdgeSH','MicrosoftEdgeUpdate') {
-  Get-Process -Name $n -ErrorAction SilentlyContinue | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction Stop } catch { } }
+$key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge'
+$uninstall = $null
+if (Test-Path -LiteralPath $key) {
+  $uninstall = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).UninstallString
 }
-$dirs = @(
-  "${env:ProgramFiles(x86)}\Microsoft\Edge",
-  "${env:ProgramFiles(x86)}\Microsoft\EdgeUpdate",
-  "${env:ProgramFiles(x86)}\Microsoft\EdgeCore",
-  "$env:ProgramFiles\Microsoft\Edge",
-  "$env:ProgramFiles\Microsoft\EdgeUpdate",
-  "$env:LOCALAPPDATA\Microsoft\Edge",
-  "$env:LOCALAPPDATA\Microsoft\EdgeUpdate"
-) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
-$setup = $null
-foreach ($d in $dirs) {
-  $hit = Get-ChildItem -Path (Join-Path $d 'Application\*\Installer\setup.exe') -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
-  if ($hit) { $setup = $hit.FullName }
+if (-not $uninstall) {
+  $setup = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\*\Installer\setup.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+  if ($setup) { $uninstall = '"' + $setup.FullName + '" --uninstall --system-level' }
 }
-if ($setup) {
-  $stub = Join-Path $env:SystemRoot 'SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe\MicrosoftEdge.exe'
-  try { New-Item -Path $stub -ItemType File -Force -ErrorAction Stop | Out-Null } catch { }
-  Start-Process -FilePath $setup -ArgumentList '--uninstall --system-level --force-uninstall --delete-profile' -Wait -ErrorAction SilentlyContinue
+if (-not $uninstall) { Write-Host 'Microsoft Edge is not installed'; exit 3 }
+try {
+  New-Item -Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdateDev' -Force -ErrorAction Stop | Out-Null
+  New-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdateDev' -Name AllowUninstall -Value '' -PropertyType String -Force -ErrorAction Stop | Out-Null
+} catch {
+  Write-Host "cannot enable the Edge uninstaller: $($_.Exception.Message)"
+  exit 1
 }
-foreach ($n in 'msedge','MicrosoftEdge','MicrosoftEdgeCP','MicrosoftEdgeSH','MicrosoftEdgeUpdate') {
-  Get-Process -Name $n -ErrorAction SilentlyContinue | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction Stop } catch { } }
+$stub = Join-Path $env:SystemRoot 'SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe'
+New-Item -Path $stub -ItemType Directory -Force -ErrorAction SilentlyContinue | Out-Null
+New-Item -Path (Join-Path $stub 'MicrosoftEdge.exe') -ItemType File -Force -ErrorAction SilentlyContinue | Out-Null
+$code = (Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ' + $uninstall + ' --force-uninstall') -WindowStyle Hidden -Wait -PassThru).ExitCode
+if ($code -ne 0) {
+  Write-Host "the Edge uninstaller exited with code $code"
+  exit 1
 }
-foreach ($d in $dirs) {
-  try { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction Stop } catch { }
+foreach ($link in @(
+  (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk'),
+  (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\Microsoft Edge.lnk'),
+  (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Microsoft Edge.lnk'),
+  (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Tombstones\Microsoft Edge.lnk'),
+  (Join-Path $env:PUBLIC 'Desktop\Microsoft Edge.lnk'),
+  (Join-Path $env:USERPROFILE 'Desktop\Microsoft Edge.lnk')
+)) {
+  if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
 }
-Write-Host 'edge removal pass complete'
+Remove-Item -LiteralPath $stub -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($run in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run')) {
+  $props = Get-ItemProperty -Path $run -ErrorAction SilentlyContinue
+  if ($props) {
+    $props.PSObject.Properties | Where-Object { $_.Name -like 'MicrosoftEdgeAutoLaunch_*' -or $_.Name -eq 'Microsoft Edge Update' } | ForEach-Object { Remove-ItemProperty -Path $run -Name $_.Name -ErrorAction SilentlyContinue }
+  }
+}
+exit 0
 '''
 check = '''
-$dirs = @(
-  "${env:ProgramFiles(x86)}\Microsoft\Edge",
-  "${env:ProgramFiles(x86)}\Microsoft\EdgeUpdate",
-  "${env:ProgramFiles(x86)}\Microsoft\EdgeCore",
-  "$env:ProgramFiles\Microsoft\Edge",
-  "$env:ProgramFiles\Microsoft\EdgeUpdate",
-  "$env:LOCALAPPDATA\Microsoft\Edge",
-  "$env:LOCALAPPDATA\Microsoft\EdgeUpdate"
-) | Where-Object { $_ }
-$left = @($dirs | Where-Object { Test-Path -LiteralPath $_ })
-if ($left.Count -eq 0) { exit 0 }
-exit 1
+$key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge'
+$exe = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $exe)) { exit 1 }
+exit 0
 '''
 
 [[tweak]]
 id = "edge-registration"
-name = "Edge: drop app registration + Start menu client"
+name = "Edge: drop app registration"
 group = "Edge updates & removal"
-desc = "Removes Edge from the Default apps list and from the Start menu internet clients, so it no longer shows up as a browser choice. Only useful once Edge itself is uninstalled; reinstalling Edge recreates both. Cannot be undone."
+desc = "Removes Edge from the Default apps list and from the Start menu internet clients, so Windows stops offering it as a browser. Only useful once Edge itself is uninstalled, a reinstall recreates both. Cannot be undone."
 needs = "explorer"
 preset = "std"
 oneway = true
@@ -277,12 +341,12 @@ oneway = true
 type = "command"
 apply = '''
 $ra = 'HKLM:\SOFTWARE\RegisteredApplications'
-foreach ($n in 'Microsoft Edge','Microsoft Edge Dev','Microsoft Edge Beta') {
+foreach ($n in 'Microsoft Edge', 'Microsoft Edge Dev', 'Microsoft Edge Beta') {
   try { Remove-ItemProperty -LiteralPath $ra -Name $n -ErrorAction Stop | Out-Null } catch { }
 }
-foreach ($k in 'HKLM:\SOFTWARE\Clients\StartMenuInternet\Microsoft Edge','HKLM:\SOFTWARE\WOW6432Node\Clients\StartMenuInternet\Microsoft Edge') {
+foreach ($k in 'HKLM:\SOFTWARE\Clients\StartMenuInternet\Microsoft Edge', 'HKLM:\SOFTWARE\WOW6432Node\Clients\StartMenuInternet\Microsoft Edge') {
   if (Test-Path -LiteralPath $k) {
-    try { Remove-Item -LiteralPath $k -Recurse -Force -ErrorAction Stop } catch { }
+    try { Remove-Item -LiteralPath $k -Recurse -Force -ErrorAction Stop | Out-Null } catch { }
   }
 }
 exit 0
@@ -296,44 +360,176 @@ exit 1
 '''
 
 [[tweak]]
-id = "onedrive-remove"
-name = "OneDrive: uninstall client + leftovers, sync service disabled"
+id = "onedrive-block-sync"
+name = "OneDrive: file sync blocked"
 group = "OneDrive"
-desc = "Uninstalls the OneDrive client, removes its leftover program folders and turns off the OneDrive sync service. Files already on disk stay where they are but stop syncing, including Desktop, Documents and Pictures if they were redirected into OneDrive. Cannot be undone."
+desc = "Blocks the OneDrive sync engine by policy, so OneDrive cannot sign in or sync files on this PC. The app, its settings and your local OneDrive folder stay untouched and nothing is deleted."
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\OneDrive'
+name = "DisableFileSyncNGSC"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "onedrive-navpane-hide"
+name = "OneDrive: hide in Explorer navigation pane"
+group = "OneDrive"
+desc = "Hides the OneDrive entry in File Explorer's navigation pane. OneDrive keeps running and syncing, and the folder is still reachable from your user folder."
+needs = "explorer"
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Classes\CLSID\{018D5C66-4533-4307-9B53-224DE2ED1FE6}'
+name = "System.IsPinnedToNameSpaceTree"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak]]
+id = "onedrive-kfm-block"
+name = "OneDrive: folder backup prompt blocked"
+group = "OneDrive"
+desc = "Stops OneDrive from offering to move Desktop, Documents and Pictures into OneDrive, so those folders stay on the local disk and are never uploaded. OneDrive still syncs files you put in it yourself. Applies after the next sign-in."
 needs = "logoff"
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\OneDrive'
+name = "KFMBlockOptIn"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "onedrive-remove"
+name = "OneDrive: uninstall client"
+group = "OneDrive"
+desc = "Uninstalls the OneDrive client, removes its leftover folders, startup entry and environment variable and disables its sync service. It refuses to run while Desktop, Documents or Pictures are redirected into OneDrive or the OneDrive folder is not empty. Reinstall from onedrive.com. Cannot be undone."
+needs = "reboot"
 preset = "std"
 oneway = true
 
 [[tweak.action]]
 type = "command"
 apply = '''
+$ErrorActionPreference = 'Continue'
 $od = $Env:OneDrive
-$folder = [bool]$od -and (Test-Path -LiteralPath $od -PathType Container)
+if (-not $od) { $od = Join-Path $Env:UserProfile 'OneDrive' }
+$kfm = $false
+$shell = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction SilentlyContinue
+foreach ($name in 'Desktop', 'Personal', 'My Pictures') {
+  if (-not $shell) { continue }
+  $value = $shell.$name
+  if (-not $value) { continue }
+  $path = [Environment]::ExpandEnvironmentVariables($value)
+  if ($path.StartsWith($od, [StringComparison]::OrdinalIgnoreCase)) { $kfm = $true }
+}
+$policy = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive' -ErrorAction SilentlyContinue
+if ($policy -and ($policy.PSObject.Properties.Name -contains 'KFMSilentOptIn')) { $kfm = $true }
+if ($kfm) {
+  Write-Host 'OneDrive is backing up Desktop, Documents or Pictures. Turn backup off and move those folders back before removing the client.'
+  exit 1
+}
+$folder = Test-Path -LiteralPath $od -PathType Container
+if ($folder -and @(Get-ChildItem -LiteralPath $od -Force -ErrorAction SilentlyContinue).Count -gt 0) {
+  Write-Host "The OneDrive folder is not empty: $od. Move its contents out before removing the client."
+  exit 1
+}
 if ($folder) { icacls $od /deny '*S-1-5-32-544:(D,DC)' | Out-Null }
 try {
-    Start-Process -FilePath (Join-Path $Env:SystemRoot 'System32\OneDriveSetup.exe') -ArgumentList '/uninstall' -Wait -ErrorAction SilentlyContinue
-    Get-Process -Name FileCoAuth -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    foreach ($p in @((Join-Path $Env:LocalAppData 'Microsoft\OneDrive'), (Join-Path $Env:ProgramData 'Microsoft OneDrive'))) {
-        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
-    }
+  foreach ($setup in @((Join-Path $Env:SystemRoot 'SysWOW64\OneDriveSetup.exe'), (Join-Path $Env:SystemRoot 'System32\OneDriveSetup.exe'))) {
+    if (Test-Path -LiteralPath $setup) { Start-Process -FilePath $setup -ArgumentList '/uninstall' -Wait -ErrorAction SilentlyContinue }
+  }
+  Get-Process -Name FileCoAuth -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  foreach ($p in @((Join-Path $Env:LocalAppData 'Microsoft\OneDrive'), (Join-Path $Env:ProgramData 'Microsoft OneDrive'))) {
+    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+  }
 } finally {
-    if ($folder) { icacls $od /remove:d '*S-1-5-32-544' | Out-Null }
+  if ($folder) { icacls $od /remove:d '*S-1-5-32-544' | Out-Null }
 }
-Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services' | Where-Object { $_.PSChildName -like 'OneSyncSvc*' } | ForEach-Object { Set-ItemProperty -LiteralPath $_.PSPath -Name Start -Value 4 }
+Remove-ItemProperty -Path 'HKCU:\Environment' -Name OneDrive -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services' | Where-Object { $_.PSChildName -like 'OneSyncSvc*' } | ForEach-Object { Set-ItemProperty -LiteralPath $_.PSPath -Name Start -Value 4 -ErrorAction SilentlyContinue }
+if (Test-Path -LiteralPath (Join-Path $Env:LocalAppData 'Microsoft\OneDrive\OneDrive.exe')) {
+  Write-Host 'OneDrive is still installed'
+  exit 1
+}
 exit 0
 '''
 check = '''
 $exe = Join-Path $Env:LocalAppData 'Microsoft\OneDrive\OneDrive.exe'
 $leftover = Join-Path $Env:ProgramData 'Microsoft OneDrive'
-if (-not (Test-Path -LiteralPath $exe) -and -not (Test-Path -LiteralPath $leftover)) { exit 0 }
-exit 1
+if ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $leftover)) { exit 1 }
+exit 0
 '''
+
+[[tweak]]
+id = "chat-icon-hide"
+name = "Teams: hide the taskbar Chat icon"
+group = "Teams & Outlook"
+desc = "Removes the Chat icon from the taskbar and takes away the taskbar setting that brings it back, without uninstalling Teams. Teams itself keeps working, including work or school meetings; only the consumer chat entry point is gone."
+needs = "explorer"
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Chat'
+name = "ChatIcon"
+regtype = "dword"
+apply = 3
+reset = { delete = true }
+
+[[tweak]]
+id = "outlook-block-win10"
+name = "Outlook: block the new Outlook auto-install"
+group = "Teams & Outlook"
+desc = "Stops Windows 10 update orchestration from installing the new Outlook app in the background. Outlook then only arrives if you install it yourself from the Store or Microsoft 365. Windows 11 has no such block and removes the app instead."
+preset = "min"
+os = "10"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\Orchestrator\UScheduler_Oobe'
+name = "BlockedOobeUpdaters"
+regtype = "sz"
+apply = '["MS_Outlook"]'
+reset = { delete = true }
+
+[[tweak]]
+id = "appx-teams"
+name = "Appx: Teams"
+group = "Teams & Outlook"
+desc = "Removes the Microsoft Teams client that serves both the personal Chat feature and work or school meetings, plus the older consumer Teams package. Every Teams sign-in, call and meeting on this PC stops working. Install it again from teams.microsoft.com. Cannot be undone."
+needs = "logoff"
+preset = "std"
+oneway = true
+
+[[tweak.action]]
+type = "appx"
+pattern = 'MSTeams'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'MicrosoftTeams'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.Windows.Teams'
+apply = "both"
 
 [[tweak]]
 id = "appx-outlook"
 name = "Appx: new Outlook"
 group = "Teams & Outlook"
-desc = "Removes the new Outlook for Windows app. Mail configured in it is not migrated, and Outlook only comes back through the Store. Cannot be undone."
+desc = "Removes the new Outlook app that Windows 11 installs for every user and stops it being provisioned for new accounts, so Windows updates do not bring it back. Classic Outlook from Microsoft 365 is a separate program and is untouched. Reinstall from the Store. Cannot be undone."
+needs = "logoff"
 preset = "std"
 oneway = true
 
@@ -346,7 +542,7 @@ apply = "both"
 id = "appx-bing"
 name = "Appx: Bing apps"
 group = "Store apps"
-desc = "Removes the MSN apps: News, Weather, Finance, Sports, Translator, Food and Drink, Health and Fitness, Travel, Wallpaper and the Bing Search app. Several of these are already absent on newer builds. Local file search keeps working. Cannot be undone."
+desc = "Removes the MSN News and Weather apps and Bing Search, plus the retired Bing Finance, Sports, Translator, Food, Health, Travel and Wallpaper apps where they still exist. Local file search and the Start menu keep working. Cannot be undone."
 needs = "logoff"
 preset = "std"
 oneway = true
@@ -403,55 +599,16 @@ apply = "both"
 
 [[tweak]]
 id = "appx-inbox-cruft"
-name = "Appx: inbox cruft (GetHelp, Maps, Solitaire, ...)"
+name = "Appx: inbox cruft"
 group = "Store apps"
-desc = "Removes Get Help, Tips, Maps, Feedback Hub, Mail and Calendar, Solitaire, Clock, Sound Recorder, Sticky Notes, the Microsoft 365 hub app and People. Alarms and Sticky Notes stored in those apps go with them, and Get Help is the built-in support entry point. Cannot be undone."
+desc = "Removes Solitaire, Sticky Notes, the Microsoft 365 hub app, Feedback Hub, Tips, Maps, People, Mail and Calendar, and the retired 3D, Skype, Office Lens and Print 3D apps where they exist. Saved Sticky Notes and Mail accounts go with them. Cannot be undone."
+needs = "logoff"
 preset = "std"
 oneway = true
 
 [[tweak.action]]
 type = "appx"
-pattern = 'Microsoft.GetHelp'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.Getstarted'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.WindowsMaps'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.WindowsFeedbackHub'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.WindowsFeedback'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.WindowsCommunicationsApps'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
 pattern = 'Microsoft.MicrosoftSolitaireCollection'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.WindowsAlarms'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.WindowsSoundRecorder'
 apply = "both"
 
 [[tweak.action]]
@@ -466,7 +623,37 @@ apply = "both"
 
 [[tweak.action]]
 type = "appx"
+pattern = 'Microsoft.OfficePushNotificationUtility'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.WindowsFeedbackHub'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.Getstarted'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.WindowsMaps'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
 pattern = 'Microsoft.People'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'microsoft.windowscommunicationsapps'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.3DBuilder'
 apply = "both"
 
 [[tweak.action]]
@@ -489,18 +676,43 @@ type = "appx"
 pattern = 'Microsoft.SkypeApp'
 apply = "both"
 
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.MixedReality.Portal'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.OneConnect'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.Messaging'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.NetworkSpeedTest'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.MicrosoftJournal'
+apply = "both"
+
 [[tweak]]
 id = "appx-productivity"
-name = "Appx: productivity bloat (Teams, Todos, Clipchamp)"
+name = "Appx: productivity bloat"
 group = "Store apps"
-desc = "Removes Power Automate, Microsoft To Do, Clipchamp, Dev Home and the Microsoft Teams client, which serves both personal chat and work or school meetings. The taskbar Chat app and any Teams sign-in on this PC go with it. Cannot be undone."
+desc = "Removes Clipchamp, Microsoft To Do, Power Automate Desktop and Dev Home. Task lists, recorded flows and the dev-machine dashboard in those apps are gone with them. All four can be installed again from the Store. Cannot be undone."
 needs = "logoff"
 preset = "std"
 oneway = true
 
 [[tweak.action]]
 type = "appx"
-pattern = 'Microsoft.PowerAutomateDesktop'
+pattern = 'Clipchamp.Clipchamp'
 apply = "both"
 
 [[tweak.action]]
@@ -510,29 +722,19 @@ apply = "both"
 
 [[tweak.action]]
 type = "appx"
-pattern = 'Microsoft.MicrosoftTeams'
+pattern = 'Microsoft.PowerAutomateDesktop'
 apply = "both"
 
 [[tweak.action]]
 type = "appx"
-pattern = 'MicrosoftTeams'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Clipchamp.Clipchamp'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.WindowsDevHome'
+pattern = 'Microsoft.Windows.DevHome'
 apply = "both"
 
 [[tweak]]
 id = "appx-cortana"
-name = "Appx: Cortana family"
+name = "Appx: Cortana"
 group = "Store apps"
-desc = "Removes the Cortana app and its search-related packages on Windows 10, so Cortana is gone from the Start menu and the search box. Voice and Cortana search features stop working. Cannot be undone."
+desc = "Removes the Cortana app on Windows 10, so it disappears from the Start menu and the search box. Cortana search and voice stop working while typed search still finds your files. Windows 11 no longer ships the app. Cannot be undone."
 preset = "std"
 os = "10"
 oneway = true
@@ -542,21 +744,12 @@ type = "appx"
 pattern = 'Microsoft.549981C3F5F10'
 apply = "both"
 
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.Windows.Cortana'
-apply = "both"
-
-[[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.Windows.SearchCortex'
-apply = "both"
-
 [[tweak]]
 id = "appx-phone"
-name = "Appx: Phone Link"
+name = "Appx: Phone Link and cross-device"
 group = "Store apps"
-desc = "Removes Phone Link and its cross-device package, so Android or iPhone messages, calls and photos stop appearing on this PC. Cannot be undone."
+desc = "Removes Phone Link and the CrossDevice service app that pairs your phone with the PC. Calls, messages, photos and app hand-off from the phone stop working, and the Mobile devices page in Settings loses its targets. Cannot be undone."
+needs = "logoff"
 preset = "std"
 oneway = true
 
@@ -565,22 +758,28 @@ type = "appx"
 pattern = 'Microsoft.YourPhone'
 apply = "both"
 
+[[tweak.action]]
+type = "appx"
+pattern = 'MicrosoftWindows.CrossDevice'
+apply = "both"
+
 [[tweak]]
 id = "appx-xbox-apps"
-name = "Appx: Xbox and Game Bar"
+name = "Appx: Xbox app and Game Bar"
 group = "Store apps"
-desc = "Removes the Xbox app, Game Bar overlays and the gaming speech overlay, so Game Pass sign-in, Win+G and Store game licence checks stop working. Use Steam as the game platform. Cannot be undone."
+desc = "Removes the Xbox PC app, Game Bar, its game and speech overlays and the older Xbox console app. Win+G recording, Game Bar clips and Game Pass installs through the Xbox app stop working. Games from other stores still run. Cannot be undone."
+needs = "logoff"
 preset = "std"
 oneway = true
 
 [[tweak.action]]
 type = "appx"
-pattern = 'Microsoft.XboxApp'
+pattern = 'Microsoft.GamingApp'
 apply = "both"
 
 [[tweak.action]]
 type = "appx"
-pattern = 'Microsoft.XboxGameOverlay'
+pattern = 'Microsoft.XboxApp'
 apply = "both"
 
 [[tweak.action]]
@@ -590,37 +789,71 @@ apply = "both"
 
 [[tweak.action]]
 type = "appx"
-pattern = 'Microsoft.XboxSpeechToTextOverlay'
+pattern = 'Microsoft.XboxGameOverlay'
 apply = "both"
 
 [[tweak.action]]
 type = "appx"
-pattern = 'Microsoft.GamingApp'
+pattern = 'Microsoft.XboxSpeechToTextOverlay'
 apply = "both"
 
 [[tweak]]
 id = "appx-widgets"
-name = "Appx: Widgets and Start web content"
+name = "Appx: Widgets"
 group = "Store apps"
-desc = "Removes the Web Experience and Start experiences packages that feed Widgets and Start menu web recommendations. The taskbar Widgets button and promoted Store apps stop working. Cannot be undone."
+desc = "Closes the Widgets processes and removes the Widgets host, its platform runtime and the Start experiences package that feeds it. The taskbar Widgets button and the lock-screen weather and news cards stop working. Cannot be undone."
+needs = "reboot"
 preset = "std"
 oneway = true
 
 [[tweak.action]]
-type = "appx"
-pattern = 'Microsoft.Windows.StartExperiencesApp'
-apply = "both"
+type = "command"
+apply = '''
+$ErrorActionPreference = 'Continue'
+Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*Widget*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+exit 0
+'''
+check = '''
+$host = @(Get-AppxPackage -Name 'MicrosoftWindows.Client.WebExperience' -ErrorAction SilentlyContinue)
+$left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*Widget*' })
+if ($host.Count -eq 0 -or $left.Count -eq 0) { exit 0 }
+exit 1
+'''
 
 [[tweak.action]]
 type = "appx"
 pattern = 'MicrosoftWindows.Client.WebExperience'
 apply = "both"
 
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.WidgetsPlatformRuntime'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.StartExperiencesApp'
+apply = "both"
+
+[[tweak]]
+id = "appx-gethelp"
+name = "Appx: Get Help"
+group = "Store apps"
+desc = "Removes Get Help, the built-in support app that opens a chat with Microsoft support and runs some guided troubleshooters. Settings links that rely on it stop working. It can be installed again from the Store. Cannot be undone."
+preset = "std"
+oneway = true
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.GetHelp'
+apply = "both"
+
 [[tweak]]
 id = "appx-xbox-identity"
 name = "Appx: Xbox identity and TCUI"
 group = "Store apps"
-desc = "Removes the Xbox sign-in broker and the Xbox TCUI package, so anything that signs in through an Xbox account stops working, including Store game licence checks and Game Pass. Cannot be undone."
+desc = "Removes the Xbox identity provider and the Xbox user-interface broker. Xbox and Game Pass sign-in stops working and some Store games can no longer validate their licences, including games started through Steam. Cannot be undone."
+needs = "reboot"
 preset = "max"
 oneway = true
 
@@ -629,25 +862,228 @@ type = "appx"
 pattern = 'Microsoft.XboxIdentityProvider'
 apply = "both"
 
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.Xbox.TCUI'
+apply = "both"
+
 [[tweak]]
 id = "appx-inbox-max"
-name = "Appx: inbox apps"
+name = "Appx: inbox apps (Notepad, Photos, Paint, ...)"
 group = "Store apps"
-desc = "Removes the remaining inbox apps and the media packages listed, so each one only comes back through the Store. Classic Notepad, Windows Photo Viewer and legacy Media Player cover the common file types only when the legacy fallback tweaks are applied. Cannot be undone."
+desc = "Removes Notepad, Photos, Media Player, Paint, Camera, Clock, Sound Recorder, Quick Assist, the Windows Security app and the app-compatibility helper. Add the legacy fallbacks first if text, image and media files should still open in the classic apps. Cannot be undone."
+needs = "logoff"
 preset = "max"
 oneway = true
 
 [[tweak.action]]
 type = "appx"
-pattern = 'Microsoft.ZuneVideo'
+pattern = 'Microsoft.WindowsNotepad'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.Windows.Photos'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.ZuneMusic'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.Paint'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.WindowsCamera'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.WindowsAlarms'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.WindowsSoundRecorder'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'MicrosoftCorporationII.QuickAssist'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.SecHealthUI'
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = 'Microsoft.ApplicationCompatibilityEnhancements'
 apply = "both"
 
 [[tweak]]
-id = "widgets-off"
-name = "Shell: Widgets board off (policy)"
-group = "Widgets"
-desc = "Turns the Widgets board and its news feed off, so the widgets panel no longer opens from the taskbar and weather and other widgets become unavailable."
+id = "legacy-notepad"
+name = "Notepad: classic Notepad for text files"
+group = "Legacy fallbacks"
+desc = "Makes Windows' own classic Notepad the handler for text files and makes sure the Notepad system component is installed, so .txt files open without the Store Notepad app. If Windows still asks which app to use, pick Notepad once under Open with."
+needs = "logoff"
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$ErrorActionPreference = 'Continue'
+$name = 'Microsoft.Windows.Notepad.System~~~~0.0.1.0'
+$cap = Get-WindowsCapability -Online -Name $name -ErrorAction SilentlyContinue
+if ($cap -and $cap.State -eq 'Installed') { exit 0 }
+try { Add-WindowsCapability -Online -Name $name -ErrorAction Stop | Out-Null } catch { Write-Host "cannot install classic Notepad: $($_.Exception.Message)"; exit 1 }
+exit 0
+'''
+reset = '''
+$ErrorActionPreference = 'Continue'
+$name = 'Microsoft.Windows.Notepad.System~~~~0.0.1.0'
+$cap = Get-WindowsCapability -Online -Name $name -ErrorAction SilentlyContinue
+if ($cap -and $cap.State -eq 'Installed') { exit 0 }
+try { Add-WindowsCapability -Online -Name $name -ErrorAction Stop | Out-Null } catch { exit 0 }
+exit 0
+'''
+check = '''
+$cap = Get-WindowsCapability -Online -Name 'Microsoft.Windows.Notepad.System~~~~0.0.1.0' -ErrorAction SilentlyContinue
+if ($cap -and $cap.State -eq 'Installed') { exit 0 }
+exit 1
+'''
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKLM\SOFTWARE\Classes\txtfilelegacy\shell\open\command'
+name = ""
+regtype = "expandsz"
+apply = '%SystemRoot%\system32\NOTEPAD.EXE %1'
+reset = { delete = true }
+
+[[tweak]]
+id = "legacy-photo-viewer"
+name = "Photos: Windows Photo Viewer for images"
+group = "Legacy fallbacks"
+desc = "Registers Windows Photo Viewer for bmp, gif, jpeg, jpg, png, jfif, jpe, dib and wdp files so it shows up in Open with next to the Photos app. Windows keeps the per-user default choice, so pick Windows Photo Viewer once for each type you want."
 needs = "explorer"
+preset = "max"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations'
+name = ".bmp"
+regtype = "sz"
+apply = "PhotoViewer.FileAssoc.Tiff"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations'
+name = ".dib"
+regtype = "sz"
+apply = "PhotoViewer.FileAssoc.Tiff"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations'
+name = ".gif"
+regtype = "sz"
+apply = "PhotoViewer.FileAssoc.Tiff"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations'
+name = ".jfif"
+regtype = "sz"
+apply = "PhotoViewer.FileAssoc.Tiff"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations'
+name = ".jpe"
+regtype = "sz"
+apply = "PhotoViewer.FileAssoc.Tiff"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations'
+name = ".jpeg"
+regtype = "sz"
+apply = "PhotoViewer.FileAssoc.Tiff"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations'
+name = ".jpg"
+regtype = "sz"
+apply = "PhotoViewer.FileAssoc.Tiff"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations'
+name = ".png"
+regtype = "sz"
+apply = "PhotoViewer.FileAssoc.Tiff"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations'
+name = ".wdp"
+regtype = "sz"
+apply = "PhotoViewer.FileAssoc.Tiff"
+reset = { delete = true }
+
+[[tweak]]
+id = "legacy-media-player"
+name = "Media: Windows Media Player"
+group = "Legacy fallbacks"
+desc = "Makes sure the legacy Windows Media Player component is installed, so audio and video files still have a player once the Media Player app is gone. Windows Media Player already handles most audio and video formats for every user by default."
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$ErrorActionPreference = 'Continue'
+$name = 'Media.WindowsMediaPlayer~~~~0.0.12.0'
+$cap = Get-WindowsCapability -Online -Name $name -ErrorAction SilentlyContinue
+if ($cap -and $cap.State -eq 'Installed') { exit 0 }
+try { Add-WindowsCapability -Online -Name $name -ErrorAction Stop | Out-Null } catch { Write-Host "cannot install Windows Media Player: $($_.Exception.Message)"; exit 1 }
+exit 0
+'''
+reset = '''
+$ErrorActionPreference = 'Continue'
+$name = 'Media.WindowsMediaPlayer~~~~0.0.12.0'
+$cap = Get-WindowsCapability -Online -Name $name -ErrorAction SilentlyContinue
+if ($cap -and $cap.State -eq 'Installed') { exit 0 }
+try { Add-WindowsCapability -Online -Name $name -ErrorAction Stop | Out-Null } catch { exit 0 }
+exit 0
+'''
+check = '''
+$cap = Get-WindowsCapability -Online -Name 'Media.WindowsMediaPlayer~~~~0.0.12.0' -ErrorAction SilentlyContinue
+if ($cap -and $cap.State -eq 'Installed') { exit 0 }
+exit 1
+'''
+
+[[tweak]]
+id = "widgets-off"
+name = "Widgets: board and feeds disabled"
+group = "Widgets"
+desc = "Disables the Widgets board and its news and weather feeds by policy, so the taskbar button opens nothing and no feed content loads. Hiding the button itself is a separate taskbar setting. Applies after the next sign-in."
+needs = "logoff"
 preset = "min"
 os = "11"
 
@@ -661,10 +1097,12 @@ reset = { delete = true }
 
 [[tweak]]
 id = "ie-policy-keys"
-name = "IE: first-run/migration policies, process off"
+name = "IE: first-run and migration prompts off"
 group = "Internet Explorer"
-desc = "Blocks Internet Explorer's first-run wizard and migration prompt and stops Internet Explorer launching as a standalone browser. Sites that only work in IE need Edge's IE mode instead; Windows 11 24H2 and later has no IE at all."
+desc = "Stops Internet Explorer's first-run wizard and the Edge migration prompt from appearing on Windows 10 and keeps IE from being relaunched behind your back. Internet Explorer itself still starts if you open it."
+needs = "logoff"
 preset = "min"
+os = "10"
 
 [[tweak.action]]
 type = "registry"
@@ -708,64 +1146,68 @@ reset = { delete = true }
 
 [[tweak]]
 id = "ie-feature-remove"
-name = "IE: remove Internet-Explorer-Optional-amd64 feature"
+name = "IE: remove the Internet Explorer component"
 group = "Internet Explorer"
-desc = "Removes the Internet Explorer optional feature on Windows 10, and the separate Internet Explorer 11 component on Windows 11. IE can then no longer be started, and tools that depend on the old IE engine may stop working. Cannot be undone."
+desc = "Removes the Internet Explorer optional feature on Windows 10 and the IE11 capability on Windows 11, so IE no longer starts and programs that embed the old IE engine can break. Cannot be undone."
 needs = "reboot"
 preset = "std"
 oneway = true
 
 [[tweak.action]]
 type = "command"
+os = "10"
 apply = '''
-try { Disable-WindowsOptionalFeature -Online -FeatureName 'Internet-Explorer-Optional-amd64' -Remove -NoRestart -ErrorAction Stop | Out-Null } catch { }
+$ErrorActionPreference = 'Continue'
+try { Disable-WindowsOptionalFeature -Online -FeatureName 'Internet-Explorer-Optional-amd64' -Remove -NoRestart -ErrorAction Stop | Out-Null } catch { Write-Host "cannot remove Internet Explorer: $($_.Exception.Message)"; exit 1 }
 exit 0
 '''
 check = '''
-try { $f = Get-WindowsOptionalFeature -Online -FeatureName 'Internet-Explorer-Optional-amd64' -ErrorAction Stop } catch { exit 2 }
+$f = Get-WindowsOptionalFeature -Online -FeatureName 'Internet-Explorer-Optional-amd64' -ErrorAction SilentlyContinue
+if (-not $f) { exit 0 }
 if ($f.State -eq 'Enabled') { exit 1 }
-if ($f.State -eq 'Disabled' -or $f.State -eq 'DisabledWithPayloadRemoved' -or $f.State -eq 'Absent') { exit 0 }
-exit 2
+exit 0
 '''
 
 [[tweak.action]]
 type = "command"
 os = "11"
 apply = '''
-try { Remove-WindowsCapability -Online -Name 'Browser.InternetExplorer~~~~0.0.11.0' -ErrorAction Stop | Out-Null } catch { }
+$ErrorActionPreference = 'Continue'
+try { Remove-WindowsCapability -Online -Name 'Browser.InternetExplorer~~~~0.0.11.0' -ErrorAction Stop | Out-Null } catch { Write-Host "cannot remove Internet Explorer: $($_.Exception.Message)"; exit 1 }
 exit 0
 '''
 check = '''
-try { $c = Get-WindowsCapability -Online -Name 'Browser.InternetExplorer~~~~0.0.11.0' -ErrorAction Stop } catch { exit 2 }
+$c = Get-WindowsCapability -Online -Name 'Browser.InternetExplorer~~~~0.0.11.0' -ErrorAction SilentlyContinue
+if (-not $c) { exit 0 }
 if ($c.State -eq 'Installed') { exit 1 }
-if ($c.State -eq 'NotPresent') { exit 0 }
-exit 2
+exit 0
 '''
 
 [[tweak]]
 id = "ie-shortcuts"
-name = "IE: remove Start menu client + shortcuts"
+name = "IE: remove icon and internet client"
 group = "Internet Explorer"
-desc = "Removes the Internet Explorer icon from the desktop and Start menu and unregisters it as a browser choice. The IE program itself is untouched, so it still starts from its own folder and the shortcuts can be made again. Cannot be undone."
+desc = "Removes the Internet Explorer icon from the desktop and Start menu and unregisters IE as a Start menu internet client. The IE program itself is untouched, so shortcuts can be made again. Cannot be undone."
 preset = "std"
+os = "10"
 oneway = true
 
 [[tweak.action]]
 type = "command"
 apply = '''
-foreach ($k in 'HKLM:\SOFTWARE\Clients\StartMenuInternet\IEXPLORE.EXE','HKLM:\SOFTWARE\WOW6432Node\Clients\StartMenuInternet\IEXPLORE.EXE') {
+foreach ($k in 'HKLM:\SOFTWARE\Clients\StartMenuInternet\IEXPLORE.EXE', 'HKLM:\SOFTWARE\WOW6432Node\Clients\StartMenuInternet\IEXPLORE.EXE') {
   if (Test-Path -LiteralPath $k) {
-    try { Remove-Item -LiteralPath $k -Recurse -Force -ErrorAction Stop } catch { }
+    try { Remove-Item -LiteralPath $k -Recurse -Force -ErrorAction Stop | Out-Null } catch { }
   }
 }
-foreach ($l in @(
+foreach ($link in @(
   (Join-Path $env:PUBLIC 'Desktop\Internet Explorer.lnk'),
   (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Internet Explorer.lnk'),
   (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Accessories\Internet Explorer.lnk'),
   (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Internet Explorer.lnk')
 )) {
-  if (Test-Path -LiteralPath $l) {
-    try { Remove-Item -LiteralPath $l -Force -ErrorAction Stop } catch { }
+  if (Test-Path -LiteralPath $link) {
+    try { Remove-Item -LiteralPath $link -Force -ErrorAction Stop | Out-Null } catch { }
   }
 }
 exit 0
@@ -773,13 +1215,12 @@ exit 0
 check = '''
 $k1 = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Clients\StartMenuInternet\IEXPLORE.EXE'
 $k2 = Test-Path -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Clients\StartMenuInternet\IEXPLORE.EXE'
-$paths = @(
+$links = @(
   (Join-Path $env:PUBLIC 'Desktop\Internet Explorer.lnk'),
   (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Internet Explorer.lnk'),
   (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Accessories\Internet Explorer.lnk'),
   (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Internet Explorer.lnk')
-)
-$links = @($paths | Where-Object { Test-Path -LiteralPath $_ })
-if (-not $k1 -and -not $k2 -and $links.Count -eq 0) { exit 0 }
+) | Where-Object { Test-Path -LiteralPath $_ }
+if (-not $k1 -and -not $k2 -and @($links).Count -eq 0) { exit 0 }
 exit 1
 '''

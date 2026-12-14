@@ -1,84 +1,107 @@
-meta = { id = "power", title = "Power & storage", description = "High performance plan with boost and PCIe/NIC power saving off, hibernation and fast startup, Storage Sense and cleanup tasks, System Restore off" }
+meta = { id = "power", title = "Power & storage", description = "High performance plan, processor boost, PCIe, NIC and USB power saving, sleep and hibernation, Storage Sense and reserved storage, disk cleanup actions, page file repair and System Restore. Max keeps every device and core awake; the invasive and one-shot items stay manual." }
 
 [[tweak]]
 id = "power-plan-high-performance"
-name = "Power: High performance plan active"
+name = "High performance plan active"
 group = "Power plan"
-desc = "Switches the active power plan from Balanced to High performance, which keeps the CPU clocked higher, stops parking idle cores and turns off disk and PCIe power saving. Uses more electricity and runs hotter; on a laptop it noticeably shortens battery life."
+desc = "Switches the active plan from Balanced to High performance, which keeps the CPU clocked higher, stops parking idle cores and turns off disk and PCIe power saving. Uses more power and runs hotter; a laptop loses a lot of battery life, and no throughput gain is measured."
 preset = "max"
 
 [[tweak.action]]
 type = "command"
 apply = '''
 $hp = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
-powercfg /setactive $hp 2>$null
-if (-not ("$(powercfg /getactivescheme)" -like "*$hp*")) {
-    powercfg /duplicatescheme $hp 2>$null
-    powercfg /setactive $hp 2>$null
+$name = 'winforge High performance'
+$list = @(powercfg /list 2>$null)
+if (@($list | Where-Object { $_ -match [regex]::Escape($hp) }).Count -gt 0) {
+    powercfg /setactive $hp
+    if ($LASTEXITCODE -eq 0) { exit 0 }
+    exit 1
 }
-if ("$(powercfg /getactivescheme)" -like "*$hp*") { exit 0 } else { exit 1 }
+$guid = $null
+foreach ($l in @(powercfg /duplicatescheme $hp 2>$null)) {
+    if ($l -match '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})') { $guid = $matches[1] }
+}
+if (-not $guid) { exit 1 }
+powercfg /changename $guid $name
+powercfg /setactive $guid
+if ($LASTEXITCODE -ne 0) { exit 1 }
+exit 0
 '''
-reset = 'powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e'
+reset = '''
+powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e
+$name = 'winforge High performance'
+foreach ($l in @(powercfg /list 2>$null)) {
+    if ($l -notmatch [regex]::Escape($name)) { continue }
+    if ($l -match '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})') { powercfg /delete $matches[1] }
+}
+exit 0
+'''
 check = '''
 $a = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' -Name ActivePowerScheme -ErrorAction SilentlyContinue).ActivePowerScheme
 if (-not $a) { exit 2 }
 if ($a -eq '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c') { exit 0 }
-if ($a -eq '381b4222-f694-41f0-9685-ff5bb260df2e') { exit 1 }
-exit 2
+$line = @(powercfg /list 2>$null | Where-Object { $_ -match [regex]::Escape($a) })[0]
+if ($line -and $line -match [regex]::Escape('winforge High performance')) { exit 0 }
+exit 1
 '''
 
 [[tweak]]
 id = "processor-boost"
-name = "Power: processor boost aggressive on AC"
+name = "Processor boost policy 100 percent on AC"
 group = "Power plan"
-desc = "Lets the CPU use its highest turbo boost level while plugged in instead of stepping back for power or heat reasons. Only affects short bursts of work, runs hotter and draws more power, and does nothing on battery."
+desc = "Lets the CPU boost closer to its maximum above the base clock while plugged in instead of backing off earlier for power or heat. Only affects short bursts of work, runs hotter, and battery settings are left alone."
 preset = "max"
 
 [[tweak.action]]
 type = "command"
 apply = '''
-powercfg /setacvalueindex scheme_current sub_processor PERFBOOSTMODE 2 2>$null
-powercfg /setacvalueindex scheme_current sub_processor PERFBOOSTPOL 100 2>$null
-powercfg /setactive scheme_current 2>$null
+powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 45bcc044-d885-43e2-8605-ee0ec6e96b59 100
+if ($LASTEXITCODE -ne 0) { exit 1 }
+powercfg /setactive SCHEME_CURRENT
 exit 0
 '''
 reset = '''
-$a = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes').ActivePowerScheme
-$proc = '54533251-82be-4824-96c1-47b60b740d00'
-foreach ($s in @('be337238-0d82-4146-a960-4f3749d470c7', '45bcc044-d885-43e2-8605-ee0ec6e96b59')) {
-    Remove-Item -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\$a\$proc\$s" -Recurse -Force -ErrorAction SilentlyContinue
-}
+powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 45bcc044-d885-43e2-8605-ee0ec6e96b59 60
+powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 45bcc044-d885-43e2-8605-ee0ec6e96b59 40
+powercfg /setactive SCHEME_CURRENT
 exit 0
 '''
 check = '''
-function Get-Ac([string]$set) {
-    $q = powercfg /qh SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 $set 2>$null
-    if (-not $q) { return $null }
-    $v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
-    if ($v.Count -lt 2) { return $null }
-    return [Convert]::ToInt64($v[-2].Substring(2), 16)
-}
-$bm = Get-Ac 'be337238-0d82-4146-a960-4f3749d470c7'
-$bp = Get-Ac '45bcc044-d885-43e2-8605-ee0ec6e96b59'
-if ($null -eq $bm -or $null -eq $bp) { exit 2 }
-if ($bm -eq 2 -and $bp -eq 100) { exit 0 }
-exit 1
+$q = powercfg /qh SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 45bcc044-d885-43e2-8605-ee0ec6e96b59 2>$null
+if (-not $q) { exit 2 }
+$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+if ($v.Count -lt 2) { exit 2 }
+$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
+if ($ac -eq 100) { exit 0 }
+if ($ac -eq 60) { exit 1 }
+exit 2
 '''
 
 [[tweak]]
 id = "advanced-pcie-lspm-off"
-name = "Advanced: PCIe link state power management off"
+name = "PCIe link state power management off"
 group = "Power plan"
-desc = "Stops PCIe devices such as NVMe drives and graphics cards from dropping into low-power link states, which can remove stutter and wake-up hitches on some hardware. Uses more idle power and runs hotter; most systems see no difference."
+desc = "Stops PCIe devices such as NVMe drives and graphics cards from dropping into low-power link states. Can remove stutter and wake-up hitches on some hardware; uses more idle power and runs hotter."
 preset = "max"
 
 [[tweak.action]]
 type = "command"
 os = "10"
-apply = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setactive SCHEME_CURRENT'
-reset = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 2; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 2; powercfg /setactive SCHEME_CURRENT'
+apply = '''
+powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
+reset = '''
+powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2
+powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
 check = '''
-$q = powercfg /q SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2>$null
+$q = powercfg /qh SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2>$null
 if (-not $q) { exit 2 }
 $v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
 if ($v.Count -lt 2) { exit 2 }
@@ -92,10 +115,20 @@ exit 2
 [[tweak.action]]
 type = "command"
 os = "11"
-apply = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setactive SCHEME_CURRENT'
-reset = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 1; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 2; powercfg /setactive SCHEME_CURRENT'
+apply = '''
+powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
+reset = '''
+powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 1
+powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
 check = '''
-$q = powercfg /q SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2>$null
+$q = powercfg /qh SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2>$null
 if (-not $q) { exit 2 }
 $v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
 if ($v.Count -lt 2) { exit 2 }
@@ -108,7 +141,7 @@ exit 2
 
 [[tweak]]
 id = "nic-power"
-name = "Performance: NIC power saving off (adapters never sleep)"
+name = "NIC power saving off"
 group = "Power plan"
 desc = "Stops Windows turning network adapters off to save power, which fixes some dropped connections and wake-on-LAN failures. Costs a little idle power; adapters added later are not covered unless this is applied again."
 needs = "reboot"
@@ -138,6 +171,7 @@ foreach ($a in $nics) {
     }
 }
 if ($fail -gt 0) { exit 1 }
+exit 0
 '''
 reset = '''
 $netClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
@@ -174,10 +208,170 @@ exit 2
 '''
 
 [[tweak]]
-id = "power-timeouts"
-name = "Power: AC timeouts never, DC kept sane"
+id = "usb-selective-suspend-off"
+name = "USB selective suspend off"
 group = "Power plan"
-desc = "Stops the screen, disks and PC from sleeping while it is plugged in. On battery the screen still turns off after 10 minutes and the PC sleeps after 20. The machine stays awake and warm whenever it is on AC power."
+desc = "Stops Windows suspending idle USB devices. Fixes USB audio, MIDI and dongle dropouts; uses more battery on a laptop."
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
+reset = '''
+powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 1
+powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 1
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
+check = '''
+$q = powercfg /qh SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 2>$null
+if (-not $q) { exit 2 }
+$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+if ($v.Count -lt 2) { exit 2 }
+$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
+$dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
+if ($ac -eq 0 -and $dc -eq 0) { exit 0 }
+if ($ac -eq 1 -and $dc -eq 1) { exit 1 }
+exit 2
+'''
+
+[[tweak]]
+id = "usb3-lpm-off"
+name = "USB 3 link power management off"
+group = "Power plan"
+desc = "Turns off USB 3 link power management so ports never enter their low-power states. Fixes some USB 3 hubs and enclosures that keep dropping out; runs hotter and uses more power."
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 d4e98f31-5ffe-4ce1-be31-1b38b384c009 0
+powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 d4e98f31-5ffe-4ce1-be31-1b38b384c009 0
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
+reset = '''
+powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 d4e98f31-5ffe-4ce1-be31-1b38b384c009 2
+powercfg /setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 d4e98f31-5ffe-4ce1-be31-1b38b384c009 2
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
+check = '''
+$q = powercfg /qh SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 d4e98f31-5ffe-4ce1-be31-1b38b384c009 2>$null
+if (-not $q) { exit 2 }
+$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+if ($v.Count -lt 2) { exit 2 }
+$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
+$dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
+if ($ac -eq 0 -and $dc -eq 0) { exit 0 }
+if ($ac -eq 2 -and $dc -eq 2) { exit 1 }
+exit 2
+'''
+
+[[tweak]]
+id = "core-parking-off"
+name = "Core parking off"
+group = "Power plan"
+desc = "Keeps every CPU core unparked on battery as well as on mains power, so all cores are ready the moment work arrives. Uses more battery and idle power; desktops already keep every core unparked."
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 0cc5b647-c1df-4637-891a-dec35c318583 100
+powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 0cc5b647-c1df-4637-891a-dec35c318583 100
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
+reset = '''
+powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 0cc5b647-c1df-4637-891a-dec35c318583 100
+powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 0cc5b647-c1df-4637-891a-dec35c318583 10
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
+check = '''
+$q = powercfg /qh SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 0cc5b647-c1df-4637-891a-dec35c318583 2>$null
+if (-not $q) { exit 2 }
+$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+if ($v.Count -lt 2) { exit 2 }
+$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
+$dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
+if ($ac -eq 100 -and $dc -eq 100) { exit 0 }
+if ($ac -eq 100 -and $dc -eq 10) { exit 1 }
+exit 2
+'''
+
+[[tweak]]
+id = "epp-performance"
+name = "Energy performance preference: performance"
+group = "Power plan"
+desc = "Biases the CPU energy-to-performance preference toward performance while plugged in. Moves the boost ramp and costs power; only CPUs with hardware power management react to it, and many desktop chips ignore it."
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+os = "10"
+apply = '''
+powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 0
+powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 50
+powercfg /setactive SCHEME_CURRENT
+if ($LASTEXITCODE -ne 0) { exit 1 }
+exit 0
+'''
+reset = '''
+powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 33
+powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 50
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
+check = '''
+$q = powercfg /qh SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 2>$null
+if (-not $q) { exit 2 }
+$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+if ($v.Count -lt 2) { exit 2 }
+$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
+$dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
+if ($ac -eq 0 -and $dc -eq 50) { exit 0 }
+if ($ac -eq 33 -and $dc -eq 50) { exit 1 }
+exit 2
+'''
+
+[[tweak.action]]
+type = "command"
+os = "11"
+apply = '''
+powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 0
+powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 50
+powercfg /setactive SCHEME_CURRENT
+if ($LASTEXITCODE -ne 0) { exit 1 }
+exit 0
+'''
+reset = '''
+powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 0
+powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 50
+powercfg /setactive SCHEME_CURRENT
+exit 0
+'''
+check = '''
+$q = powercfg /qh SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 2>$null
+if (-not $q) { exit 2 }
+$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+if ($v.Count -lt 2) { exit 2 }
+$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
+if ($ac -eq 0) { exit 0 }
+exit 1
+'''
+
+[[tweak]]
+id = "power-timeouts"
+name = "Timeouts: never on AC, sane on battery"
+group = "Power plan"
+desc = "Stops the screen, disks and PC from sleeping or hibernating while plugged in; on battery the screen still turns off after 10 minutes and the PC sleeps after 20. The machine stays awake and warm whenever it has power."
 preset = "manual"
 
 [[tweak.action]]
@@ -192,6 +386,7 @@ powercfg /change standby-timeout-ac 0
 powercfg /change standby-timeout-dc 20
 powercfg /change hibernate-timeout-ac 0
 powercfg /change hibernate-timeout-dc 0
+exit 0
 '''
 reset = '''
 powercfg /change monitor-timeout-ac 10
@@ -202,10 +397,11 @@ powercfg /change standby-timeout-ac 30
 powercfg /change standby-timeout-dc 15
 powercfg /change hibernate-timeout-ac 0
 powercfg /change hibernate-timeout-dc 0
+exit 0
 '''
 check = '''
 function Get-Idx([string]$sub, [string]$set) {
-    $q = powercfg /q SCHEME_CURRENT $sub $set 2>$null
+    $q = powercfg /qh SCHEME_CURRENT $sub $set 2>$null
     if (-not $q) { return $null }
     $v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
     if ($v.Count -lt 2) { return $null }
@@ -216,7 +412,7 @@ $disk = Get-Idx '0012ee47-9041-4b5d-9b77-535fba8b1442' '6738e2c4-e8a5-4a42-b16a-
 $standby = Get-Idx '238c9fa8-0aad-41ed-83f4-97be242c8f20' '29f6c1db-86da-48c5-9fdb-f2b67b1f44da'
 if ($null -eq $video -or $null -eq $disk -or $null -eq $standby) { exit 2 }
 $applied = @(@(0, 600), @(0, 1200), @(0, 1200))
-$default = @(@(600, 300), @(1200, 600), @(1200, 900))
+$default = @(@(600, 300), @(1200, 600), @(1800, 900))
 $actual = @($video, $disk, $standby)
 $okA = 0
 $okD = 0
@@ -241,6 +437,7 @@ powercfg /change standby-timeout-ac 0
 powercfg /change standby-timeout-dc 20
 powercfg /change hibernate-timeout-ac 0
 powercfg /change hibernate-timeout-dc 0
+exit 0
 '''
 reset = '''
 powercfg /change monitor-timeout-ac 5
@@ -251,10 +448,11 @@ powercfg /change standby-timeout-ac 15
 powercfg /change standby-timeout-dc 10
 powercfg /change hibernate-timeout-ac 0
 powercfg /change hibernate-timeout-dc 0
+exit 0
 '''
 check = '''
 function Get-Idx([string]$sub, [string]$set) {
-    $q = powercfg /q SCHEME_CURRENT $sub $set 2>$null
+    $q = powercfg /qh SCHEME_CURRENT $sub $set 2>$null
     if (-not $q) { return $null }
     $v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
     if ($v.Count -lt 2) { return $null }
@@ -280,9 +478,9 @@ exit 2
 
 [[tweak]]
 id = "power-unhide-advanced"
-name = "Power: show hidden advanced power settings (boost, EPP, core parking, AHCI/NVMe/USB3 power, unattended sleep, console lock)"
+name = "Show hidden advanced power settings"
 group = "Power plan"
-desc = "Unhides advanced power settings that Windows keeps hidden, adding processor boost mode, energy preference, core parking, storage and USB link power management, unattended sleep and console lock timeouts to Power Options. Only makes the controls visible; no value changes until you edit them."
+desc = "Unhides power settings Windows keeps out of sight: processor boost mode and policy, energy preference, core parking, storage and USB link power management, unattended sleep and console lock timeouts. Only makes the controls visible; no value changes until you edit them."
 preset = "manual"
 
 [[tweak.action]]
@@ -358,20 +556,28 @@ apply = 2
 reset = 1
 
 [[tweak]]
-id = "hibernate-fast-startup"
-name = "Power: hibernation and fast startup off"
-group = "Sleep & hibernation"
-desc = "Turns off hibernation and Fast Startup and deletes the hibernation file, which takes about 40% of RAM on disk. Shutdowns become full cold boots, fixing skipped dual-boot menus and devices that wake in a stale state, but booting takes longer. Hibernate leaves the power menu."
+id = "modern-standby-off"
+name = "Force classic S3 sleep"
+group = "Power plan"
+desc = "Asks the firmware to use classic S3 sleep instead of modern standby on hardware that supports both. Undocumented by Microsoft; on some laptops it breaks lid and wake behaviour or leaves the PC unable to sleep at all."
 needs = "reboot"
-preset = "std"
+preset = "manual"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
-name = "HibernateEnabled"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Power'
+name = "PlatformAoAcOverride"
 regtype = "dword"
 apply = 0
-reset = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "fast-startup-off"
+name = "Fast Startup off"
+group = "Sleep & hibernation"
+desc = "Makes every shutdown a full cold boot instead of saving the kernel session to disk. Fixes skipped dual-boot menus and devices that wake in a stale state; boots take a few seconds longer."
+needs = "reboot"
+preset = "std"
 
 [[tweak.action]]
 type = "registry"
@@ -381,29 +587,56 @@ regtype = "dword"
 apply = 0
 reset = 1
 
+[[tweak]]
+id = "hibernate-off"
+name = "Hibernation off"
+group = "Sleep & hibernation"
+desc = "Turns hibernation off and deletes the hibernation file, which takes about 40% of RAM on disk. Hibernate, hybrid sleep and Fast Startup are gone and booting takes longer; machines that have hibernation off are left alone."
+needs = "reboot"
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$hib = Join-Path $env:SystemDrive 'hiberfil.sys'
+if (-not (Test-Path -LiteralPath $hib -PathType Leaf)) { exit 0 }
+powercfg /hibernate off
+if ($LASTEXITCODE -ne 0) { exit 1 }
+if (Test-Path -LiteralPath $hib -PathType Leaf) { exit 1 }
+exit 0
+'''
+reset = '''
+powercfg /hibernate on
+if ($LASTEXITCODE -ne 0) { exit 1 }
+exit 0
+'''
+check = '''
+$hib = Join-Path $env:SystemDrive 'hiberfil.sys'
+if (Test-Path -LiteralPath $hib -PathType Leaf) { exit 1 }
+exit 0
+'''
+
+[[tweak]]
+id = "hibernate-in-menu"
+name = "Hibernate in the power menu"
+group = "Sleep & hibernation"
+desc = "Adds Hibernate to the Start menu power button. Hidden by default, and it needs hibernation enabled, so it does nothing on a machine that turned hibernation off."
+needs = "logoff"
+preset = "manual"
+
 [[tweak.action]]
 type = "registry"
 path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings'
 name = "ShowHibernateOption"
 regtype = "dword"
-apply = 0
+apply = 1
 reset = { delete = true }
-
-[[tweak.action]]
-type = "command"
-apply = 'powercfg /hibernate off'
-reset = 'powercfg /hibernate on'
-check = '''
-$v = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HibernateEnabled -ErrorAction SilentlyContinue).HibernateEnabled
-if ($v -eq 0) { exit 0 }
-exit 1
-'''
 
 [[tweak]]
 id = "bitlocker-auto-encryption-off"
-name = "Security: automatic device encryption off"
+name = "Automatic device encryption off"
 group = "Disk & cleanup"
-desc = "Stops Windows encrypting the system drive automatically on new installations and after a reset, for example when you sign in with a Microsoft account. Drives that are already encrypted stay encrypted."
+desc = "Stops Windows encrypting the system drive automatically during setup or after a reset. Drives that are already encrypted stay encrypted; future installs are left unencrypted, so a stolen device loses that protection."
 preset = "std"
 
 [[tweak.action]]
@@ -416,34 +649,25 @@ reset = { delete = true }
 
 [[tweak]]
 id = "storage-sense-off"
-name = "Storage: Storage Sense off"
+name = "Storage Sense off"
 group = "Disk & cleanup"
-desc = "Stops Storage Sense from automatically deleting temporary files and emptying the Recycle Bin. Nothing is cleaned in the background any more, so free space stays as it is until you clean up yourself and the disk can fill without a warning."
+desc = "Stops Storage Sense deleting temporary files and emptying the Recycle Bin on its own. Free space stays until you clean up yourself, and a full disk fills without warning."
+conflicts = ["storage-sense-tuning"]
 preset = "max"
 
 [[tweak.action]]
 type = "registry"
-os = "10"
 path = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
 name = "01"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
 
-[[tweak.action]]
-type = "registry"
-os = "11"
-path = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
-name = "01"
-regtype = "dword"
-apply = 0
-reset = 1
-
 [[tweak]]
 id = "task-diskcleanup-silentcleanup"
-name = "Storage: DiskCleanup SilentCleanup task off"
+name = "Disk Cleanup SilentCleanup task off"
 group = "Disk & cleanup"
-desc = "Disables the scheduled Disk Cleanup task that Windows runs in the background to clear temporary files and old update leftovers. Nothing is cleaned automatically any more, so free space stays where it is until you clean up yourself."
+desc = "Disables the scheduled Disk Cleanup task that clears temporary files and old update leftovers in the background. Nothing is cleaned automatically any more, so free space stays where it is until you clean up yourself."
 preset = "max"
 
 [[tweak.action]]
@@ -455,27 +679,37 @@ reset = "enabled"
 
 [[tweak]]
 id = "advanced-reserved-storage-off"
-name = "Advanced: reserved storage off (re-enable before updates)"
+name = "Reserved storage off"
 group = "Disk & cleanup"
-desc = "Releases the disk space Windows keeps in reserve for updates and servicing, usually several GB. Feature updates can then fail on a nearly full disk until it is turned back on, and Windows refuses the change while it is installing updates."
+desc = "Releases the disk space Windows keeps in reserve for updates, usually several GB. Feature updates can fail on a nearly full disk until it is turned back on, and Windows refuses the change while it is installing updates."
 preset = "max"
 
 [[tweak.action]]
 type = "command"
-apply = 'dism.exe /Online /Set-ReservedStorageState /State:Disabled; if ($LASTEXITCODE -ne 0) { exit 3 }'
-reset = 'dism.exe /Online /Set-ReservedStorageState /State:Enabled'
+apply = '''
+& "$env:SystemRoot\System32\Dism.exe" /Online /Set-ReservedStorageState /State:Disabled
+if ($LASTEXITCODE -ne 0) { exit 3 }
+exit 0
+'''
+reset = '''
+& "$env:SystemRoot\System32\Dism.exe" /Online /Set-ReservedStorageState /State:Enabled
+if ($LASTEXITCODE -ne 0) { exit 1 }
+exit 0
+'''
 check = '''
 try { $r = Get-WindowsReservedStorageState -ErrorAction Stop } catch { exit 2 }
-if ($r.ReservedStorageState -eq 'Disabled') { exit 0 }
-if ($r.ReservedStorageState -eq 'Enabled') { exit 1 }
+$s = "$($r.ReservedStorageState)"
+if (-not $s) { $s = "$r" }
+if ($s -eq 'Disabled' -or $s -eq 'False') { exit 0 }
+if ($s -eq 'Enabled' -or $s -eq 'True') { exit 1 }
 exit 2
 '''
 
 [[tweak]]
 id = "advanced-ntfs-8dot3-off"
-name = "Advanced: NTFS 8.3 short names off"
+name = "NTFS 8.3 short names off"
 group = "Disk & cleanup"
-desc = "Stops NTFS creating old-style 8.3 short names for new files, which saves a little directory space and speeds up folder listings. Very old installers, some backup and antivirus tools and programs that rely on short paths can break. Existing short names are kept."
+desc = "Stops NTFS creating old-style 8.3 short names for new files, saving a little directory space. Very old installers, some backup and antivirus tools and short-path assumptions can break; existing short names stay."
 needs = "reboot"
 preset = "max"
 
@@ -488,45 +722,185 @@ apply = 1
 reset = 2
 
 [[tweak]]
-id = "system-restore-off"
-name = "Storage: System Restore off on system drive"
-group = "System Restore"
-desc = "Turns System Restore off and deletes the restore points it has saved, freeing the disk space they used. You lose the ability to roll the PC back after a bad driver, update or app install. Turning System Restore back on later does not bring the old points back."
-preset = "max"
+id = "storage-sense-tuning"
+name = "Storage Sense tuned to a daily cleanup"
+group = "Disk & cleanup"
+desc = "Keeps Storage Sense on but runs it daily to delete temporary files and empty the Recycle Bin after 30 days, instead of only when disk space runs low. The daily temporary-file option needs Windows 11 26H2 or newer."
+conflicts = ["storage-sense-off"]
+preset = "manual"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
-name = "RPSessionInterval"
+build = "26300"
+path = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
+name = "04"
 regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
-name = "SystemRestorePointCreationFrequency"
-regtype = "dword"
-apply = 0
+apply = 1
 reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\cfg'
-name = "DiskPercent"
+path = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
+name = "08"
 regtype = "dword"
-apply = 0
-reset = 15
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
+name = "256"
+regtype = "dword"
+apply = 30
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
+name = "2048"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "compact-os"
+name = "Compact OS compression on"
+group = "Disk & cleanup"
+desc = "Compresses Windows system files to save several GB on disk. Costs a little CPU to decompress files as they are used, and the change can be reversed at any time."
+needs = "reboot"
+preset = "manual"
 
 [[tweak.action]]
 type = "command"
-apply = 'Disable-ComputerRestore -Drive "$env:SystemDrive\"'
-reset = 'Enable-ComputerRestore -Drive "$env:SystemDrive\"'
+apply = '''
+& "$env:SystemRoot\System32\compact.exe" /compactos:always | Out-Null
+if ($LASTEXITCODE -ne 0) { exit 1 }
+exit 0
+'''
+reset = '''
+& "$env:SystemRoot\System32\compact.exe" /compactos:never | Out-Null
+if ($LASTEXITCODE -ne 0) { exit 1 }
+exit 0
+'''
 check = '''
-$v = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore' -Name DisableSR -ErrorAction SilentlyContinue).DisableSR
-if ($v -eq 1) { exit 0 }
+$o = (& "$env:SystemRoot\System32\compact.exe" /compactos:query) -join ' '
+if ($o -match 'not compressed' -or $o -match 'not in the Compact state') { exit 1 }
+if ($o -match 'is compressed' -or $o -match 'in the Compact state') { exit 0 }
+exit 2
+'''
+
+[[tweak]]
+id = "do-cache-clear"
+name = "Clear Delivery Optimization cache"
+group = "Disk & cleanup"
+desc = "Deletes the Delivery Optimization cache that update downloads are shared from. Reclaims typically half a gigabyte to several GB; the cache refills as updates download again, so run it when space is short."
+preset = "manual"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+try { Delete-DeliveryOptimizationCache -Force -IncludePinnedFiles -ErrorAction Stop } catch { exit 1 }
+exit 0
+'''
+reset = 'exit 0'
+check = 'exit 0'
+
+[[tweak]]
+id = "trim-now"
+name = "Run a TRIM pass now"
+group = "Disk & cleanup"
+desc = "Runs an SSD TRIM pass now instead of waiting for the weekly drive optimisation schedule. Does nothing on a hard disk, and repeating it is safe but rarely needed."
+preset = "manual"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+try { Optimize-Volume -DriveLetter $env:SystemDrive.Substring(0,1) -ReTrim -ErrorAction Stop | Out-Null } catch { exit 1 }
+exit 0
+'''
+reset = 'exit 0'
+check = '''
+$o = (& "$env:SystemRoot\System32\fsutil.exe" behavior query disabledeletenotify) -join ' '
+if ($LASTEXITCODE -ne 0) { exit 2 }
+if ($o -match 'NTFS DisableDeleteNotify\s*=\s*0') { exit 0 }
 exit 1
 '''
+
+[[tweak]]
+id = "dism-cleanup"
+name = "Clean up the component store"
+group = "Disk & cleanup"
+desc = "Deletes superseded update components from the Windows component store while keeping the grace period that lets recent updates be uninstalled. Reclaims disk space; older updates become uninstallable after that period."
+preset = "manual"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+& "$env:SystemRoot\System32\Dism.exe" /Online /Cleanup-Image /StartComponentCleanup
+if ($LASTEXITCODE -ne 0) { exit 1 }
+exit 0
+'''
+reset = 'exit 0'
+check = 'exit 0'
+
+[[tweak]]
+id = "pagefile-system-managed"
+name = "Return the page file to Windows management"
+group = "Disk & cleanup"
+desc = "Returns the page file to Windows management, undoing a manual page file size or a no-page-file setup. Needs a reboot; Windows recreates the file on the system drive at the size it chooses."
+needs = "reboot"
+conflicts = ["pagefile-off"]
+preset = "manual"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$cs = Get-CimInstance Win32_ComputerSystem
+if ($null -eq $cs) { exit 2 }
+if ($cs.AutomaticManagedPagefile -eq $true) { exit 0 }
+try { Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true } -ErrorAction Stop } catch { exit 1 }
+exit 0
+'''
+reset = 'exit 0'
+check = '''
+$cs = Get-CimInstance Win32_ComputerSystem
+if ($null -eq $cs) { exit 2 }
+if ($cs.AutomaticManagedPagefile -eq $true) { exit 0 }
+exit 1
+'''
+
+[[tweak]]
+id = "crashdump-small"
+name = "Small crash dumps only"
+group = "Disk & cleanup"
+desc = "Switches crash dumps to a 256 KB minidump instead of the full kernel dump, so a blue screen writes far less to disk. Enough for most support cases; not enough for deep kernel debugging."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\CrashControl'
+name = "CrashDumpEnabled"
+regtype = "dword"
+apply = 3
+reset = 7
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\CrashControl'
+name = "CrashDumpEnabled"
+regtype = "dword"
+apply = 3
+reset = 3
+
+[[tweak]]
+id = "system-restore-off"
+name = "System Restore off"
+group = "System Restore"
+desc = "Turns System Restore off on the system drive and frees the space its restore points use. You lose rollback after a bad driver, update or app install; turning it back on later starts collecting points from scratch."
+preset = "max"
 
 [[tweak.action]]
 type = "registry"
@@ -544,11 +918,48 @@ regtype = "dword"
 apply = 1
 reset = { delete = true }
 
+[[tweak.action]]
+type = "command"
+apply = '''
+try { Disable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction Stop } catch { }
+exit 0
+'''
+reset = 'Enable-ComputerRestore -Drive "$env:SystemDrive\"'
+check = '''
+$v = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore' -Name DisableSR -ErrorAction SilentlyContinue).DisableSR
+if ($v -eq 1) { exit 0 }
+exit 1
+'''
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
+name = "RPSessionInterval"
+regtype = "dword"
+apply = 0
+reset = 0
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
+name = "SystemRestorePointCreationFrequency"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\cfg'
+name = "DiskPercent"
+regtype = "dword"
+apply = 0
+reset = 15
+
 [[tweak]]
 id = "task-systemrestore-sr"
-name = "Storage: SystemRestore SR task off"
+name = "System Restore checkpoint task off"
 group = "System Restore"
-desc = "Disables the scheduled task that creates System Restore points before updates and other system changes. No checkpoints are made automatically, so a bad change leaves nothing to roll back to."
+desc = "Disables the scheduled task that creates a restore point before updates and other system changes. No checkpoints are made automatically, so a bad change leaves nothing to roll back to."
 preset = "max"
 
 [[tweak.action]]
