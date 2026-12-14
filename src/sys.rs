@@ -5,7 +5,7 @@ use std::os::windows::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -217,10 +217,23 @@ pub fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<Output, S
 }
 
 pub fn run_script(script: &str, timeout: Duration) -> Result<Output, String> {
-    return run_script_args(script, &[], timeout);
+    return run_script_on(Lane::Job, script, &[], timeout);
+}
+
+pub fn run_script_scan(script: &str, timeout: Duration) -> Result<Output, String> {
+    return run_script_on(Lane::Scan, script, &[], timeout);
 }
 
 pub fn run_script_args(
+    script: &str,
+    extra_args: &[&str],
+    timeout: Duration,
+) -> Result<Output, String> {
+    return run_script_on(Lane::Job, script, extra_args, timeout);
+}
+
+fn run_script_on(
+    lane: Lane,
     script: &str,
     extra_args: &[&str],
     timeout: Duration,
@@ -236,7 +249,10 @@ pub fn run_script_args(
         line.push_str(&format!(" \"{}\"", arg.replace('"', "")));
     }
     line.push('\n');
-    let result = ps_host_run(&line, timeout);
+    let result = match lane {
+        Lane::Job => ps_host_run(&line, timeout),
+        Lane::Scan => ps_host_run_scan(&line, timeout),
+    };
     let _ = fs::remove_file(&path);
     return result;
 }
@@ -252,16 +268,30 @@ const PS_MARKER: &str = "__WF_RC__";
 const PS_EOF: &str = "__WF_EOF__";
 const PS_BOOTSTRAP: &str = "while ($true) { $p = [Console]::In.ReadLine(); if ($null -eq $p) { break }; $global:LASTEXITCODE = 0; try { Invoke-Expression $p 2>&1 | ForEach-Object { \"$_\" } } catch { $_ | Out-String; $global:LASTEXITCODE = 1 }; \"__WF_RC__$($global:LASTEXITCODE)\" }";
 
+pub const POOL_SIZE: usize = 4;
+pub const SCAN_SLOTS: usize = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    Scan,
+    Job,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PsExecError {
+    Dead,
+    Msg(String),
+}
+
+pub trait PsExec: Send {
+    fn exec(&mut self, line: &str, timeout: Duration) -> Result<Output, PsExecError>;
+}
+
 struct PsHost {
     child: Child,
     stdin: ChildStdin,
     rx: Receiver<String>,
     buf: Arc<Mutex<Vec<u8>>>,
-}
-
-enum PsErr {
-    Dead,
-    Msg(String),
 }
 
 impl Drop for PsHost {
@@ -330,23 +360,25 @@ impl PsHost {
             buf,
         });
     }
+}
 
-    fn exec(&mut self, line: &str, timeout: Duration) -> Result<Output, PsErr> {
+impl PsExec for PsHost {
+    fn exec(&mut self, line: &str, timeout: Duration) -> Result<Output, PsExecError> {
         if let Ok(mut guard) = self.buf.lock() {
             guard.clear();
         }
         if self.stdin.write_all(line.as_bytes()).is_err() || self.stdin.flush().is_err() {
-            return Err(PsErr::Dead);
+            return Err(PsExecError::Dead);
         }
         let code: i32 = match self.rx.recv_timeout(timeout) {
-            Ok(marker) if marker == PS_EOF => return Err(PsErr::Dead),
+            Ok(marker) if marker == PS_EOF => return Err(PsExecError::Dead),
             Ok(code) => code.parse().unwrap_or(-1),
             Err(RecvTimeoutError::Timeout) => {
-                return Err(PsErr::Msg(format!(
+                return Err(PsExecError::Msg(format!(
                     "powershell script timed out after {timeout:?}"
                 )));
             }
-            Err(_) => return Err(PsErr::Dead),
+            Err(_) => return Err(PsExecError::Dead),
         };
         let stdout = self
             .buf
@@ -361,36 +393,127 @@ impl PsHost {
     }
 }
 
-fn ps_host_run(line: &str, timeout: Duration) -> Result<Output, String> {
-    static HOST: Mutex<Option<PsHost>> = Mutex::new(None);
-    let mut guard = HOST.lock().unwrap();
-    let mut retried = false;
-    loop {
-        if guard.is_none() {
-            match PsHost::spawn() {
-                Ok(host) => *guard = Some(host),
-                Err(err) => return Err(err),
+type HostFactory = dyn Fn() -> Result<Box<dyn PsExec>, String> + Send + Sync;
+
+pub struct HostPool {
+    slots: Vec<Mutex<Option<Box<dyn PsExec>>>>,
+    factory: Box<HostFactory>,
+}
+
+pub struct HostCheckout<'a> {
+    slot: MutexGuard<'a, Option<Box<dyn PsExec>>>,
+    factory: &'a HostFactory,
+}
+
+fn lock_slot<'a>(slot: &'a Mutex<Option<Box<dyn PsExec>>>) -> MutexGuard<'a, Option<Box<dyn PsExec>>> {
+    return slot.lock().unwrap_or_else(|err| err.into_inner());
+}
+
+fn lane_slots(lane: Lane) -> std::ops::Range<usize> {
+    return match lane {
+        Lane::Scan => 0..SCAN_SLOTS,
+        Lane::Job => SCAN_SLOTS..POOL_SIZE,
+    };
+}
+
+impl HostPool {
+    pub fn with_factory(factory: Box<HostFactory>) -> HostPool {
+        let mut slots = Vec::with_capacity(POOL_SIZE);
+        for _ in 0..POOL_SIZE {
+            slots.push(Mutex::new(None));
+        }
+        return HostPool { slots, factory };
+    }
+
+    pub fn warm(self: &Arc<Self>) {
+        for index in 0..POOL_SIZE {
+            let pool = self.clone();
+            thread::spawn(move || {
+                let mut slot = lock_slot(&pool.slots[index]);
+                if slot.is_none()
+                    && let Ok(host) = (pool.factory)()
+                {
+                    *slot = Some(host);
+                }
+            });
+        }
+    }
+
+    pub fn checkout(&self, lane: Lane) -> HostCheckout<'_> {
+        let range = lane_slots(lane);
+        for index in range.clone() {
+            if let Ok(slot) = self.slots[index].try_lock() {
+                return HostCheckout {
+                    slot,
+                    factory: &self.factory,
+                };
             }
         }
-        let host = guard.as_mut().unwrap();
-        return match host.exec(line, timeout) {
-            Ok(out) => Ok(out),
-            Err(PsErr::Dead) => {
-                *guard = None;
-                if retried {
-                    Err(String::from("powershell host died"))
-                } else {
-                    retried = true;
-                    continue;
-                }
-            }
-            Err(PsErr::Msg(message)) => {
-                *guard = None;
-                Err(message)
-            }
+        return HostCheckout {
+            slot: lock_slot(&self.slots[range.start]),
+            factory: &self.factory,
         };
     }
 }
+
+impl HostCheckout<'_> {
+    pub fn exec(&mut self, line: &str, timeout: Duration) -> Result<Output, String> {
+        let mut retried = false;
+        loop {
+            if self.slot.is_none() {
+                match (self.factory)() {
+                    Ok(host) => *self.slot = Some(host),
+                    Err(err) => return Err(err),
+                }
+            }
+            let Some(host) = self.slot.as_mut() else {
+                return Err(String::from("powershell host unavailable"));
+            };
+            match host.exec(line, timeout) {
+                Ok(output) => return Ok(output),
+                Err(PsExecError::Dead) => {
+                    *self.slot = None;
+                    if retried {
+                        return Err(String::from("powershell host died"));
+                    }
+                    retried = true;
+                }
+                Err(PsExecError::Msg(message)) => {
+                    *self.slot = None;
+                    return Err(message);
+                }
+            }
+        }
+    }
+}
+
+fn pool() -> Arc<HostPool> {
+    static POOL: OnceLock<Arc<HostPool>> = OnceLock::new();
+    return POOL
+        .get_or_init(|| {
+            let pool = Arc::new(HostPool::with_factory(Box::new(|| {
+                return PsHost::spawn().map(|host| Box::new(host) as Box<dyn PsExec>);
+            })));
+            pool.warm();
+            return pool;
+        })
+        .clone();
+}
+
+pub fn ps_host_run(line: &str, timeout: Duration) -> Result<Output, String> {
+    return ps_host_run_on(Lane::Job, line, timeout);
+}
+
+pub fn ps_host_run_scan(line: &str, timeout: Duration) -> Result<Output, String> {
+    return ps_host_run_on(Lane::Scan, line, timeout);
+}
+
+fn ps_host_run_on(lane: Lane, line: &str, timeout: Duration) -> Result<Output, String> {
+    let pool = pool();
+    let mut checkout = pool.checkout(lane);
+    return checkout.exec(line, timeout);
+}
+
 
 fn wait_captured(mut child: Child, timeout: Duration, program: &str) -> Result<Output, String> {
     let stdout = child.stdout.take();
@@ -539,4 +662,141 @@ pub fn log_tail(max: usize) -> Vec<String> {
 
 fn to_wide(value: &str) -> Vec<u16> {
     return value.encode_utf16().chain(std::iter::once(0)).collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    struct FakeHost {
+        id: usize,
+        dead: Arc<Mutex<usize>>,
+    }
+
+    impl PsExec for FakeHost {
+        fn exec(&mut self, line: &str, timeout: Duration) -> Result<Output, PsExecError> {
+            let _ = timeout;
+            {
+                let mut dead = self.dead.lock().unwrap_or_else(|err| err.into_inner());
+                if *dead > 0 {
+                    *dead -= 1;
+                    return Err(PsExecError::Dead);
+                }
+            }
+            if line == "boom" {
+                return Err(PsExecError::Msg(String::from("boom")));
+            }
+            return Ok(Output {
+                status: ExitStatus::from_raw(0),
+                stdout: format!("{}:{line}", self.id).into_bytes(),
+                stderr: Vec::new(),
+            });
+        }
+    }
+
+    fn fake_pool(dead_first: usize) -> (Arc<HostPool>, Arc<Mutex<Vec<usize>>>) {
+        let spawns: Arc<Mutex<Vec<usize>>> = Arc::new(Mutex::new(Vec::new()));
+        let counter = Arc::clone(&spawns);
+        let factory: Box<HostFactory> = Box::new(move || {
+            let mut seen = counter.lock().unwrap_or_else(|err| err.into_inner());
+            let id = seen.len();
+            seen.push(id);
+            let dead = if id == 0 { dead_first } else { 0 };
+            return Ok(Box::new(FakeHost {
+                id,
+                dead: Arc::new(Mutex::new(dead)),
+            }) as Box<dyn PsExec>);
+        });
+        return (Arc::new(HostPool::with_factory(factory)), spawns);
+    }
+
+    fn text(output: &Output) -> String {
+        return String::from_utf8_lossy(&output.stdout).into_owned();
+    }
+
+    #[test]
+    fn lane_slots_are_partitioned() {
+        assert_eq!(lane_slots(Lane::Scan), 0..SCAN_SLOTS);
+        assert_eq!(lane_slots(Lane::Job), SCAN_SLOTS..POOL_SIZE);
+        assert!(lane_slots(Lane::Scan).all(|slot| !lane_slots(Lane::Job).contains(&slot)));
+        assert_eq!(lane_slots(Lane::Scan).count() + lane_slots(Lane::Job).count(), POOL_SIZE);
+    }
+
+    #[test]
+    fn lanes_use_separate_hosts() {
+        let (pool, _spawns) = fake_pool(0);
+        let mut scan_first = pool.checkout(Lane::Scan);
+        let mut scan_second = pool.checkout(Lane::Scan);
+        let mut job = pool.checkout(Lane::Job);
+        assert_eq!(text(&scan_first.exec("x", TIMEOUT_PROBE).unwrap()), "0:x");
+        assert_eq!(text(&scan_second.exec("x", TIMEOUT_PROBE).unwrap()), "1:x");
+        assert_eq!(text(&job.exec("x", TIMEOUT_PROBE).unwrap()), "2:x");
+    }
+
+    #[test]
+    fn checkout_returns_its_slot_on_drop() {
+        let (pool, spawns) = fake_pool(0);
+        {
+            let mut host = pool.checkout(Lane::Job);
+            assert_eq!(text(&host.exec("a", TIMEOUT_PROBE).unwrap()), "0:a");
+        }
+        let mut again = pool.checkout(Lane::Job);
+        assert_eq!(text(&again.exec("b", TIMEOUT_PROBE).unwrap()), "0:b");
+        assert_eq!(spawns.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn scan_lane_waits_for_a_returned_slot() {
+        let (pool, _spawns) = fake_pool(0);
+        let mut first = pool.checkout(Lane::Scan);
+        let second = pool.checkout(Lane::Scan);
+        assert_eq!(text(&first.exec("x", TIMEOUT_PROBE).unwrap()), "0:x");
+        let (tx, rx) = channel();
+        let handle = {
+            let pool = Arc::clone(&pool);
+            thread::spawn(move || {
+                let mut host = pool.checkout(Lane::Scan);
+                let out = host.exec("y", TIMEOUT_PROBE).map(|out| text(&out));
+                let _ = tx.send(out);
+            })
+        };
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(first);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(),
+            "0:y"
+        );
+        drop(second);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn dead_host_is_respawned_once() {
+        let (pool, spawns) = fake_pool(1);
+        let mut host = pool.checkout(Lane::Job);
+        assert_eq!(text(&host.exec("hello", TIMEOUT_PROBE).unwrap()), "1:hello");
+        assert_eq!(*spawns.lock().unwrap(), vec![0, 1]);
+    }
+
+    #[test]
+    fn script_error_reaches_the_caller_and_retires_the_host() {
+        let (pool, spawns) = fake_pool(0);
+        let mut host = pool.checkout(Lane::Scan);
+        assert_eq!(host.exec("boom", TIMEOUT_PROBE).unwrap_err(), "boom");
+        assert_eq!(text(&host.exec("ok", TIMEOUT_PROBE).unwrap()), "1:ok");
+        assert_eq!(spawns.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn spawn_failure_is_reported() {
+        let factory: Box<HostFactory> = Box::new(|| Err(String::from("no powershell")));
+        let pool = HostPool::with_factory(factory);
+        let mut host = pool.checkout(Lane::Job);
+        assert_eq!(
+            host.exec("x", TIMEOUT_PROBE).unwrap_err(),
+            "no powershell"
+        );
+    }
 }
