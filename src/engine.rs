@@ -37,6 +37,18 @@ fn run_selected(pack: &Pack, ids: &[String], apply: bool) -> Report {
         if !ids.iter().any(|id| id == &tweak.id) {
             continue;
         }
+        if !apply && tweak.oneway() {
+            for action in &tweak.action {
+                report.skipped += 1;
+                sys::log(&format!(
+                    "skipped {} {} :: {} (oneway)",
+                    pack.meta.id,
+                    tweak.id,
+                    action::describe(action)
+                ));
+            }
+            continue;
+        }
         for action in &tweak.action {
             let desc = action::describe(action);
             let outcome = if apply {
@@ -77,19 +89,19 @@ fn run_selected(pack: &Pack, ids: &[String], apply: bool) -> Report {
 }
 
 pub fn tweak_statuses(pack: &Pack) -> Vec<(&Tweak, Status)> {
-    let oneway = pack.meta.oneway();
     return pack
         .tweak
         .iter()
-        .map(|tweak| (tweak, tweak_status(tweak, oneway)))
+        .map(|tweak| (tweak, tweak_status(tweak)))
         .collect();
 }
 
 pub fn single_status(pack: &Pack, tweak_index: usize) -> Status {
-    return tweak_status(&pack.tweak[tweak_index], pack.meta.oneway());
+    return tweak_status(&pack.tweak[tweak_index]);
 }
 
-fn tweak_status(tweak: &Tweak, oneway: bool) -> Status {
+fn tweak_status(tweak: &Tweak) -> Status {
+    let oneway = tweak.oneway();
     let mut any_unknown = false;
     let mut all_applied = true;
     let mut all_default = true;

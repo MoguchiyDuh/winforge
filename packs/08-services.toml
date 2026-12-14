@@ -1,0 +1,234 @@
+meta = { id = "services", title = "Background services", description = "Xbox, demo, media and wallet services off, print spooler and SSDP off in max, legacy network services manual, Remote Assistance off" }
+
+[[tweak]]
+id = "svc-xblauthmanager"
+name = "Advanced: XblAuthManager service disabled"
+group = "Bloat services"
+desc = "Disables Xbox Live sign-in, so the Xbox app, Game Pass and any game that signs in with a Microsoft/Xbox account stop working. Microsoft Store games using Xbox services are affected too."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "service"
+name = "XblAuthManager"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-xblgamesave"
+name = "Advanced: XblGameSave service disabled"
+group = "Bloat services"
+desc = "Disables Xbox cloud saves, so game progress stops syncing between this PC and other PCs or consoles. Saves already on this PC stay where they are."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "service"
+name = "XblGameSave"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-xboxnetapisvc"
+name = "Advanced: XboxNetApiSvc service disabled"
+group = "Bloat services"
+desc = "Disables the Xbox Live networking service used for multiplayer, matchmaking and friends in Xbox and Game Pass titles. Games that use only their own online services keep working."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "service"
+name = "XboxNetApiSvc"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-retaildemo"
+name = "Advanced: RetailDemo service disabled"
+group = "Bloat services"
+desc = "Disables the Retail Demo service, which powers the in-store demonstration mode that wipes itself on exit. Home and work PCs never use it, so nothing changes."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "service"
+name = "RetailDemo"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-wmpnetworksvc"
+name = "Advanced: WMPNetworkSvc service disabled"
+group = "Bloat services"
+desc = "Disables Windows Media Player Network Sharing, so this PC stops publishing its music and video library to other devices on the network. Local playback is unaffected."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "service"
+name = "WMPNetworkSvc"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-walletservice"
+name = "Advanced: WalletService service disabled"
+group = "Bloat services"
+desc = "Disables the Wallet service that holds saved payment and loyalty cards for the old Microsoft Wallet. Wallet is no longer part of current Windows, so expect no visible change."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "service"
+name = "WalletService"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-semgrsvc"
+name = "Advanced: SEMgrSvc service disabled"
+group = "Bloat services"
+desc = "Disables the secure-element and NFC payments service, so tapping a card or phone to pay in a store, or using a security key that relies on the secure element, stops working. Wallet features tied to it stop too."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "service"
+name = "SEMgrSvc"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-phonesvc"
+name = "Advanced: PhoneSvc service disabled"
+group = "Bloat services"
+desc = "Disables the Phone Service behind Phone Link, so your phone no longer pairs with this PC for calls, texts and notifications. Cellular modems and some VoIP integrations also rely on it."
+needs = "reboot"
+preset = "std"
+
+[[tweak.action]]
+type = "service"
+name = "PhoneSvc"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "spooler-disable"
+name = "Spooler: print service disabled"
+group = "Running by default"
+desc = "Disables the Print Spooler, so nothing prints, including PDF printers, and installed printers vanish until the service is turned back on. Also removes the component that printer-worm attacks such as PrintNightmare abuse."
+needs = "reboot"
+preset = "max"
+
+[[tweak.action]]
+type = "service"
+name = "Spooler"
+apply = "disabled"
+reset = "auto"
+
+[[tweak]]
+id = "svc-ssdpsrv"
+name = "Advanced: SSDPSRV service disabled"
+group = "Running by default"
+desc = "Disables SSDP discovery, so Windows stops finding UPnP devices and media servers on the local network, such as smart TVs, NAS drives and routers. Connecting to them by address still works."
+needs = "reboot"
+preset = "max"
+
+[[tweak.action]]
+type = "service"
+name = "SSDPSRV"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-upnphost"
+name = "Advanced: upnphost service disabled"
+group = "Network & legacy"
+desc = "Disables the UPnP device host, so this PC can no longer stream or serve media to other devices as a DLNA/UPnP server and Play To stops working. Playing media from elsewhere on the network is also affected."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "service"
+name = "upnphost"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-lltdsvc"
+name = "Advanced: lltdsvc service disabled"
+group = "Network & legacy"
+desc = "Disables Link-Layer Topology Discovery, so the Network map and the device list in File Explorer can no longer draw what is plugged into the network. Opening shares by name or address still works."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "service"
+name = "lltdsvc"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-tapisrv"
+name = "Advanced: TapiSrv service disabled"
+group = "Network & legacy"
+desc = "Disables the Telephony service, so older programs that place calls or send faxes over a modem or phone line stop working. Internet access and normal voice apps are unaffected."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "service"
+name = "TapiSrv"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-icssvc"
+name = "Advanced: icssvc service disabled"
+group = "Network & legacy"
+desc = "Disables Internet Connection Sharing, so Mobile hotspot and sharing this PC's connection with other devices stop working. Normal Wi-Fi and Ethernet use is unaffected."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "service"
+name = "icssvc"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "svc-pnrpsvc"
+name = "Advanced: PnrpSvc service disabled"
+group = "Network & legacy"
+desc = "Disables Peer Name Resolution Protocol, which lets peer-to-peer apps find other PCs by name over the local network. Homegroups are gone, so few programs still depend on it."
+needs = "reboot"
+preset = "manual"
+
+[[tweak.action]]
+type = "service"
+name = "PnrpSvc"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "remote-assistance-off"
+name = "Remote Assistance: incoming help requests off"
+group = "Remote access"
+desc = "Refuses incoming Windows Remote Assistance invitations, so nobody can connect to view or control this PC through a help invitation you accept. Remote Desktop and third-party remote tools are unaffected."
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Remote Assistance'
+name = "fAllowToGetHelp"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Remote Assistance'
+name = "fAllowFullControl"
+regtype = "dword"
+apply = 0
+reset = 1

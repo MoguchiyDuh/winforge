@@ -1,11 +1,11 @@
-meta = { id = "explorer-taskbar", title = "Explorer and Taskbar", description = "File Explorer view and launch defaults, recent files and sync-provider ads off, folder group-by none, context-menu bloat blocked, New submenu trimmed to folder/text/shortcut, Send to cleaned of fax and mail, taskbar buttons set, AutoPlay and autorun off, Snap Assist off, thumbnail cache kept, Sticky Keys popup off, keyboard at repeat floor, clipboard history on, first-logon animation off" }
+meta = { id = "shell", title = "Shell & UX", description = "Explorer views, context menu and taskbar cleanup, Start and notification nags off, hotkeys and autorun controlled, sign-in animation and crash details tuned" }
 
 [[tweak]]
 id = "explorer-view"
 name = "Explorer: hidden files, extensions, open at This PC"
+group = "File Explorer"
 desc = "File Explorer opens at This PC instead of Home or Quick access, shows hidden and protected operating-system files, and shows known file extensions such as .exe and .pdf. System folders become visible, so deleting the wrong file can break Windows."
 needs = "explorer"
-group = "File Explorer"
 preset = "std"
 
 [[tweak.action]]
@@ -51,9 +51,9 @@ reset = { delete = true }
 [[tweak]]
 id = "explorer-recent"
 name = "Explorer: recent files, sync provider, pretty path off"
+group = "File Explorer"
 desc = "File Explorer stops tracking recently and frequently used files, so Home and Quick access no longer list recent items, and sync providers stop showing ads in the folder view. Folder paths appear in full in the title bar instead of friendly names."
 needs = "explorer"
-group = "File Explorer"
 preset = "std"
 
 [[tweak.action]]
@@ -99,9 +99,9 @@ reset = 0
 [[tweak]]
 id = "group-by-none"
 name = "Explorer: group by = None (new views + Downloads; run Debloat once to clear saved views)"
+group = "File Explorer"
 desc = "New folder views no longer group files by date, type or size; each folder is one plain list sorted by date modified. Folders that already saved their own grouping keep it until their view is reset."
 needs = "explorer"
-group = "Group by none"
 preset = "std"
 
 [[tweak.action]]
@@ -142,11 +142,162 @@ exit 2
 '''
 
 [[tweak]]
+id = "explorer-home-off"
+name = "Explorer: Home hidden from navigation pane"
+group = "File Explorer"
+desc = "Home is removed from the File Explorer navigation pane, so recent files and pinned folders are no longer one click away. This PC and your own folders remain."
+needs = "explorer"
+preset = "std"
+os = "11"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$k = 'HKCU:\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}'
+New-Item -Path $k -Force | Out-Null
+New-ItemProperty -LiteralPath $k -Name 'System.IsPinnedToNameSpaceTree' -Value 0 -PropertyType DWord -Force | Out-Null
+'''
+reset = '''
+Remove-Item -LiteralPath 'HKCU:\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}' -Recurse -Force -ErrorAction SilentlyContinue
+exit 0
+'''
+check = '''
+$k = 'HKCU:\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}'
+if (-not (Test-Path -LiteralPath $k)) { exit 1 }
+$v = (Get-ItemProperty -LiteralPath $k -Name 'System.IsPinnedToNameSpaceTree' -ErrorAction SilentlyContinue).'System.IsPinnedToNameSpaceTree'
+if ($v -eq 0) { exit 0 }
+exit 2
+'''
+
+[[tweak]]
+id = "explorer-gallery-off"
+name = "Explorer: Gallery hidden from navigation pane"
+group = "File Explorer"
+desc = "Gallery is removed from the File Explorer navigation pane, so the pane keeps folders and drives only. Photos are still reachable from the Pictures folder."
+needs = "explorer"
+preset = "std"
+os = "11"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$k = 'HKCU:\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}'
+New-Item -Path $k -Force | Out-Null
+New-ItemProperty -LiteralPath $k -Name 'System.IsPinnedToNameSpaceTree' -Value 0 -PropertyType DWord -Force | Out-Null
+'''
+reset = '''
+Remove-Item -LiteralPath 'HKCU:\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}' -Recurse -Force -ErrorAction SilentlyContinue
+exit 0
+'''
+check = '''
+$k = 'HKCU:\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}'
+if (-not (Test-Path -LiteralPath $k)) { exit 1 }
+$v = (Get-ItemProperty -LiteralPath $k -Name 'System.IsPinnedToNameSpaceTree' -ErrorAction SilentlyContinue).'System.IsPinnedToNameSpaceTree'
+if ($v -eq 0) { exit 0 }
+exit 2
+'''
+
+[[tweak]]
+id = "thumbnail-cache-autorun"
+name = "Storage: thumbnail cache never auto-cleaned"
+group = "File Explorer"
+desc = "Disk Cleanup stops clearing the thumbnail cache, so picture previews and folder thumbnails survive a cleanup. The cache is no longer counted there and can grow over time."
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
+name = "Autorun"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
+name = "Autorun"
+regtype = "dword"
+apply = 0
+reset = 3
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
+name = "Autorun"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
+name = "Autorun"
+regtype = "dword"
+apply = 0
+reset = 3
+
+[[tweak]]
+id = "folder-type-discovery"
+name = "Explorer: folder-type auto discovery off"
+group = "File Explorer"
+desc = "Stops File Explorer from guessing a folder's type from its contents, so folders no longer switch themselves into a photos or music layout. Every saved folder view is wiped: column widths, sort order, grouping and icon size return to defaults. Cannot be undone."
+needs = "logoff"
+preset = "std"
+oneway = true
+
+[[tweak.action]]
+type = "command"
+apply = '''
+foreach ($p in @('HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags', 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\BagMRU')) {
+    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+}
+New-Item -Path 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell' -Force | Out-Null
+New-ItemProperty -LiteralPath 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell' -Name FolderType -Value NotSpecified -PropertyType String -Force | Out-Null
+'''
+check = '''
+$v = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell' -Name FolderType -ErrorAction SilentlyContinue).FolderType
+if ($v -eq 'NotSpecified') { exit 0 }
+exit 1
+'''
+
+[[tweak]]
+id = "context-menu-classic"
+name = "Context menu: classic full menu (no Show more options)"
+group = "Context menu"
+desc = "Right-click menus open the full classic menu directly instead of the short Windows 11 menu with Show more options."
+needs = "explorer"
+preset = "std"
+os = "11"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$k = 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32'
+New-Item -Path $k -Force | Out-Null
+Set-ItemProperty -LiteralPath $k -Name '(default)' -Value ''
+'''
+reset = '''
+Remove-Item -LiteralPath 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}' -Recurse -Force -ErrorAction SilentlyContinue
+exit 0
+'''
+check = '''
+$k = 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
+if (-not (Test-Path -LiteralPath $k)) { exit 1 }
+$v = (Get-ItemProperty -LiteralPath "$k\InprocServer32" -Name '(default)' -ErrorAction SilentlyContinue).'(default)'
+if ($null -ne $v -and $v -eq '') { exit 0 }
+exit 2
+'''
+
+[[tweak]]
 id = "context-menu-blocked"
 name = "Context menu: block shell extension handlers"
+group = "Context menu"
 desc = "Removes Give access to, Send to, Restore previous versions, Scan with Microsoft Defender, Pin to Start, Pin to taskbar, the NVIDIA desktop entries and Troubleshoot compatibility from the right-click menu. Those actions stay unavailable until the tweak is undone."
 needs = "explorer"
-group = "Context menu"
 preset = "std"
 
 [[tweak.action]]
@@ -248,9 +399,9 @@ reset = { delete = true }
 [[tweak]]
 id = "context-menu-new"
 name = "Context menu: New submenu - only folder, text file, shortcut"
+group = "Context menu"
 desc = "The New submenu keeps only Folder, Text Document and Shortcut; Bitmap, Rich Text Document, Compressed folder, Contact and Library are removed, along with New entries added by other programs such as Office. Reinstalling those programs restores theirs."
 needs = "explorer"
-group = "Context menu"
 preset = "std"
 
 [[tweak.action]]
@@ -313,12 +464,11 @@ if ($found -ge 4) { exit 1 }
 exit 2
 '''
 
-
 [[tweak]]
 id = "context-menu-sendto"
 name = "Context menu: Send to - no fax, no mail recipient"
-desc = "The Send to menu loses the Fax recipient and Mail recipient entries. Sending a file by email straight from the right-click menu stops working; the other Send to targets are unchanged."
 group = "Context menu"
+desc = "The Send to menu loses the Fax recipient and Mail recipient entries. Sending a file by email straight from the right-click menu stops working; the other Send to targets are unchanged."
 preset = "std"
 
 [[tweak.action]]
@@ -347,37 +497,49 @@ exit 1
 '''
 
 [[tweak]]
-id = "taskbar-grouping"
-name = "Taskbar: combine buttons, no secondary glom"
-desc = "Taskbar buttons from the same program always combine into one icon and the taskbar never shows window titles, so its width stays constant. Windows 10 only."
+id = "context-menu-git-sharex"
+name = "Context menu: remove Git and ShareX entries"
+group = "Context menu"
+desc = "Removes the Git GUI, Git Bash and ShareX entries from folder right-click menus. Both programs stay installed and keep working from their own shortcuts; reinstalling them puts the entries back. Cannot be undone."
 needs = "explorer"
-group = "Taskbar"
-preset = "std"
-os = "10"
+preset = "manual"
+oneway = true
 
 [[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-name = "TaskbarGlomLevel"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-name = "MMTaskbarGlomLevel"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
+type = "command"
+apply = '''
+foreach ($p in @(
+    'HKLM:\SOFTWARE\Classes\Directory\shell\git_gui',
+    'HKLM:\SOFTWARE\Classes\Directory\shell\git_shell',
+    'HKLM:\SOFTWARE\Classes\Directory\Background\shell\git_gui',
+    'HKLM:\SOFTWARE\Classes\Directory\Background\shell\git_shell',
+    'HKCU:\Software\Classes\*\shell\ShareX',
+    'HKCU:\Software\Classes\Directory\shell\ShareX'
+)) {
+    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+}
+exit 0
+'''
+check = '''
+foreach ($p in @(
+    'HKLM:\SOFTWARE\Classes\Directory\shell\git_gui',
+    'HKLM:\SOFTWARE\Classes\Directory\shell\git_shell',
+    'HKLM:\SOFTWARE\Classes\Directory\Background\shell\git_gui',
+    'HKLM:\SOFTWARE\Classes\Directory\Background\shell\git_shell',
+    'HKCU:\Software\Classes\*\shell\ShareX',
+    'HKCU:\Software\Classes\Directory\shell\ShareX'
+)) {
+    if (Test-Path -LiteralPath $p) { exit 1 }
+}
+exit 0
+'''
 
 [[tweak]]
 id = "taskbar-icon-clutter"
 name = "Shell polish: Meet Now and Cortana buttons off"
+group = "Taskbar"
 desc = "Removes the Meet Now, Cortana, Chat and Widgets buttons from the taskbar, leaving more room for app icons. Meet Now and Cortana only exist on Windows 10; on Windows 11 the Widgets button usually stays because Windows blocks that setting."
 needs = "explorer"
-group = "Shell polish"
 preset = "std"
 
 [[tweak.action]]
@@ -417,26 +579,221 @@ apply = 0
 reset = { delete = true }
 
 [[tweak]]
-id = "shake-off"
-name = "Shell polish: shake-to-minimize off"
-desc = "Shaking a window with the mouse no longer minimizes all the other open windows. Dragging windows otherwise works as before."
+id = "taskbar-buttons"
+name = "Taskbar: Task View, People, Ink buttons off"
+group = "Taskbar"
+desc = "Removes the Task View button and, on Windows 10, the People and Ink workspace icons from the taskbar. Win+Tab still opens Task View."
 needs = "explorer"
-group = "Shell polish"
 preset = "std"
 
 [[tweak.action]]
 type = "registry"
 path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-name = "DisallowShaking"
+name = "ShowTaskViewButton"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "PeopleBand"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowWindowsInkWorkspaceButton"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "taskbar-search-icon"
+name = "Taskbar: search as icon only"
+group = "Taskbar"
+desc = "Shrinks taskbar search to a single magnifier icon, freeing most of the taskbar for app buttons. Clicking the icon still opens search."
+needs = "explorer"
+preset = "std"
+conflicts = ["taskbar-search-box"]
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Search'
+name = "SearchboxTaskbarMode"
+regtype = "dword"
+apply = 1
+reset = 2
+
+[[tweak]]
+id = "taskbar-end-task"
+name = "Taskbar: End task in taskbar right-click menu"
+group = "Taskbar"
+desc = "Adds End task to the right-click menu of a taskbar button, so a frozen program can be closed without opening Task Manager. Needs Windows 11 23H2 or newer."
+needs = "explorer"
+preset = "std"
+os = "11"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings'
+name = "TaskbarEndTask"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
 
 [[tweak]]
+id = "start-recommended-off"
+name = "Start: Recommended section hidden"
+group = "Start menu"
+desc = "The Recommended section below the pinned tiles disappears from Start, along with tip and promotion cards. The matching toggle in Settings turns grey and only undoing the tweak brings the section back."
+needs = "explorer"
+preset = "std"
+os = "11"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer'
+name = "HideRecommendedSection"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_IrisRecommendations"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "notification-nags-off"
+name = "Notifications: ReviOS nag suppression policies"
+group = "Notifications & nags"
+desc = "Stops feature-advertisement balloons, cloud-delivered app notifications and the finish-setting-up-your-device prompt, and keeps every notification-area icon visible instead of collapsing them behind the chevron. Cloud push messages from Store apps and company management tools stop arriving."
+needs = "explorer"
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "NoBalloonFeatureAdvertisements"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "NoAutoTrayNotify"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications'
+name = "NoCloudApplicationNotification"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+name = "DisableCloudOptimizedContent"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement'
+name = "ScoobeSystemSettingEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\Context\CloudExperienceHostIntent\Wireless'
+name = "ScoobeCheckCompleted"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "backup-nag-off"
+name = "Notifications: Windows Backup reminder off"
+group = "Notifications & nags"
+desc = "Stops the reminder notification that asks you to set up Windows Backup. Windows Backup and File History still work when you open them; only the recurring prompt is silenced."
+preset = "std"
+os = "11"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Windows.SystemToast.BackupReminder'
+name = "Enabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "wu-upgrade-nags-off"
+name = "Updates: upgrade and restart notifications off"
+group = "Notifications & nags"
+desc = "Hides the upgrade-available notice, the Windows 10 upgrade app link and restart reminders in Windows Update. Restart prompts disappear too, so update restarts happen with less warning."
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\Setup\UpgradeNotification'
+name = "UpgradeAvailable"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "HideMCTLink"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "RestartNotificationsAllowed2"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "sticky-keys"
+name = "Input: Sticky Keys Shift x5 popup off"
+group = "Popups & hotkeys"
+desc = "Pressing Shift five times no longer opens the Sticky Keys prompt. Sticky Keys itself still works from Accessibility settings."
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Control Panel\Accessibility\StickyKeys'
+name = "Flags"
+regtype = "sz"
+apply = "506"
+reset = "510"
+
+[[tweak]]
 id = "autoplay-off"
 name = "Shell polish: AutoPlay off"
+group = "Popups & hotkeys"
 desc = "Inserting a disc, USB drive or memory card no longer opens the AutoPlay prompt or launches the default program for its contents. The drive still appears in File Explorer and opens when you double-click it."
-group = "Shell polish"
 preset = "std"
 
 [[tweak.action]]
@@ -450,8 +807,8 @@ reset = 0
 [[tweak]]
 id = "autorun-off"
 name = "Shell polish: autorun.inf ignored on all drives"
+group = "Popups & hotkeys"
 desc = "Windows ignores autorun.inf on every type of drive, so connecting a USB stick, disc or network drive cannot start a program or open the AutoPlay prompt on its own. You can still open files from the drive yourself."
-group = "Shell polish"
 preset = "std"
 
 [[tweak.action]]
@@ -489,11 +846,27 @@ apply = 1
 reset = { delete = true }
 
 [[tweak]]
+id = "shake-off"
+name = "Shell polish: shake-to-minimize off"
+group = "Windows & Alt+Tab"
+desc = "Shaking a window with the mouse no longer minimizes all the other open windows. Dragging windows otherwise works as before."
+needs = "explorer"
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "DisallowShaking"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
 id = "advanced-snap-assist-off"
 name = "Advanced: Snap Assist off"
+group = "Windows & Alt+Tab"
 desc = "After a window snaps to a screen edge, Windows no longer fills the other half with a choice of the remaining windows. Edge snapping itself works as before."
 needs = "explorer"
-group = "advanced"
 preset = "std"
 
 [[tweak.action]]
@@ -505,94 +878,11 @@ apply = 0
 reset = { delete = true }
 
 [[tweak]]
-id = "thumbnail-cache-autorun"
-name = "Storage: thumbnail cache never auto-cleaned"
-desc = "Disk Cleanup stops clearing the thumbnail cache, so picture previews and folder thumbnails survive a cleanup. The cache is no longer counted there and can grow over time."
-group = "Filesystem and sign-in polish"
-preset = "std"
-
-[[tweak.action]]
-type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
-name = "Autorun"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-os = "11"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
-name = "Autorun"
-regtype = "dword"
-apply = 0
-reset = 3
-
-[[tweak.action]]
-type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
-name = "Autorun"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-os = "11"
-path = 'HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
-name = "Autorun"
-regtype = "dword"
-apply = 0
-reset = 3
-
-
-[[tweak]]
-id = "sticky-keys"
-name = "Input: Sticky Keys Shift x5 popup off"
-desc = "Pressing Shift five times no longer opens the Sticky Keys prompt. Sticky Keys itself still works from Accessibility settings."
-group = "Sticky Keys"
-preset = "std"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Control Panel\Accessibility\StickyKeys'
-name = "Flags"
-regtype = "sz"
-apply = "506"
-reset = "510"
-
-
-[[tweak]]
-id = "clipboard-history"
-name = "Input: clipboard history on"
-desc = "Turns on clipboard history, so Win+V lists the last items you copied and lets you paste any of them again. Copied passwords and other sensitive text stay in that list on the PC until you clear it."
-group = "Clipboard"
-preset = "std"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Clipboard'
-name = "EnableClipboardHistory"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
-name = "AllowClipboardHistory"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak]]
 id = "logon-animation-off"
 name = "Logon: first-logon animation and startup sound off"
+group = "Sign-in & startup"
 desc = "The welcome animation on the first sign-in after an update or a new account is skipped, and Windows no longer plays the startup sound at boot. Both changes show up at the next boot."
 needs = "reboot"
-group = "Logon animation"
 preset = "std"
 
 [[tweak.action]]
@@ -622,212 +912,33 @@ apply = 1
 reset = 1
 
 [[tweak]]
-id = "cortana-search-policy"
-name = "Cortana: policy kill"
-desc = "Start menu search returns only local apps, settings and files: no web answers, no Cortana, no search highlights or trending images. Cortana and web results stay off until the tweak is undone."
+id = "signin-restart-apps"
+name = "Sign-in: do not auto restart apps after update"
+group = "Sign-in & startup"
+desc = "Stops Windows reopening the apps you had open before an update restart. After signing back in you get a clean desktop and start whatever you need yourself."
 needs = "logoff"
-group = "Cortana and web search"
 preset = "std"
 
 [[tweak.action]]
 type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "AllowCortana"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "AllowCortanaAboveLock"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "AllowCloudSearch"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "ConnectedSearchUseWeb"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "DisableWebSearch"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "DoNotAllowWebSearch"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "DisableCortana"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
-name = "EnableDynamicContentInWSB"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\InputPersonalization'
-name = "AllowInputPersonalization"
+path = 'HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
+name = "RestartApps"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
 
 [[tweak]]
-id = "taskbar-end-task"
-name = "Taskbar: End task in taskbar right-click menu"
-desc = "Adds End task to the right-click menu of a taskbar button, so a frozen program can be closed without opening Task Manager. Needs Windows 11 23H2 or newer."
-needs = "explorer"
-group = "Windows 11 shell"
+id = "bsod-display-parameters"
+name = "Storage: BSoD shows stop code and parameters"
+group = "Crash info"
+desc = "Shows the four technical parameter numbers under the stop code on a blue-screen crash. The stop code already appears; these values only help when reporting the crash to driver or hardware support."
+needs = "reboot"
 preset = "std"
-os = "11"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings'
-name = "TaskbarEndTask"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\CrashControl'
+name = "DisplayParameters"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
-
-[[tweak]]
-id = "start-recommended-off"
-name = "Start: Recommended section hidden"
-desc = "The Recommended section below the pinned tiles disappears from Start, along with tip and promotion cards. The matching toggle in Settings turns grey and only undoing the tweak brings the section back."
-needs = "explorer"
-group = "Windows 11 shell"
-preset = "std"
-os = "11"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer'
-name = "HideRecommendedSection"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-name = "Start_IrisRecommendations"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak]]
-id = "context-menu-classic"
-name = "Context menu: classic full menu (no Show more options)"
-desc = "Right-click menus open the full classic menu directly instead of the short Windows 11 menu with Show more options."
-needs = "explorer"
-group = "Windows 11 shell"
-preset = "std"
-os = "11"
-
-[[tweak.action]]
-type = "command"
-apply = '''
-$k = 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32'
-New-Item -Path $k -Force | Out-Null
-Set-ItemProperty -LiteralPath $k -Name '(default)' -Value ''
-'''
-reset = '''
-Remove-Item -LiteralPath 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}' -Recurse -Force -ErrorAction SilentlyContinue
-exit 0
-'''
-check = '''
-$k = 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
-if (-not (Test-Path -LiteralPath $k)) { exit 1 }
-$v = (Get-ItemProperty -LiteralPath "$k\InprocServer32" -Name '(default)' -ErrorAction SilentlyContinue).'(default)'
-if ($null -ne $v -and $v -eq '') { exit 0 }
-exit 2
-'''
-
-[[tweak]]
-id = "explorer-gallery-off"
-name = "Explorer: Gallery hidden from navigation pane"
-desc = "Gallery is removed from the File Explorer navigation pane, so the pane keeps folders and drives only. Photos are still reachable from the Pictures folder."
-needs = "explorer"
-group = "Windows 11 shell"
-preset = "std"
-os = "11"
-
-[[tweak.action]]
-type = "command"
-apply = '''
-$k = 'HKCU:\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}'
-New-Item -Path $k -Force | Out-Null
-New-ItemProperty -LiteralPath $k -Name 'System.IsPinnedToNameSpaceTree' -Value 0 -PropertyType DWord -Force | Out-Null
-'''
-reset = '''
-Remove-Item -LiteralPath 'HKCU:\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}' -Recurse -Force -ErrorAction SilentlyContinue
-exit 0
-'''
-check = '''
-$k = 'HKCU:\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}'
-if (-not (Test-Path -LiteralPath $k)) { exit 1 }
-$v = (Get-ItemProperty -LiteralPath $k -Name 'System.IsPinnedToNameSpaceTree' -ErrorAction SilentlyContinue).'System.IsPinnedToNameSpaceTree'
-if ($v -eq 0) { exit 0 }
-exit 2
-'''
-
-[[tweak]]
-id = "explorer-home-off"
-name = "Explorer: Home hidden from navigation pane"
-desc = "Home is removed from the File Explorer navigation pane, so recent files and pinned folders are no longer one click away. This PC and your own folders remain."
-needs = "explorer"
-group = "Windows 11 shell"
-preset = "std"
-os = "11"
-
-[[tweak.action]]
-type = "command"
-apply = '''
-$k = 'HKCU:\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}'
-New-Item -Path $k -Force | Out-Null
-New-ItemProperty -LiteralPath $k -Name 'System.IsPinnedToNameSpaceTree' -Value 0 -PropertyType DWord -Force | Out-Null
-'''
-reset = '''
-Remove-Item -LiteralPath 'HKCU:\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}' -Recurse -Force -ErrorAction SilentlyContinue
-exit 0
-'''
-check = '''
-$k = 'HKCU:\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}'
-if (-not (Test-Path -LiteralPath $k)) { exit 1 }
-$v = (Get-ItemProperty -LiteralPath $k -Name 'System.IsPinnedToNameSpaceTree' -ErrorAction SilentlyContinue).'System.IsPinnedToNameSpaceTree'
-if ($v -eq 0) { exit 0 }
-exit 2
-'''
-
-

@@ -1,11 +1,11 @@
-meta = { id = "power-plan", title = "Power plan", description = "High performance plan active, AC timeouts never, boost aggressive, hidden advanced power settings unhidden, PCIe link and NIC power saving off, hibernation and fast startup off, 8.3 short names and reserved storage off, Storage Sense and System Restore off, DiskCleanup task off, pagefile off (16GB+ RAM); System Restore off removes all restore points" }
+meta = { id = "power", title = "Power & storage", description = "High performance plan with boost and PCIe/NIC power saving off, hibernation and fast startup, Storage Sense and cleanup tasks, System Restore off" }
 
 [[tweak]]
 id = "power-plan-high-performance"
 name = "Power: High performance plan active"
-desc = "Switches the active power plan from Balanced to High performance, which keeps the CPU clocked higher, stops parking idle cores and turns off disk and PCIe power saving. Uses more electricity and runs hotter; on a laptop it noticeably shortens battery life."
 group = "Power plan"
-preset = "std"
+desc = "Switches the active power plan from Balanced to High performance, which keeps the CPU clocked higher, stops parking idle cores and turns off disk and PCIe power saving. Uses more electricity and runs hotter; on a laptop it noticeably shortens battery life."
+preset = "max"
 
 [[tweak.action]]
 type = "command"
@@ -28,11 +28,157 @@ exit 2
 '''
 
 [[tweak]]
+id = "processor-boost"
+name = "Power: processor boost aggressive on AC"
+group = "Power plan"
+desc = "Lets the CPU use its highest turbo boost level while plugged in instead of stepping back for power or heat reasons. Only affects short bursts of work, runs hotter and draws more power, and does nothing on battery."
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+powercfg /setacvalueindex scheme_current sub_processor PERFBOOSTMODE 2 2>$null
+powercfg /setacvalueindex scheme_current sub_processor PERFBOOSTPOL 100 2>$null
+powercfg /setactive scheme_current 2>$null
+exit 0
+'''
+reset = '''
+$a = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes').ActivePowerScheme
+$proc = '54533251-82be-4824-96c1-47b60b740d00'
+foreach ($s in @('be337238-0d82-4146-a960-4f3749d470c7', '45bcc044-d885-43e2-8605-ee0ec6e96b59')) {
+    Remove-Item -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\$a\$proc\$s" -Recurse -Force -ErrorAction SilentlyContinue
+}
+exit 0
+'''
+check = '''
+function Get-Ac([string]$set) {
+    $q = powercfg /qh SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 $set 2>$null
+    if (-not $q) { return $null }
+    $v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+    if ($v.Count -lt 2) { return $null }
+    return [Convert]::ToInt64($v[-2].Substring(2), 16)
+}
+$bm = Get-Ac 'be337238-0d82-4146-a960-4f3749d470c7'
+$bp = Get-Ac '45bcc044-d885-43e2-8605-ee0ec6e96b59'
+if ($null -eq $bm -or $null -eq $bp) { exit 2 }
+if ($bm -eq 2 -and $bp -eq 100) { exit 0 }
+exit 1
+'''
+
+[[tweak]]
+id = "advanced-pcie-lspm-off"
+name = "Advanced: PCIe link state power management off"
+group = "Power plan"
+desc = "Stops PCIe devices such as NVMe drives and graphics cards from dropping into low-power link states, which can remove stutter and wake-up hitches on some hardware. Uses more idle power and runs hotter; most systems see no difference."
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+os = "10"
+apply = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setactive SCHEME_CURRENT'
+reset = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 2; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 2; powercfg /setactive SCHEME_CURRENT'
+check = '''
+$q = powercfg /q SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2>$null
+if (-not $q) { exit 2 }
+$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+if ($v.Count -lt 2) { exit 2 }
+$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
+$dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
+if ($ac -eq 0 -and $dc -eq 0) { exit 0 }
+if ($ac -eq 2 -and $dc -eq 2) { exit 1 }
+exit 2
+'''
+
+[[tweak.action]]
+type = "command"
+os = "11"
+apply = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setactive SCHEME_CURRENT'
+reset = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 1; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 2; powercfg /setactive SCHEME_CURRENT'
+check = '''
+$q = powercfg /q SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2>$null
+if (-not $q) { exit 2 }
+$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+if ($v.Count -lt 2) { exit 2 }
+$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
+$dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
+if ($ac -eq 0 -and $dc -eq 0) { exit 0 }
+if ($ac -eq 1 -and $dc -eq 2) { exit 1 }
+exit 2
+'''
+
+[[tweak]]
+id = "nic-power"
+name = "Performance: NIC power saving off (adapters never sleep)"
+group = "Power plan"
+desc = "Stops Windows turning network adapters off to save power, which fixes some dropped connections and wake-on-LAN failures. Costs a little idle power; adapters added later are not covered unless this is applied again."
+needs = "reboot"
+preset = "max"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$netClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
+$nics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue)
+$netKeys = @(Get-ChildItem -LiteralPath $netClass -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })
+$fail = 0
+foreach ($a in $nics) {
+    $hit = $null
+    foreach ($k in $netKeys) {
+        $guid = (Get-ItemProperty -LiteralPath $k.PSPath -Name NetCfgInstanceId -ErrorAction SilentlyContinue).NetCfgInstanceId
+        if ($guid -and $guid -eq ('{' + $a.InterfaceGuid + '}')) { $hit = $k.PSPath; break }
+    }
+    if (-not $hit) {
+        foreach ($k in $netKeys) {
+            $desc = (Get-ItemProperty -LiteralPath $k.PSPath -Name DriverDesc -ErrorAction SilentlyContinue).DriverDesc
+            if ($desc -eq $a.InterfaceDescription) { $hit = $k.PSPath; break }
+        }
+    }
+    if ($hit) {
+        try { New-ItemProperty -LiteralPath $hit -Name PnPCapabilities -Value 24 -PropertyType DWord -Force -ErrorAction Stop | Out-Null } catch { $fail++ }
+    }
+}
+if ($fail -gt 0) { exit 1 }
+'''
+reset = '''
+$netClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
+$netKeys = @(Get-ChildItem -LiteralPath $netClass -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })
+foreach ($k in $netKeys) { Remove-ItemProperty -LiteralPath $k.PSPath -Name PnPCapabilities -ErrorAction SilentlyContinue }
+exit 0
+'''
+check = '''
+$netClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
+$nics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue)
+$netKeys = @(Get-ChildItem -LiteralPath $netClass -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })
+if ($nics.Count -eq 0 -or $netKeys.Count -eq 0) { exit 2 }
+$applied = 0
+$default = 0
+foreach ($a in $nics) {
+    $hit = $null
+    foreach ($k in $netKeys) {
+        $guid = (Get-ItemProperty -LiteralPath $k.PSPath -Name NetCfgInstanceId -ErrorAction SilentlyContinue).NetCfgInstanceId
+        if ($guid -and $guid -eq ('{' + $a.InterfaceGuid + '}')) { $hit = $k.PSPath; break }
+    }
+    if (-not $hit) {
+        foreach ($k in $netKeys) {
+            $desc = (Get-ItemProperty -LiteralPath $k.PSPath -Name DriverDesc -ErrorAction SilentlyContinue).DriverDesc
+            if ($desc -eq $a.InterfaceDescription) { $hit = $k.PSPath; break }
+        }
+    }
+    if (-not $hit) { continue }
+    $v = (Get-ItemProperty -LiteralPath $hit -Name PnPCapabilities -ErrorAction SilentlyContinue).PnPCapabilities
+    if ($v -eq 24) { $applied++ } else { $default++ }
+}
+if ($applied -gt 0 -and $default -eq 0) { exit 0 }
+if ($applied -eq 0) { exit 1 }
+exit 2
+'''
+
+[[tweak]]
 id = "power-timeouts"
 name = "Power: AC timeouts never, DC kept sane"
+group = "Power plan"
 desc = "Stops the screen, disks and PC from sleeping while it is plugged in. On battery the screen still turns off after 10 minutes and the PC sleeps after 20. The machine stays awake and warm whenever it is on AC power."
-group = "Timeouts"
-preset = "std"
+preset = "manual"
 
 [[tweak.action]]
 type = "command"
@@ -133,49 +279,11 @@ exit 2
 '''
 
 [[tweak]]
-id = "processor-boost"
-name = "Power: processor boost aggressive on AC"
-desc = "Lets the CPU use its highest turbo boost level while plugged in instead of stepping back for power or heat reasons. Only affects short bursts of work, runs hotter and draws more power, and does nothing on battery."
-group = "Processor boost"
-preset = "std"
-
-[[tweak.action]]
-type = "command"
-apply = '''
-powercfg /setacvalueindex scheme_current sub_processor PERFBOOSTMODE 2 2>$null
-powercfg /setacvalueindex scheme_current sub_processor PERFBOOSTPOL 100 2>$null
-powercfg /setactive scheme_current 2>$null
-exit 0
-'''
-reset = '''
-$a = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes').ActivePowerScheme
-$proc = '54533251-82be-4824-96c1-47b60b740d00'
-foreach ($s in @('be337238-0d82-4146-a960-4f3749d470c7', '45bcc044-d885-43e2-8605-ee0ec6e96b59')) {
-    Remove-Item -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\$a\$proc\$s" -Recurse -Force -ErrorAction SilentlyContinue
-}
-exit 0
-'''
-check = '''
-function Get-Ac([string]$set) {
-    $q = powercfg /qh SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 $set 2>$null
-    if (-not $q) { return $null }
-    $v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
-    if ($v.Count -lt 2) { return $null }
-    return [Convert]::ToInt64($v[-2].Substring(2), 16)
-}
-$bm = Get-Ac 'be337238-0d82-4146-a960-4f3749d470c7'
-$bp = Get-Ac '45bcc044-d885-43e2-8605-ee0ec6e96b59'
-if ($null -eq $bm -or $null -eq $bp) { exit 2 }
-if ($bm -eq 2 -and $bp -eq 100) { exit 0 }
-exit 1
-'''
-
-[[tweak]]
 id = "power-unhide-advanced"
 name = "Power: show hidden advanced power settings (boost, EPP, core parking, AHCI/NVMe/USB3 power, unattended sleep, console lock)"
-desc = "Unhides advanced power settings that Windows keeps hidden, adding processor boost mode, energy preference, core parking, storage and USB link power management, unattended sleep and console lock timeouts to Power Options. Only makes the controls visible; no value changes until you edit them."
 group = "Power plan"
-preset = "std"
+desc = "Unhides advanced power settings that Windows keeps hidden, adding processor boost mode, energy preference, core parking, storage and USB link power management, unattended sleep and console lock timeouts to Power Options. Only makes the controls visible; no value changes until you edit them."
+preset = "manual"
 
 [[tweak.action]]
 type = "registry"
@@ -250,119 +358,11 @@ apply = 2
 reset = 1
 
 [[tweak]]
-id = "advanced-pcie-lspm-off"
-name = "Advanced: PCIe link state power management off"
-desc = "Stops PCIe devices such as NVMe drives and graphics cards from dropping into low-power link states, which can remove stutter and wake-up hitches on some hardware. Uses more idle power and runs hotter; most systems see no difference."
-group = "advanced"
-preset = "std"
-
-[[tweak.action]]
-type = "command"
-os = "10"
-apply = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setactive SCHEME_CURRENT'
-reset = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 2; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 2; powercfg /setactive SCHEME_CURRENT'
-check = '''
-$q = powercfg /q SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2>$null
-if (-not $q) { exit 2 }
-$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
-if ($v.Count -lt 2) { exit 2 }
-$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
-$dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
-if ($ac -eq 0 -and $dc -eq 0) { exit 0 }
-if ($ac -eq 2 -and $dc -eq 2) { exit 1 }
-exit 2
-'''
-
-[[tweak.action]]
-type = "command"
-os = "11"
-apply = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 0; powercfg /setactive SCHEME_CURRENT'
-reset = 'powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 1; powercfg /setdcvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ee12f906-d277-404b-b6da-e5fa1a576df5 2; powercfg /setactive SCHEME_CURRENT'
-check = '''
-$q = powercfg /q SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2>$null
-if (-not $q) { exit 2 }
-$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
-if ($v.Count -lt 2) { exit 2 }
-$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
-$dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
-if ($ac -eq 0 -and $dc -eq 0) { exit 0 }
-if ($ac -eq 1 -and $dc -eq 2) { exit 1 }
-exit 2
-'''
-
-[[tweak]]
-id = "nic-power"
-name = "Performance: NIC power saving off (adapters never sleep)"
-desc = "Stops Windows turning network adapters off to save power, which fixes some dropped connections and wake-on-LAN failures. Costs a little idle power; adapters added later are not covered unless this is applied again."
-needs = "reboot"
-group = "Network"
-preset = "std"
-
-[[tweak.action]]
-type = "command"
-apply = '''
-$netClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-$nics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue)
-$netKeys = @(Get-ChildItem -LiteralPath $netClass -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })
-$fail = 0
-foreach ($a in $nics) {
-    $hit = $null
-    foreach ($k in $netKeys) {
-        $guid = (Get-ItemProperty -LiteralPath $k.PSPath -Name NetCfgInstanceId -ErrorAction SilentlyContinue).NetCfgInstanceId
-        if ($guid -and $guid -eq ('{' + $a.InterfaceGuid + '}')) { $hit = $k.PSPath; break }
-    }
-    if (-not $hit) {
-        foreach ($k in $netKeys) {
-            $desc = (Get-ItemProperty -LiteralPath $k.PSPath -Name DriverDesc -ErrorAction SilentlyContinue).DriverDesc
-            if ($desc -eq $a.InterfaceDescription) { $hit = $k.PSPath; break }
-        }
-    }
-    if ($hit) {
-        try { New-ItemProperty -LiteralPath $hit -Name PnPCapabilities -Value 24 -PropertyType DWord -Force -ErrorAction Stop | Out-Null } catch { $fail++ }
-    }
-}
-if ($fail -gt 0) { exit 1 }
-'''
-reset = '''
-$netClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-$netKeys = @(Get-ChildItem -LiteralPath $netClass -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })
-foreach ($k in $netKeys) { Remove-ItemProperty -LiteralPath $k.PSPath -Name PnPCapabilities -ErrorAction SilentlyContinue }
-exit 0
-'''
-check = '''
-$netClass = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-$nics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue)
-$netKeys = @(Get-ChildItem -LiteralPath $netClass -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })
-if ($nics.Count -eq 0 -or $netKeys.Count -eq 0) { exit 2 }
-$applied = 0
-$default = 0
-foreach ($a in $nics) {
-    $hit = $null
-    foreach ($k in $netKeys) {
-        $guid = (Get-ItemProperty -LiteralPath $k.PSPath -Name NetCfgInstanceId -ErrorAction SilentlyContinue).NetCfgInstanceId
-        if ($guid -and $guid -eq ('{' + $a.InterfaceGuid + '}')) { $hit = $k.PSPath; break }
-    }
-    if (-not $hit) {
-        foreach ($k in $netKeys) {
-            $desc = (Get-ItemProperty -LiteralPath $k.PSPath -Name DriverDesc -ErrorAction SilentlyContinue).DriverDesc
-            if ($desc -eq $a.InterfaceDescription) { $hit = $k.PSPath; break }
-        }
-    }
-    if (-not $hit) { continue }
-    $v = (Get-ItemProperty -LiteralPath $hit -Name PnPCapabilities -ErrorAction SilentlyContinue).PnPCapabilities
-    if ($v -eq 24) { $applied++ } else { $default++ }
-}
-if ($applied -gt 0 -and $default -eq 0) { exit 0 }
-if ($applied -eq 0) { exit 1 }
-exit 2
-'''
-
-[[tweak]]
 id = "hibernate-fast-startup"
 name = "Power: hibernation and fast startup off"
+group = "Sleep & hibernation"
 desc = "Turns off hibernation and Fast Startup and deletes the hibernation file, which takes about 40% of RAM on disk. Shutdowns become full cold boots, fixing skipped dual-boot menus and devices that wake in a stale state, but booting takes longer. Hibernate leaves the power menu."
 needs = "reboot"
-group = "Hibernation and fast startup"
 preset = "std"
 
 [[tweak.action]]
@@ -400,11 +400,26 @@ exit 1
 '''
 
 [[tweak]]
+id = "bitlocker-auto-encryption-off"
+name = "Security: automatic device encryption off"
+group = "Disk & cleanup"
+desc = "Stops Windows encrypting the system drive automatically on new installations and after a reset, for example when you sign in with a Microsoft account. Drives that are already encrypted stay encrypted."
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\BitLocker'
+name = "PreventDeviceEncryption"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
 id = "storage-sense-off"
 name = "Storage: Storage Sense off"
+group = "Disk & cleanup"
 desc = "Stops Storage Sense from automatically deleting temporary files and emptying the Recycle Bin. Nothing is cleaned in the background any more, so free space stays as it is until you clean up yourself and the disk can fill without a warning."
-group = "Storage Sense"
-preset = "std"
+preset = "max"
 
 [[tweak.action]]
 type = "registry"
@@ -425,11 +440,25 @@ apply = 0
 reset = 1
 
 [[tweak]]
+id = "task-diskcleanup-silentcleanup"
+name = "Storage: DiskCleanup SilentCleanup task off"
+group = "Disk & cleanup"
+desc = "Disables the scheduled Disk Cleanup task that Windows runs in the background to clear temporary files and old update leftovers. Nothing is cleaned automatically any more, so free space stays where it is until you clean up yourself."
+preset = "max"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\DiskCleanup\'
+name = "SilentCleanup"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak]]
 id = "advanced-reserved-storage-off"
 name = "Advanced: reserved storage off (re-enable before updates)"
+group = "Disk & cleanup"
 desc = "Releases the disk space Windows keeps in reserve for updates and servicing, usually several GB. Feature updates can then fail on a nearly full disk until it is turned back on, and Windows refuses the change while it is installing updates."
-group = "advanced"
-preset = "std"
+preset = "max"
 
 [[tweak.action]]
 type = "command"
@@ -445,10 +474,10 @@ exit 2
 [[tweak]]
 id = "advanced-ntfs-8dot3-off"
 name = "Advanced: NTFS 8.3 short names off"
+group = "Disk & cleanup"
 desc = "Stops NTFS creating old-style 8.3 short names for new files, which saves a little directory space and speeds up folder listings. Very old installers, some backup and antivirus tools and programs that rely on short paths can break. Existing short names are kept."
 needs = "reboot"
-group = "advanced"
-preset = "std"
+preset = "max"
 
 [[tweak.action]]
 type = "registry"
@@ -459,25 +488,11 @@ apply = 1
 reset = 2
 
 [[tweak]]
-id = "task-diskcleanup-silentcleanup"
-name = "Storage: DiskCleanup SilentCleanup task off"
-desc = "Disables the scheduled Disk Cleanup task that Windows runs in the background to clear temporary files and old update leftovers. Nothing is cleaned automatically any more, so free space stays where it is until you clean up yourself."
-group = "Storage Sense"
-preset = "std"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\DiskCleanup\'
-name = "SilentCleanup"
-apply = "disabled"
-reset = "enabled"
-
-[[tweak]]
 id = "system-restore-off"
 name = "Storage: System Restore off on system drive"
-desc = "Turns System Restore off and deletes the restore points it has saved, freeing the disk space they used. You lose the ability to roll the PC back after a bad driver, update or app install. Turning System Restore back on later does not bring the old points back."
 group = "System Restore"
-preset = "std"
+desc = "Turns System Restore off and deletes the restore points it has saved, freeing the disk space they used. You lose the ability to roll the PC back after a bad driver, update or app install. Turning System Restore back on later does not bring the old points back."
+preset = "max"
 
 [[tweak.action]]
 type = "registry"
@@ -532,9 +547,9 @@ reset = { delete = true }
 [[tweak]]
 id = "task-systemrestore-sr"
 name = "Storage: SystemRestore SR task off"
-desc = "Disables the scheduled task that creates System Restore points before updates and other system changes. No checkpoints are made automatically, so a bad change leaves nothing to roll back to."
 group = "System Restore"
-preset = "std"
+desc = "Disables the scheduled task that creates System Restore points before updates and other system changes. No checkpoints are made automatically, so a bad change leaves nothing to roll back to."
+preset = "max"
 
 [[tweak.action]]
 type = "task"
@@ -542,36 +557,3 @@ path = '\Microsoft\Windows\SystemRestore\'
 name = "SR"
 apply = "disabled"
 reset = "enabled"
-
-[[tweak]]
-id = "pagefile-off"
-name = "Storage: automatic pagefile off (16GB+ RAM)"
-desc = "Removes the page file, so Windows has no swap space on disk and frees several GB; only runs on machines with 16 GB of RAM or more. Programs hit out-of-memory errors when memory demand exceeds RAM, and no crash dump can be written."
-needs = "reboot"
-group = "Pagefile"
-preset = "max"
-
-[[tweak.action]]
-type = "command"
-apply = '''
-$cs = Get-CimInstance Win32_ComputerSystem
-if ($null -eq $cs) { exit 2 }
-if ($cs.TotalPhysicalMemory -lt 16GB) { Write-Output 'skip: needs 16GB+ RAM'; exit 3 }
-try {
-    Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $false } -ErrorAction Stop
-    Get-CimInstance -Query 'SELECT * FROM Win32_PageFileSetting' -ErrorAction SilentlyContinue | Remove-CimInstance -ErrorAction SilentlyContinue
-} catch { exit 3 }
-Write-Output 'pagefile disabled, reboot to take effect'
-'''
-reset = '''
-$cs = Get-CimInstance Win32_ComputerSystem
-if ($null -ne $cs) { Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true } -ErrorAction SilentlyContinue }
-exit 0
-'''
-check = '''
-$cs = Get-CimInstance Win32_ComputerSystem
-if ($null -eq $cs) { exit 2 }
-if ($cs.AutomaticManagedPagefile -eq $false) { exit 0 }
-if ($cs.AutomaticManagedPagefile -eq $true) { exit 1 }
-exit 2
-'''

@@ -1,0 +1,214 @@
+meta = { id = "updates", title = "Windows Update", description = "Insider builds off, driver updates excluded, automatic updates off in max, Delivery Optimization peer downloads off" }
+
+[[tweak]]
+id = "wu-insider-off"
+name = "Updates: Insider preview builds off"
+group = "Updates"
+desc = "Blocks enrolling this PC in the Windows Insider Program, so preview builds cannot be offered or installed. Regular updates are unaffected."
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\PreviewBuilds'
+name = "AllowBuildPreview"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "wu-drivers-off"
+name = "Updates: no driver installs from Windows Update"
+group = "Updates"
+desc = "Stops Windows Update from finding and installing device drivers and device metadata. New hardware needs a driver from the manufacturer or Device Manager, and device-specific apps or icons delivered with downloaded metadata may be missing."
+preset = "std"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\DriverSearching'
+name = "DontSearchWindowsUpdate"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\DriverSearching'
+name = "DriverUpdateWizardWuSearchEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\DriverSearching'
+name = "DontPromptForWindowsUpdate"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
+name = "DontPromptForWindowsUpdate"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
+name = "SearchOrderConfig"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "ExcludeWUDriversInQualityUpdate"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "ExcludeWUDriversInQualityUpdate"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "ExcludeWUDriversInQualityUpdate"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata'
+name = "PreventDeviceMetadataFromNetwork"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata'
+name = "PreventDeviceMetadataFromNetwork"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'
+name = "SearchOrderConfig"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'
+name = "DontSearchWindowsUpdate"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "wu-auto-updates-off"
+name = "Updates: automatic updates off (manual Check for updates still works)"
+group = "Updates"
+desc = "Stops Windows Update from downloading and installing updates on its own, and on Windows 10 marks updates paused until 2038. Checking for updates by hand still works. The policy is legacy and Windows 11 may ignore it, so security updates and Defender definitions can still install."
+preset = "max"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+name = "NoAutoUpdate"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "FlightSettingsMaxPauseDays"
+regtype = "dword"
+apply = 5269
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "PauseFeatureUpdatesStartTime"
+regtype = "sz"
+apply = "2023-08-17T12:47:51Z"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "PauseFeatureUpdatesEndTime"
+regtype = "sz"
+apply = "2038-01-19T03:14:07Z"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "PauseQualityUpdatesStartTime"
+regtype = "sz"
+apply = "2023-08-17T12:47:51Z"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "PauseQualityUpdatesEndTime"
+regtype = "sz"
+apply = "2038-01-19T03:14:07Z"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "PauseUpdatesStartTime"
+regtype = "sz"
+apply = "2023-08-17T12:47:51Z"
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+name = "PauseUpdatesExpiryTime"
+regtype = "sz"
+apply = "2038-01-19T03:14:07Z"
+reset = { delete = true }
+
+[[tweak]]
+id = "delivery-optimization"
+name = "Telemetry: Delivery Optimization P2P off"
+group = "Delivery Optimization"
+desc = "Stops Windows sharing updates and Store downloads with other PCs and fetching them from Microsoft's cloud cache, so downloads come straight from Microsoft. Updates can be slower when several PCs on one connection update at once."
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
+name = "DODownloadMode"
+regtype = "dword"
+apply = 0
+reset = { delete = true }

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,7 +6,12 @@ use std::path::{Path, PathBuf};
 #[allow(dead_code)]
 mod schema;
 
-use schema::{Action, AppGroup, Pack, RegType, RegistryValue, Value};
+#[path = "src/validate.rs"]
+#[allow(dead_code)]
+mod validate;
+
+use schema::AppGroup;
+use validate::PackFile;
 
 fn main() {
     let manifest =
@@ -17,65 +21,34 @@ fn main() {
     let assets = list_files(&manifest.join("assets"), "");
     let scripts = list_files(&manifest.join("scripts"), "ps1");
     let mut errors = Vec::new();
-    let mut pack_ids: HashMap<String, PathBuf> = HashMap::new();
-    let mut tweak_ids: HashMap<String, PathBuf> = HashMap::new();
+    let mut names = Vec::new();
+    let mut loaded = Vec::new();
     for path in &packs {
+        let name = file_name(path);
         let Ok(text) = fs::read_to_string(path)
-            .map_err(|err| errors.push(format!("{}: {err}", path.display())))
+            .map_err(|err| errors.push(format!("{name}: {err}")))
         else {
             continue;
         };
-        let pack = match toml::from_str::<Pack>(&text) {
-            Ok(pack) => pack,
-            Err(err) => {
-                errors.push(format!("{}: {err}", path.display()));
-                continue;
+        match validate::load(&name, &text) {
+            Ok(pack) => {
+                names.push(name);
+                loaded.push(pack);
             }
-        };
-        check_dupe(&mut pack_ids, &pack.meta.id, path, "pack id", &mut errors);
-        if pack.tweak.is_empty() {
-            errors.push(err(path, "-", "pack has no tweaks"));
-        }
-        for tweak in &pack.tweak {
-            check_dupe(&mut tweak_ids, &tweak.id, path, "tweak id", &mut errors);
-            if tweak.action.is_empty() {
-                errors.push(err(path, &tweak.id, "tweak has no actions"));
-            }
-            let desc_len = tweak.desc.chars().count();
-            if tweak.desc.trim().is_empty() || desc_len > 300 || tweak.desc.contains('\n') {
-                errors.push(err(
-                    path,
-                    &tweak.id,
-                    "desc must be one line of 1-300 characters",
-                ));
-            }
-            if pack.meta.oneway() && tweak.preset.is_some() {
-                errors.push(err(path, &tweak.id, "oneway tweak must not have preset"));
-            }
-            if !pack.meta.oneway() && tweak.preset.is_none() {
-                errors.push(err(
-                    path,
-                    &tweak.id,
-                    "tweak is missing preset (min|std|max|manual)",
-                ));
-            }
-            for action in &tweak.action {
-                if let (Some(tweak_os), Some(action_os)) = (tweak.os, action.os())
-                    && tweak_os != action_os
-                {
-                    errors.push(err(path, &tweak.id, "action os contradicts tweak os"));
-                }
-                validate_action(
-                    action,
-                    pack.meta.oneway(),
-                    path,
-                    &tweak.id,
-                    &manifest,
-                    &mut errors,
-                );
-            }
+            Err(err) => errors.push(err),
         }
     }
+    let assets_dir = manifest.join("assets");
+    let asset_exists = |name: &str| assets_dir.join(name).is_file();
+    let files = loaded
+        .iter()
+        .zip(&names)
+        .map(|(pack, name)| PackFile {
+            name: name.as_str(),
+            pack,
+        })
+        .collect::<Vec<PackFile<'_>>>();
+    errors.extend(validate::validate(&files, &asset_exists));
     for path in &apps {
         let Ok(text) = fs::read_to_string(path)
             .map_err(|err| errors.push(format!("{}: {err}", path.display())))
@@ -112,6 +85,13 @@ fn main() {
     }
 }
 
+fn file_name(path: &Path) -> String {
+    return path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+}
+
 fn list_files(dir: &Path, ext: &str) -> Vec<PathBuf> {
     let mut files = fs::read_dir(dir)
         .into_iter()
@@ -124,95 +104,6 @@ fn list_files(dir: &Path, ext: &str) -> Vec<PathBuf> {
         .collect::<Vec<PathBuf>>();
     files.sort();
     return files;
-}
-
-fn err(path: &Path, tweak_id: &str, message: &str) -> String {
-    return format!("{} tweak '{tweak_id}': {message}", path.display());
-}
-
-fn check_dupe(
-    seen: &mut HashMap<String, PathBuf>,
-    id: &str,
-    path: &Path,
-    kind: &str,
-    errors: &mut Vec<String>,
-) {
-    if let Some(first) = seen.get(id) {
-        errors.push(format!(
-            "{}, duplicate {kind} '{id}' (also in {})",
-            path.display(),
-            first.display()
-        ));
-    } else {
-        seen.insert(String::from(id), path.to_path_buf());
-    }
-}
-
-fn reg_ok(regtype: RegType, value: &RegistryValue) -> bool {
-    return match (regtype, value) {
-        (RegType::Dword, RegistryValue::U32(_)) => true,
-        (RegType::Dword, RegistryValue::U64(n)) => *n <= u32::MAX as u64,
-        (RegType::Qword, RegistryValue::U32(_) | RegistryValue::U64(_)) => true,
-        (RegType::Sz | RegType::ExpandSz, RegistryValue::Str(_)) => true,
-        (RegType::MultiSz, RegistryValue::Multi(_)) => true,
-        (RegType::Binary, RegistryValue::Binary(_)) => true,
-        _ => false,
-    };
-}
-
-fn validate_action(
-    action: &Action,
-    oneway: bool,
-    path: &Path,
-    tweak_id: &str,
-    manifest: &Path,
-    errors: &mut Vec<String>,
-) {
-    let mut fail = |message: String| errors.push(err(path, tweak_id, &message));
-    let (kind, has_reset) = match action {
-        Action::Registry(act) => {
-            for (field, payload) in [("apply", Some(&act.apply)), ("reset", act.reset.as_ref())] {
-                let Some(Value::Val(value)) = payload else {
-                    continue;
-                };
-                if !reg_ok(act.regtype, value) {
-                    fail(format!(
-                        "registry {field} value does not match regtype {:?}",
-                        act.regtype
-                    ));
-                }
-            }
-            ("registry", act.reset.is_some())
-        }
-        Action::Service(act) => ("service", act.reset.is_some()),
-        Action::Task(act) => ("task", act.reset.is_some()),
-        Action::Command(act) => ("command", act.reset.is_some()),
-        Action::Appx(_) => {
-            if !oneway {
-                fail(String::from(
-                    "appx action is forbidden in a non-oneway pack",
-                ));
-            }
-            return;
-        }
-        Action::File(act) => {
-            if !manifest.join("assets").join(&act.from).is_file() {
-                fail(format!(
-                    "file from '{}' does not exist in assets/",
-                    act.from
-                ));
-            }
-            return;
-        }
-    };
-    if oneway && has_reset {
-        fail(format!(
-            "{kind} action must not have reset in a oneway pack"
-        ));
-    }
-    if !oneway && !has_reset {
-        fail(format!("{kind} action is missing reset"));
-    }
 }
 
 fn write_embeds(

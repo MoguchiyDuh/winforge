@@ -23,7 +23,7 @@ use crate::catalog;
 use crate::engine;
 use crate::mas;
 use crate::schema::{AppGroup, Pack};
-use crate::select::{Selection, Tier};
+use crate::select::{self, Selection, Tier};
 use crate::sys;
 use crate::winget::{self, AppResult};
 
@@ -35,7 +35,6 @@ type Tui = Terminal<CrosstermBackend<io::Stdout>>;
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
     Pack(usize),
-    Declutter,
     Apps,
     Activate,
 }
@@ -43,8 +42,9 @@ enum Screen {
 enum Modal {
     Quit,
     Oneway {
-        normal: Vec<Target>,
-        oneway: Vec<Target>,
+        targets: Vec<Target>,
+        oneway: usize,
+        armed: bool,
     },
 }
 
@@ -54,7 +54,6 @@ struct Target {
 }
 
 enum Row {
-    Header,
     Group,
     Tweak(usize, usize),
     AppEntry(usize, usize),
@@ -73,8 +72,7 @@ enum Hover {
 
 struct App {
     packs: Arc<Vec<Pack>>,
-    normal: Vec<usize>,
-    oneway: Vec<usize>,
+    order: Vec<usize>,
     groups: Vec<AppGroup>,
     app_results: HashMap<String, String>,
     winget_ready: Option<bool>,
@@ -89,6 +87,7 @@ struct App {
     sidebar_state: ListState,
     list_state: ListState,
     modal: Option<Modal>,
+    notice: Option<String>,
     should_quit: bool,
     busy: Option<&'static str>,
     job_rx: Option<Receiver<JobMsg>>,
@@ -276,32 +275,20 @@ fn drain_job(app: &mut App) {
 
 impl App {
     fn new(packs: Vec<Pack>) -> App {
-        let normal: Vec<usize> = packs
-            .iter()
-            .enumerate()
-            .filter(|(_, pack)| !pack.meta.oneway())
-            .map(|(index, _)| index)
-            .collect();
-        let oneway: Vec<usize> = packs
-            .iter()
-            .enumerate()
-            .filter(|(_, pack)| pack.meta.oneway())
-            .map(|(index, _)| index)
-            .collect();
+        let order: Vec<usize> = (0..packs.len()).collect();
         let build = match sys::windows_build() {
             Ok(number) => number.to_string(),
             Err(_) => String::from("?"),
         };
         let mut app = App {
             packs: Arc::new(packs),
-            normal,
-            oneway,
+            order,
             groups: catalog::app_groups(),
             app_results: HashMap::new(),
             winget_ready: None,
             winget_probe: None,
             foreign_user: sys::foreign_user_warning().is_some(),
-            screen: Screen::Declutter,
+            screen: Screen::Apps,
             cursor: 0,
             focus: Focus::List,
             sidebar_cursor: 0,
@@ -310,6 +297,7 @@ impl App {
             sidebar_state: ListState::default(),
             list_state: ListState::default(),
             modal: None,
+            notice: None,
             should_quit: false,
             busy: None,
             job_rx: None,
@@ -319,7 +307,7 @@ impl App {
             build,
             admin: sys::is_admin(),
         };
-        if let Some(&first) = app.normal.first() {
+        if let Some(&first) = app.order.first() {
             app.screen = Screen::Pack(first);
         }
         app.sidebar_state.select(Some(app.screen_to_sidebar()));
@@ -328,28 +316,24 @@ impl App {
     }
 
     fn sidebar_len(&self) -> usize {
-        return self.normal.len() + 3;
+        return self.order.len() + 2;
     }
 
     fn screen_to_sidebar(&self) -> usize {
         match self.screen {
             Screen::Pack(p) => {
-                return self.normal.iter().position(|&x| x == p).unwrap_or(0);
+                return self.order.iter().position(|&x| x == p).unwrap_or(0);
             }
-            Screen::Declutter => return self.normal.len(),
-            Screen::Apps => return self.normal.len() + 1,
-            Screen::Activate => return self.normal.len() + 2,
+            Screen::Apps => return self.order.len(),
+            Screen::Activate => return self.order.len() + 1,
         }
     }
 
     fn sidebar_to_screen(&self, index: usize) -> Screen {
-        if index < self.normal.len() {
-            return Screen::Pack(self.normal[index]);
+        if index < self.order.len() {
+            return Screen::Pack(self.order[index]);
         }
-        if index == self.normal.len() {
-            return Screen::Declutter;
-        }
-        if index == self.normal.len() + 1 {
+        if index == self.order.len() {
             return Screen::Apps;
         }
         return Screen::Activate;
@@ -379,14 +363,6 @@ impl App {
                     rows.push(Row::Tweak(p, t));
                 }
             }
-            Screen::Declutter => {
-                for &p in &self.oneway {
-                    rows.push(Row::Header);
-                    for t in 0..self.packs[p].tweak.len() {
-                        rows.push(Row::Tweak(p, t));
-                    }
-                }
-            }
             Screen::Apps => {
                 for (g, group) in self.groups.iter().enumerate() {
                     rows.push(Row::Group);
@@ -403,12 +379,6 @@ impl App {
     fn ensure_current_statuses(&mut self) {
         match self.screen {
             Screen::Pack(p) => self.load_status(p),
-            Screen::Declutter => {
-                let indices: Vec<usize> = self.oneway.clone();
-                for p in indices {
-                    self.load_status(p);
-                }
-            }
             Screen::Apps => {
                 if let Some(rx) = self.winget_probe.as_ref() {
                     match rx.try_recv() {
@@ -520,7 +490,7 @@ impl App {
                 let app = &self.groups[*g].app[*a];
                 Some(Hover::AppEntry(app.id.clone()))
             }
-            Row::Header | Row::Group => None,
+            Row::Group => None,
         };
     }
 
@@ -532,6 +502,14 @@ impl App {
             Hover::Tweak(_, id) => id,
             Hover::AppEntry(id) => id,
         };
+        if !self.selection.contains(&id)
+            && let Some(other) = select::first_conflict(&self.packs, &self.selection, &id)
+        {
+            self.notice = Some(format!(
+                "{id} conflicts with {other}; clear {other} first"
+            ));
+            return;
+        }
         self.selection.toggle(&id);
     }
 
@@ -541,23 +519,18 @@ impl App {
                 let id = self.packs[p].meta.id.clone();
                 self.selection.select_category(&self.packs, &id, value);
             }
-            Screen::Declutter => {
-                for &p in &self.oneway {
-                    let id = self.packs[p].meta.id.clone();
-                    self.selection.select_category(&self.packs, &id, value);
-                }
-            }
             Screen::Apps | Screen::Activate => {}
         }
     }
 
-    fn targets_for(&self, pack_indices: &[usize]) -> Vec<Target> {
+    fn targets_for(&self, resettable: bool) -> Vec<Target> {
         let mut targets = Vec::new();
         if self.selection.is_empty() {
             let Some(Hover::Tweak(p, id)) = self.hovered() else {
                 return targets;
             };
-            if pack_indices.contains(&p) {
+            let tweak = self.packs[p].tweak.iter().find(|tweak| tweak.id == id);
+            if !resettable || tweak.is_none_or(|tweak| !tweak.oneway()) {
                 targets.push(Target {
                     pack: p,
                     ids: vec![id],
@@ -566,11 +539,12 @@ impl App {
             return targets;
         }
         let selected = self.selection.ids();
-        for &p in pack_indices {
+        for &p in &self.order {
             let ids: Vec<String> = self.packs[p]
                 .tweak
                 .iter()
                 .filter(|tweak| selected.contains(&tweak.id))
+                .filter(|tweak| !resettable || !tweak.oneway())
                 .map(|tweak| tweak.id.clone())
                 .collect();
             if !ids.is_empty() {
@@ -580,6 +554,18 @@ impl App {
         return targets;
     }
 
+    fn oneway_count(&self, targets: &[Target]) -> usize {
+        let mut count = 0usize;
+        for target in targets {
+            for tweak in &self.packs[target.pack].tweak {
+                if target.ids.contains(&tweak.id) && tweak.oneway() {
+                    count += 1;
+                }
+            }
+        }
+        return count;
+    }
+
     fn request_apply(&mut self) {
         match self.screen {
             Screen::Apps => self.apps_install(),
@@ -587,33 +573,37 @@ impl App {
                 let _ = mas::run();
             }
             Screen::Pack(_) => {
-                let normal = self.targets_for(&self.normal);
-                let oneway = self.targets_for(&self.oneway);
-                if !oneway.is_empty() {
-                    self.modal = Some(Modal::Oneway { normal, oneway });
+                if let Some((first, second)) = select::selected_conflicts(&self.packs, &self.selection).first() {
+                    self.notice = Some(format!("{first} conflicts with {second}; clear one of them"));
                     return;
                 }
-                if !normal.is_empty() {
-                    self.pending_apply = Some(normal);
+                let targets = self.targets_for(false);
+                if targets.is_empty() {
+                    return;
                 }
-            }
-            Screen::Declutter => {
-                let oneway = self.targets_for(&self.oneway);
-                if !oneway.is_empty() {
+                let oneway = self.oneway_count(&targets);
+                if oneway > 0 {
                     self.modal = Some(Modal::Oneway {
-                        normal: Vec::new(),
+                        targets,
                         oneway,
+                        armed: false,
                     });
+                    return;
                 }
+                self.pending_apply = Some(targets);
             }
         }
     }
 
     fn request_reset(&mut self) {
-        let targets = self.targets_for(&self.normal);
-        if !targets.is_empty() {
-            self.pending_reset = Some(targets);
+        let targets = self.targets_for(true);
+        if targets.is_empty() {
+            self.notice = Some(String::from(
+                "nothing to reset: one-way tweaks cannot be undone",
+            ));
+            return;
         }
+        self.pending_reset = Some(targets);
     }
 
     fn request_quit(&mut self) {
@@ -674,6 +664,7 @@ fn handle_event(app: &mut App, ev: Event) {
             if app.modal.is_some() {
                 handle_modal_key(app, key.code);
             } else {
+                app.notice = None;
                 handle_key(app, key.code);
             }
         }
@@ -684,14 +675,20 @@ fn handle_event(app: &mut App, ev: Event) {
 fn handle_modal_key(app: &mut App, code: KeyCode) {
     match code {
         KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
-            let Some(modal) = app.modal.take() else {
+            let Some(modal) = app.modal.as_mut() else {
                 return;
             };
             match modal {
-                Modal::Quit => app.should_quit = true,
-                Modal::Oneway { normal, oneway } => {
-                    let mut targets = normal;
-                    targets.extend(oneway);
+                Modal::Quit => {
+                    app.should_quit = true;
+                    app.modal = None;
+                }
+                Modal::Oneway { armed, .. } if !*armed => {
+                    *armed = true;
+                }
+                Modal::Oneway { targets, .. } => {
+                    let targets = std::mem::take(targets);
+                    app.modal = None;
                     if !targets.is_empty() {
                         app.pending_apply = Some(targets);
                     }
@@ -816,7 +813,6 @@ fn draw(frame: &mut Frame, app: &mut App) {
     draw_sidebar(frame, body[0], app);
     match app.screen {
         Screen::Pack(p) => draw_pack(frame, body[1], app, p),
-        Screen::Declutter => draw_declutter(frame, body[1], app),
         Screen::Apps => draw_apps(frame, body[1], app),
         Screen::Activate => draw_console_placeholder(
             frame,
@@ -832,6 +828,7 @@ fn draw(frame: &mut Frame, app: &mut App) {
         app.modal.is_some(),
         app.busy,
         app.screen == Screen::Apps,
+        app.notice.as_deref(),
     );
     if let Some(modal) = &app.modal {
         let selected = app.selection.ids().len();
@@ -888,12 +885,11 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 
 fn draw_sidebar(frame: &mut Frame, area: Rect, app: &mut App) {
     let mut items: Vec<ListItem> = Vec::new();
-    for &p in &app.normal {
+    for &p in &app.order {
         items.push(ListItem::new(Line::from(Span::raw(
             app.packs[p].meta.title.clone(),
         ))));
     }
-    items.push(ListItem::new(Line::from(Span::raw("Declutter"))));
     items.push(ListItem::new(Line::from(Span::raw("Apps (winget)"))));
     items.push(ListItem::new(Line::from(Span::raw("Activate Windows"))));
     let highlight = if matches!(app.focus, Focus::Sidebar) {
@@ -943,31 +939,6 @@ fn draw_pack(frame: &mut Frame, area: Rect, app: &mut App, p: usize) {
         .highlight_style(highlight)
         .highlight_symbol(if focused { "> " } else { "  " });
     frame.render_stateful_widget(list, area, &mut app.list_state);
-}
-
-fn draw_declutter(frame: &mut Frame, area: Rect, app: &mut App) {
-    let chunks = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(area);
-    let banner = Paragraph::new(Line::from(Span::styled(
-        "ONE-WAY - CANNOT BE UNDONE",
-        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-    )));
-    frame.render_widget(banner, chunks[0]);
-    let mut items: Vec<ListItem> = Vec::new();
-    for &p in &app.oneway {
-        items.push(ListItem::new(pack_title(app, p)));
-        for t in 0..app.packs[p].tweak.len() {
-            items.push(ListItem::new(tweak_line(app, p, t)));
-        }
-    }
-    let list = List::new(items)
-        .block(Block::bordered().title(" declutter "))
-        .highlight_style(
-            Style::default()
-                .bg(Color::DarkGray)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("> ");
-    frame.render_stateful_widget(list, chunks[1], &mut app.list_state);
 }
 
 fn draw_apps(frame: &mut Frame, area: Rect, app: &mut App) {
@@ -1059,9 +1030,12 @@ fn draw_footer(
     modal: bool,
     busy: Option<&'static str>,
     apps: bool,
+    notice: Option<&str>,
 ) {
     let text = if let Some(label) = busy {
         format!("working: {label}")
+    } else if let Some(notice) = notice {
+        notice.to_string()
     } else if modal {
         String::from("y = confirm  n/Esc = cancel")
     } else if apps {
@@ -1073,7 +1047,7 @@ fn draw_footer(
             "h/l focus pane  j/k move  space toggle  a/A select all  x/X clear  1/2/3 preset  enter apply  u undo  q quit",
         )
     };
-    let style = if busy.is_some() {
+    let style = if busy.is_some() || notice.is_some() {
         Style::default().fg(Color::Yellow)
     } else {
         Style::default().fg(Color::DarkGray)
@@ -1099,30 +1073,34 @@ fn draw_modal(frame: &mut Frame, area: Rect, modal: &Modal, selected: usize) {
             ],
             Color::Yellow,
         ),
-        Modal::Oneway { normal, oneway } => {
-            let count: usize = normal
-                .iter()
-                .chain(oneway.iter())
-                .map(|t| t.ids.len())
-                .sum();
-            (
-                " one-way apply ",
-                vec![
-                    Line::from(Span::styled(
-                        "ONE-WAY - CANNOT BE UNDONE",
-                        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-                    )),
-                    Line::from(format!(
-                        "about to apply {count} tweak(s) that cannot be reset"
-                    )),
-                    Line::default(),
-                    Line::from(Span::styled(
-                        "continue? y/n",
-                        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-                    )),
-                ],
-                Color::Red,
-            )
+        Modal::Oneway {
+            targets,
+            oneway,
+            armed,
+        } => {
+            let count: usize = targets.iter().map(|target| target.ids.len()).sum();
+            let mut lines = vec![
+                Line::from(Span::styled(
+                    "ONE-WAY - CANNOT BE UNDONE",
+                    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+                )),
+                Line::from(format!(
+                    "about to apply {count} tweak(s), {oneway} of them one-way (cannot be reset)"
+                )),
+                Line::default(),
+            ];
+            if *armed {
+                lines.push(Line::from(Span::styled(
+                    "press y again to confirm",
+                    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+                )));
+            } else {
+                lines.push(Line::from(Span::styled(
+                    "continue? y/n",
+                    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+                )));
+            }
+            (" one-way apply ", lines, Color::Red)
         }
     };
     let width = 60.min(area.width.saturating_sub(2));
@@ -1209,7 +1187,7 @@ fn tweak_line(app: &App, pack_index: usize, tweak_index: usize) -> Line<'static>
         Some(status) => status_letter(status),
         None => ("?", Color::DarkGray),
     };
-    let spans = vec![
+    let mut spans = vec![
         Span::styled(mark.to_string(), Style::default().fg(mark_color)),
         Span::raw(" "),
         Span::styled(
@@ -1219,8 +1197,15 @@ fn tweak_line(app: &App, pack_index: usize, tweak_index: usize) -> Line<'static>
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(" "),
-        Span::raw(tweak.name.clone()),
     ];
+    if tweak.oneway() {
+        spans.push(Span::styled(
+            "!",
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::raw(" "));
+    }
+    spans.push(Span::raw(tweak.name.clone()));
     return Line::from(spans);
 }
 

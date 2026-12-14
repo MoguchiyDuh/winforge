@@ -1,141 +1,11 @@
-meta = { id = "security", title = "Security", description = "Disables Defender (policy, preferences, services, tamper pin, realtime suspend toggle), firewall, UAC prompts, VBS/HVCI, SmartScreen and SMB1. Turn Tamper Protection OFF manually in Windows Security before applying. SMB1 off breaks old NAS sharing" }
-
-[[tweak]]
-id = "uac-never-notify"
-name = "UAC: never notify (EnableLUA stays on)"
-desc = "Stops User Account Control prompting: anything started by an administrator gets full administrator rights without asking, and the screen no longer dims. Standard users are still refused elevation. Leaves the PC open to malware that silently gains administrator rights."
-group = "UAC never notify"
-preset = "max"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-name = "ConsentPromptBehaviorAdmin"
-regtype = "dword"
-apply = 0
-reset = 5
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-name = "PromptOnSecureDesktop"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-name = "EnableLUA"
-regtype = "dword"
-apply = 1
-reset = 1
-
-[[tweak]]
-id = "firewall-disable"
-name = "Firewall: all profiles disabled"
-desc = "Turns off Windows Firewall on domain, private and public networks, so nothing filters incoming connections and services listening on this PC are reachable from the network. Leaves the PC without a firewall."
-group = "Firewall off"
-preset = "max"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile'
-name = "EnableFirewall"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile'
-name = "EnableFirewall"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile'
-name = "EnableFirewall"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "command"
-apply = 'Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled False'
-reset = 'Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True'
-check = '''
-try { $profs = @(Get-NetFirewallProfile -ErrorAction Stop) } catch { exit 2 }
-if ($profs.Count -ne 3) { exit 2 }
-$off = 0
-$on = 0
-foreach ($p in $profs) {
-    if ($p.Enabled -eq $false) { $off++ }
-    elseif ($p.Enabled -eq $true) { $on++ }
-    else { exit 2 }
-}
-if ($off -eq 3) { exit 0 }
-if ($on -eq 3) { exit 1 }
-exit 2
-'''
-
-[[tweak]]
-id = "vbs-hvci-off"
-name = "VBS/HVCI: hypervisor and Memory Integrity off"
-desc = "Turns off virtualization-based security and Memory Integrity and stops the hypervisor starting at boot. Frees the overhead for VMs and some anti-cheat tools but breaks WSL2, Hyper-V, Windows Sandbox and Credential Guard. Removes the protection that keeps malicious drivers out of the kernel."
-needs = "reboot"
-group = "VBS / HVCI disable"
-preset = "max"
-
-[[tweak.action]]
-type = "command"
-apply = 'bcdedit /set hypervisorlaunchtype off'
-reset = 'bcdedit /set hypervisorlaunchtype auto'
-check = '''
-$f = Join-Path $env:TEMP 'wf-bcd.txt'
-& "$env:SystemRoot\System32\bcdedit.exe" /enum '{current}' | Set-Content -LiteralPath $f
-$out = Get-Content -LiteralPath $f
-Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
-if ($LASTEXITCODE -ne 0) { exit 2 }
-$line = @($out | Where-Object { $_ -match 'hypervisorlaunchtype\s+(\S+)' })[0]
-if (-not $line) { exit 1 }
-if ($line -match 'hypervisorlaunchtype\s+off\s*$') { exit 0 }
-if ($line -match 'hypervisorlaunchtype\s+(auto|on)\s*$') { exit 1 }
-exit 2
-'''
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard'
-name = "EnableVirtualizationBasedSecurity"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard'
-name = "RequirePlatformSecurityFeatures"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity'
-name = "Enabled"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
+meta = { id = "security", title = "Security", description = "Defender policy, preferences, services and scan tasks off, Security Center autostart and nags off, SmartScreen, UAC and firewall off; needs Tamper Protection off" }
 
 [[tweak]]
 id = "defender-policy"
 name = "Defender: DisableAntiSpyware/DisableAntiVirus policy"
+group = "Defender"
 desc = "Turns off Defender through policy: antivirus engine, real-time protection, behavior monitoring, network scanning, cloud lookup and sample submission. Tamper Protection has to be off first, and current client builds ignore the main disable switches. Leaves the PC without antivirus."
 needs = "reboot"
-group = "Defender policy"
 preset = "max"
 
 [[tweak.action]]
@@ -238,8 +108,8 @@ reset = { delete = true }
 [[tweak]]
 id = "defender-mppreference"
 name = "Defender: Set-MpPreference kill switches"
+group = "Defender"
 desc = "Switches off Defender's real-time, behavior, script, archive, removable-drive and downloaded-file scanning plus cloud lookup and sample submission, using Defender's own settings. Tamper Protection undoes these unless it is off first. Leaves the PC without antivirus."
-group = "Defender preferences"
 preset = "max"
 
 [[tweak.action]]
@@ -295,9 +165,9 @@ Set-MpPreference -EnableNetworkProtection Disabled
 [[tweak]]
 id = "defender-services"
 name = "Defender: services and drivers disabled"
+group = "Defender"
 desc = "Disables the Defender antivirus service, its network inspection service, the security center services and the Defender drivers, so nothing scans files or reports threats. Tamper Protection must be off first and Defender may switch parts of itself back on. Leaves the PC without antivirus."
 needs = "reboot"
-group = "Defender services and scan tasks"
 preset = "max"
 
 [[tweak.action]]
@@ -351,9 +221,9 @@ reset = "boot"
 [[tweak]]
 id = "defender-tamperprotection"
 name = "Defender: pin TamperProtection off"
+group = "Defender"
 desc = "Clears Defender's Tamper Protection flag so other tools can change Defender settings. While Tamper Protection is still on in Windows Security the write is ignored, so turn it off there first. Removes the guard that stops malware from disabling Defender."
 needs = "reboot"
-group = "Defender policy"
 preset = "max"
 
 [[tweak.action]]
@@ -367,9 +237,9 @@ reset = { delete = true }
 [[tweak]]
 id = "defender-realtime-suspend"
 name = "Security: suspend Defender real-time monitoring (red warning)"
-group = "Defender preferences"
-preset = "max"
+group = "Defender"
 desc = "Pauses Defender real-time scanning, so files are no longer checked as they are opened or downloaded. Windows Security shows a red warning for as long as it is off. Leaves the PC without real-time antivirus."
+preset = "max"
 
 [[tweak.action]]
 type = "command"
@@ -396,26 +266,53 @@ exit 2
 '''
 
 [[tweak]]
-id = "securityhealth-account-state"
-name = "Security: MS account protection page flag"
-desc = "Clears the Windows Security flag that nags about linking a Microsoft account for extra account protection, so that warning disappears from the app. Nothing else about the account or Defender changes."
-group = "Windows Security nags off"
+id = "defender-scan-tasks"
+name = "Defender: scheduled scan tasks disabled"
+group = "Defender"
+desc = "Turns off Defender's five maintenance tasks, including the weekly scheduled scan, so nothing scans unless you start a scan yourself. Quick scan from the Windows Security app still works."
 preset = "max"
 
 [[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows Security Health\State'
-name = "AccountProtection_MicrosoftAccount_Disconnected"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
+type = "task"
+path = '\Microsoft\Windows\Windows Defender\'
+name = "Windows Defender Cache Maintenance"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\Windows Defender\'
+name = "Windows Defender Cleanup"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\Windows Defender\'
+name = "Windows Defender Scheduled Scan"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\Windows Defender\'
+name = "Windows Defender Verification"
+apply = "disabled"
+reset = "enabled"
+
+[[tweak.action]]
+type = "task"
+path = '\Microsoft\Windows\Windows Defender\'
+name = "Windows Defender History Scan"
+apply = "disabled"
+reset = "enabled"
 
 [[tweak]]
 id = "securityhealth-autostart"
 name = "Security: SecurityHealth systray autostart removed"
+group = "Security Center"
 desc = "Removes the Windows Security shield from the notification area, so the tray no longer shows Defender and firewall state at a glance. The app still opens from the Start menu."
 needs = "logoff"
-group = "Windows Security nags off"
 preset = "max"
 
 [[tweak.action]]
@@ -427,30 +324,98 @@ apply = { delete = true }
 reset = '%windir%\system32\SecurityHealthSystray.exe'
 
 [[tweak]]
-id = "advanced-smb1-off"
-name = "Advanced: SMB1 protocol off"
-desc = "Removes the SMB1 file-sharing protocol that WannaCry spread through. Older NAS boxes, scan-to-folder printers and XP-era shares stop being reachable. Already off by default since Windows 10 1709, so recent installs change nothing."
-needs = "reboot"
-group = "advanced"
+id = "securityhealth-account-state"
+name = "Security: MS account protection page flag"
+group = "Security Center"
+desc = "Clears the Windows Security flag that nags about linking a Microsoft account for extra account protection, so that warning disappears from the app. Nothing else about the account or Defender changes."
 preset = "max"
 
 [[tweak.action]]
-type = "command"
-apply = 'Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart'
-reset = 'exit 0'
-check = '''
-try { $f = Get-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -ErrorAction Stop } catch { exit 2 }
-if ($f.State -eq 'Enabled') { exit 1 }
-if ($f.State -eq 'Disabled' -or $f.State -eq 'DisabledWithPayloadRemoved' -or $f.State -eq 'Absent') { exit 0 }
-exit 2
-'''
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows Security Health\State'
+name = "AccountProtection_MicrosoftAccount_Disconnected"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "security-nags"
+name = "Security: nags, systray and Watson reporting off"
+group = "Security Center"
+desc = "Turns off Windows Security notifications, hides its tray icon and stops its generic error reports, so Defender detections, failed scans and switched-off protections are no longer announced. Detection history stays in the Windows Security app."
+needs = "reboot"
+preset = "max"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications'
+name = "DisableNotifications"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications'
+name = "DisableEnhancedNotifications"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Systray'
+name = "HideSystray"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Defender Security Center\Notifications'
+name = "DisableNotifications"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\UX Configuration'
+name = "NotificationSuppress"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\UX Configuration'
+name = "Notification_Suppress"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Reporting'
+name = "DisableEnhancedNotifications"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Reporting'
+name = "DisableGenericRePorts"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
 
 [[tweak]]
 id = "smartscreen-off"
 name = "Security: SmartScreen off"
-group = "SmartScreen"
-preset = "max"
+group = "SmartScreen, UAC, Firewall"
 desc = "Turns off SmartScreen in Windows and Edge, so downloaded files and apps are no longer checked against Microsoft's reputation data and unrecognized programs run without a warning. Removes one of the barriers against malware from the web."
+preset = "max"
 
 [[tweak.action]]
 type = "registry"
@@ -469,16 +434,82 @@ apply = "Off"
 reset = { delete = true }
 
 [[tweak]]
-id = "bitlocker-auto-encryption-off"
-name = "Security: automatic device encryption off"
-group = "BitLocker"
-preset = "std"
-desc = "Stops Windows encrypting the system drive automatically on new installations and after a reset, for example when you sign in with a Microsoft account. Drives that are already encrypted stay encrypted."
+id = "uac-never-notify"
+name = "UAC: never notify (EnableLUA stays on)"
+group = "SmartScreen, UAC, Firewall"
+desc = "Stops User Account Control prompting: anything started by an administrator gets full administrator rights without asking, and the screen no longer dims. Standard users are still refused elevation. Leaves the PC open to malware that silently gains administrator rights."
+preset = "max"
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SYSTEM\CurrentControlSet\Control\BitLocker'
-name = "PreventDeviceEncryption"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "ConsentPromptBehaviorAdmin"
+regtype = "dword"
+apply = 0
+reset = 5
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "PromptOnSecureDesktop"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "EnableLUA"
 regtype = "dword"
 apply = 1
-reset = { delete = true }
+reset = 1
+
+[[tweak]]
+id = "firewall-disable"
+name = "Firewall: all profiles disabled"
+group = "SmartScreen, UAC, Firewall"
+desc = "Turns off Windows Firewall on domain, private and public networks, so nothing filters incoming connections and services listening on this PC are reachable from the network. Leaves the PC without a firewall."
+preset = "max"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile'
+name = "EnableFirewall"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile'
+name = "EnableFirewall"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile'
+name = "EnableFirewall"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "command"
+apply = 'Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled False'
+reset = 'Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True'
+check = '''
+try { $profs = @(Get-NetFirewallProfile -ErrorAction Stop) } catch { exit 2 }
+if ($profs.Count -ne 3) { exit 2 }
+$off = 0
+$on = 0
+foreach ($p in $profs) {
+    if ($p.Enabled -eq $false) { $off++ }
+    elseif ($p.Enabled -eq $true) { $on++ }
+    else { exit 2 }
+}
+if ($off -eq 3) { exit 0 }
+if ($on -eq 3) { exit 1 }
+exit 2
+'''

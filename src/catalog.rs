@@ -5,13 +5,11 @@ use crate::sys;
 
 pub fn packs() -> Vec<Pack> {
     let os = sys::current_os();
+    let build = sys::current_build();
     let mut out = Vec::new();
     for (name, text) in PACK_FILES {
         match toml::from_str::<Pack>(text) {
-            Ok(pack) => match os {
-                Some(os) => out.extend(pack.for_os(os)),
-                None => out.push(pack),
-            },
+            Ok(pack) => out.extend(pack.for_target(os, build)),
             Err(err) => eprintln!("winforge: pack {name} failed to parse: {err}"),
         }
     }
