@@ -1514,22 +1514,36 @@ fn registry_path(hive: winreg::HKEY, subkey: &str) -> Option<String> {
 }
 
 fn merged_path() -> String {
-    let mut merged = String::new();
-    for part in [
-        registry_path(HKEY_LOCAL_MACHINE, MACHINE_ENV_KEY).unwrap_or_default(),
-        registry_path(HKEY_CURRENT_USER, USER_ENV_KEY).unwrap_or_default(),
-        env::var("PATH").unwrap_or_default(),
-    ] {
-        let part = part.trim();
-        if part.is_empty() {
-            continue;
+    let lookup = |name: &str| env::var(name).ok();
+    return join_env_paths(
+        &[
+            registry_path(HKEY_LOCAL_MACHINE, MACHINE_ENV_KEY).unwrap_or_default(),
+            registry_path(HKEY_CURRENT_USER, USER_ENV_KEY).unwrap_or_default(),
+            env::var("PATH").unwrap_or_default(),
+        ],
+        &lookup,
+    );
+}
+
+fn join_env_paths(parts: &[String], lookup: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut merged: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for part in parts {
+        for segment in part.split(';') {
+            let segment = segment.trim();
+            if segment.is_empty() {
+                continue;
+            }
+            let expanded = expand_percent(segment, lookup);
+            let key = path_key(&expanded, lookup);
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            merged.push(expanded);
         }
-        if !merged.is_empty() {
-            merged.push(';');
-        }
-        merged.push_str(part);
     }
-    return merged;
+    return merged.join(";");
 }
 
 fn expand_percent(text: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
@@ -2672,6 +2686,23 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
         let err = toml::from_str::<AppGroup>(&winget_portable)
             .expect_err("portable needs github");
         assert!(err.to_string().contains("only allowed"), "{err}");
+    }
+
+    #[test]
+    fn merged_path_expands_and_deduplicates() {
+        let machine = String::from(r"%TEMP%\bin;C:\Windows");
+        let user = String::from(r"%LOCALAPPDATA%\Programs;c:\windows");
+        let process = String::from("C:\\Tools;%TEMP%\\bin");
+        let merged = join_env_paths(&[machine, user, process], &lookup);
+        assert_eq!(
+            merged,
+            r"C:\Temp\bin;C:\Windows;C:\Users\test\AppData\Local\Programs;C:\Tools"
+        );
+        assert_eq!(join_env_paths(&[String::new(), String::from(" ; ")], &lookup), "");
+        assert_eq!(
+            join_env_paths(&[String::from("%KEEP%")], &lookup),
+            "%KEEP%"
+        );
     }
 
     #[test]
