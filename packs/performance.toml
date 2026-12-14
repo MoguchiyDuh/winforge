@@ -3,6 +3,8 @@ meta = { id = "performance", title = "Performance", description = "Scheduler qua
 [[tweak]]
 id = "win32-priority-separation"
 name = "Performance: Win32PrioritySeparation 38 (short quantum)"
+desc = "Gives the program in the foreground short CPU time slices with a 3:1 boost over background work, the same as picking Programs in System Properties. Clean Windows already behaves this way, so most PCs see no change."
+needs = "reboot"
 group = "Priorities"
 preset = "std"
 
@@ -17,6 +19,8 @@ reset = 2
 [[tweak]]
 id = "svchost-split"
 name = "Performance: svchost split threshold sized to RAM"
+desc = "Stops Windows giving every service its own svchost.exe process, so dozens of background service processes collapse into a few shared ones and use less memory. One service crashing can then take the others sharing its process down with it."
+needs = "reboot"
 group = "svchost split"
 preset = "std"
 
@@ -40,6 +44,8 @@ exit 1
 [[tweak]]
 id = "ifeo-perfoptions"
 name = "Performance: IFEO CPU and IO priority classes"
+desc = "Runs the search indexer, text input and shell helper processes at lower CPU and disk priority so foreground programs get served first. The new priorities apply the next time each of those processes starts."
+needs = "logoff"
 group = "IFEO"
 preset = "std"
 
@@ -110,6 +116,8 @@ reset = { delete = true }
 [[tweak]]
 id = "advanced-mpo-off"
 name = "Advanced: multi-plane overlay (MPO) off"
+desc = "Turns off multi-plane overlays, the GPU compositing shortcuts that some graphics drivers handle badly. Stops flicker and black-screen flashes on affected cards, but can raise GPU power use and break some screen recording and capture tools."
+needs = "reboot"
 group = "advanced"
 preset = "std"
 
@@ -132,6 +140,8 @@ reset = { delete = true }
 [[tweak]]
 id = "advanced-memory-compression-off"
 name = "Advanced: memory compression off (16GB+ RAM)"
+desc = "Stops Windows compressing idle memory pages, so the CPU does less compression work at the cost of using more RAM. Only applies on machines with 16 GB of RAM or more; on smaller machines it skips without changing anything."
+needs = "reboot"
 group = "advanced"
 preset = "std"
 
@@ -149,6 +159,8 @@ exit 2
 [[tweak]]
 id = "game-dvr-off"
 name = "Performance: Game DVR and Game Bar capture off"
+desc = "Turns off Game Bar capture and background recording, so the DVR no longer records gameplay or keeps capture processes running. You lose instant replay and saving the last few minutes of play; the Game Bar overlay itself still works."
+needs = "logoff"
 group = "Game DVR"
 preset = "std"
 
@@ -187,6 +199,8 @@ reset = 1
 [[tweak]]
 id = "hags"
 name = "Performance: hardware accelerated GPU scheduling on"
+desc = "Hands GPU scheduling to the graphics driver instead of the Windows scheduler, which can cut frame latency on supported cards. Needs a WDDM 2.7 or newer driver and GPU; most systems see little change and a few cards get worse frame pacing."
+needs = "reboot"
 group = "GPU scheduling"
 preset = "std"
 
@@ -201,6 +215,8 @@ reset = { delete = true }
 [[tweak]]
 id = "power-throttling-off"
 name = "Performance: power throttling off"
+desc = "Stops Windows quietly slowing background programs to save power, so downloads, builds and encodes keep full CPU speed while you use the PC. Costs battery life and makes the machine run hotter; foreground programs gain nothing."
+needs = "reboot"
 group = "Priorities"
 preset = "std"
 
@@ -215,6 +231,8 @@ reset = { delete = true }
 [[tweak]]
 id = "visual-effects-performance"
 name = "Visual effects: best performance preset"
+desc = "Turns off most animations and visual effects, roughly the Adjust for best performance preset: window, menu and taskbar animation, fades, drag contents, icon-label shadows and Aero Peek. Font smoothing and thumbnails stay on, so the setting shows as Custom. Menu delay drops to 200 ms."
+needs = "logoff"
 group = "Visual effects"
 preset = "std"
 
@@ -293,6 +311,8 @@ reset = 1
 [[tweak]]
 id = "nagle-off"
 name = "Performance: Nagle off, low-latency TCP (per interface)"
+desc = "Makes Windows acknowledge every network packet immediately instead of batching acknowledgements, cutting latency for games and small requests on links with a slow round trip. Sends more packets and uses more CPU; Microsoft advises against changing it. Adapters added later keep the default."
+needs = "reboot"
 group = "Network"
 preset = "std"
 
@@ -344,6 +364,8 @@ exit 2
 [[tweak]]
 id = "advanced-explorer-separate-process"
 name = "Advanced: separate Explorer processes"
+desc = "Runs each File Explorer window in its own process, so one hung or crashed folder window does not take the rest of the desktop with it. Uses more memory the more windows are open."
+needs = "explorer"
 group = "advanced"
 preset = "std"
 
@@ -358,6 +380,8 @@ reset = 0
 [[tweak]]
 id = "bsod-display-parameters"
 name = "Storage: BSoD shows stop code and parameters"
+desc = "Shows the four technical parameter numbers under the stop code on a blue-screen crash. The stop code already appears; these values only help when reporting the crash to driver or hardware support."
+needs = "reboot"
 group = "advanced"
 preset = "std"
 
@@ -372,9 +396,10 @@ reset = { delete = true }
 [[tweak]]
 id = "search-indexing-off"
 name = "Performance: Windows Search indexing service off"
+desc = "Stops the Windows Search indexer so Windows no longer crawls file contents in the background. File Explorer, Start menu and Outlook searches become slower and find little beyond file names. Existing index data stays on disk."
+needs = "reboot"
 group = "Search indexing"
 preset = "max"
-desc = "disables the WSearch indexer so file contents are not indexed at the cost of search speed (16GB+ machines only; part of the max preset)"
 
 [[tweak.action]]
 type = "service"
@@ -385,9 +410,10 @@ reset = "delayed"
 [[tweak]]
 id = "network-throttling-off"
 name = "Performance: multimedia network throttling off"
+desc = "Lifts the limit Windows puts on ordinary network traffic while audio or video plays, so downloads and games are not held back during media playback. Microsoft no longer documents the setting and no measurement shows a benefit; it does nothing on an idle network."
+needs = "reboot"
 group = "Multimedia profile"
 preset = "max"
-desc = "sets NetworkThrottlingIndex to 0xFFFFFFFF so MMCSS does not throttle network traffic every 1ms while media plays"
 
 [[tweak.action]]
 type = "registry"
@@ -400,9 +426,10 @@ reset = 10
 [[tweak]]
 id = "system-responsiveness"
 name = "Performance: SystemResponsiveness 0 for foreground apps"
+desc = "Stops Windows reserving part of the CPU for background services, in theory leaving all of it for multimedia and game threads. Only programs that register with the multimedia scheduler are affected; other software behaves as before."
+needs = "reboot"
 group = "Multimedia profile"
 preset = "max"
-desc = "sets SystemResponsiveness to 0 so MMCSS reserves no CPU for background services"
 
 [[tweak.action]]
 type = "registry"
@@ -415,9 +442,9 @@ reset = 20
 [[tweak]]
 id = "menushowdelay"
 name = "Performance: menu show delay 0"
+desc = "Removes the delay before menus drop down or fly out, so they open immediately. Only menu timing changes; folders, windows and dialogs still open at their normal speed."
 group = "Menus"
 preset = "max"
-desc = "sets MenuShowDelay to 0 so menus open instantly (visual-effects-performance uses 200; this is the max-preset zero)"
 
 [[tweak.action]]
 type = "registry"

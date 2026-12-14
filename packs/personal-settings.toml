@@ -3,6 +3,8 @@ meta = { id = "personal-settings", title = "Personal settings", description = "P
 [[tweak]]
 id = "accent-iris"
 name = "Appearance: Iris Pastel accent 8764B8"
+desc = "Sets a soft purple accent color for the Start menu, taskbar, window title bars and highlight palette. The Colors page in Settings may not show this swatch as selected until you pick a color there once."
+needs = "logoff"
 group = "Dark theme and accent"
 preset = "manual"
 
@@ -157,6 +159,8 @@ reset = 0
 [[tweak]]
 id = "wallpaper-black"
 name = "Appearance: pure black wallpaper desktop + lock"
+desc = "Uses a pure black image as the desktop wallpaper and the lock screen background, so the screen is black behind icons and at sign-in. The lock screen part applies to every account on the PC."
+needs = "logoff"
 group = "Black wallpaper"
 preset = "manual"
 
@@ -200,6 +204,8 @@ reset = { delete = true }
 [[tweak]]
 id = "wallpaper-theme-file"
 name = "Appearance: patch active theme file wallpaper"
+desc = "Points the saved theme file at the black wallpaper, so applying the theme does not switch the desktop back to the default picture at sign-in."
+needs = "logoff"
 group = "Black wallpaper"
 preset = "manual"
 
@@ -237,6 +243,8 @@ exit 2
 [[tweak]]
 id = "mouse"
 name = "Input: mouse speed 7, acceleration off"
+desc = "Lowers pointer speed a few steps and turns off Enhance pointer precision, so the cursor travels the same distance however fast you move the mouse. Applies at the next sign-in."
+needs = "logoff"
 group = "Mouse"
 preset = "manual"
 
@@ -283,6 +291,8 @@ reset = "0"
 [[tweak]]
 id = "numlock-at-boot"
 name = "Sign-in: NumLock on at boot screen"
+desc = "NumLock is already on at the sign-in screen and stays on after logging in, so the numeric keypad types digits without pressing the key. Takes effect after a reboot."
+needs = "reboot"
 group = "Filesystem and sign-in polish"
 preset = "manual"
 
@@ -297,6 +307,8 @@ reset = "2147483648"
 [[tweak]]
 id = "keyboard"
 name = "Input: keyboard repeat at GUI floor"
+desc = "Holding a key starts repeating almost immediately instead of after the default delay; the repeat rate stays at the fastest setting. Applies at the next sign-in."
+needs = "logoff"
 group = "Keyboard"
 preset = "manual"
 

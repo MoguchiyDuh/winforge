@@ -3,6 +3,8 @@ meta = { id = "explorer-taskbar", title = "Explorer and Taskbar", description = 
 [[tweak]]
 id = "explorer-view"
 name = "Explorer: hidden files, extensions, open at This PC"
+desc = "File Explorer opens at This PC instead of Home or Quick access, shows hidden and protected operating-system files, and shows known file extensions such as .exe and .pdf. System folders become visible, so deleting the wrong file can break Windows."
+needs = "explorer"
 group = "File Explorer"
 preset = "std"
 
@@ -49,6 +51,8 @@ reset = { delete = true }
 [[tweak]]
 id = "explorer-recent"
 name = "Explorer: recent files, sync provider, pretty path off"
+desc = "File Explorer stops tracking recently and frequently used files, so Home and Quick access no longer list recent items, and sync providers stop showing ads in the folder view. Folder paths appear in full in the title bar instead of friendly names."
+needs = "explorer"
 group = "File Explorer"
 preset = "std"
 
@@ -95,6 +99,8 @@ reset = 0
 [[tweak]]
 id = "group-by-none"
 name = "Explorer: group by = None (new views + Downloads; run Debloat once to clear saved views)"
+desc = "New folder views no longer group files by date, type or size; each folder is one plain list sorted by date modified. Folders that already saved their own grouping keep it until their view is reset."
+needs = "explorer"
 group = "Group by none"
 preset = "std"
 
@@ -138,6 +144,8 @@ exit 2
 [[tweak]]
 id = "context-menu-blocked"
 name = "Context menu: block shell extension handlers"
+desc = "Removes Give access to, Send to, Restore previous versions, Scan with Microsoft Defender, Pin to Start, Pin to taskbar, the NVIDIA desktop entries and Troubleshoot compatibility from the right-click menu. Those actions stay unavailable until the tweak is undone."
+needs = "explorer"
 group = "Context menu"
 preset = "std"
 
@@ -240,6 +248,8 @@ reset = { delete = true }
 [[tweak]]
 id = "context-menu-new"
 name = "Context menu: New submenu - only folder, text file, shortcut"
+desc = "The New submenu keeps only Folder, Text Document and Shortcut; Bitmap, Rich Text Document, Compressed folder, Contact and Library are removed, along with New entries added by other programs such as Office. Reinstalling those programs restores theirs."
+needs = "explorer"
 group = "Context menu"
 preset = "std"
 
@@ -307,6 +317,7 @@ exit 2
 [[tweak]]
 id = "context-menu-sendto"
 name = "Context menu: Send to - no fax, no mail recipient"
+desc = "The Send to menu loses the Fax recipient and Mail recipient entries. Sending a file by email straight from the right-click menu stops working; the other Send to targets are unchanged."
 group = "Context menu"
 preset = "std"
 
@@ -338,6 +349,8 @@ exit 1
 [[tweak]]
 id = "taskbar-grouping"
 name = "Taskbar: combine buttons, no secondary glom"
+desc = "Taskbar buttons from the same program always combine into one icon and the taskbar never shows window titles, so its width stays constant. Windows 10 only."
+needs = "explorer"
 group = "Taskbar"
 preset = "std"
 os = "10"
@@ -362,6 +375,8 @@ reset = { delete = true }
 [[tweak]]
 id = "taskbar-icon-clutter"
 name = "Shell polish: Meet Now and Cortana buttons off"
+desc = "Removes the Meet Now, Cortana, Chat and Widgets buttons from the taskbar, leaving more room for app icons. Meet Now and Cortana only exist on Windows 10; on Windows 11 the Widgets button usually stays because Windows blocks that setting."
+needs = "explorer"
 group = "Shell polish"
 preset = "std"
 
@@ -404,6 +419,8 @@ reset = { delete = true }
 [[tweak]]
 id = "shake-off"
 name = "Shell polish: shake-to-minimize off"
+desc = "Shaking a window with the mouse no longer minimizes all the other open windows. Dragging windows otherwise works as before."
+needs = "explorer"
 group = "Shell polish"
 preset = "std"
 
@@ -418,6 +435,7 @@ reset = { delete = true }
 [[tweak]]
 id = "autoplay-off"
 name = "Shell polish: AutoPlay off"
+desc = "Inserting a disc, USB drive or memory card no longer opens the AutoPlay prompt or launches the default program for its contents. The drive still appears in File Explorer and opens when you double-click it."
 group = "Shell polish"
 preset = "std"
 
@@ -432,6 +450,7 @@ reset = 0
 [[tweak]]
 id = "autorun-off"
 name = "Shell polish: autorun.inf ignored on all drives"
+desc = "Windows ignores autorun.inf on every type of drive, so connecting a USB stick, disc or network drive cannot start a program or open the AutoPlay prompt on its own. You can still open files from the drive yourself."
 group = "Shell polish"
 preset = "std"
 
@@ -472,6 +491,8 @@ reset = { delete = true }
 [[tweak]]
 id = "advanced-snap-assist-off"
 name = "Advanced: Snap Assist off"
+desc = "After a window snaps to a screen edge, Windows no longer fills the other half with a choice of the remaining windows. Edge snapping itself works as before."
+needs = "explorer"
 group = "advanced"
 preset = "std"
 
@@ -486,6 +507,7 @@ reset = { delete = true }
 [[tweak]]
 id = "thumbnail-cache-autorun"
 name = "Storage: thumbnail cache never auto-cleaned"
+desc = "Disk Cleanup stops clearing the thumbnail cache, so picture previews and folder thumbnails survive a cleanup. The cache is no longer counted there and can grow over time."
 group = "Filesystem and sign-in polish"
 preset = "std"
 
@@ -529,6 +551,7 @@ reset = 3
 [[tweak]]
 id = "sticky-keys"
 name = "Input: Sticky Keys Shift x5 popup off"
+desc = "Pressing Shift five times no longer opens the Sticky Keys prompt. Sticky Keys itself still works from Accessibility settings."
 group = "Sticky Keys"
 preset = "std"
 
@@ -544,6 +567,7 @@ reset = "510"
 [[tweak]]
 id = "clipboard-history"
 name = "Input: clipboard history on"
+desc = "Turns on clipboard history, so Win+V lists the last items you copied and lets you paste any of them again. Copied passwords and other sensitive text stay in that list on the PC until you clear it."
 group = "Clipboard"
 preset = "std"
 
@@ -566,6 +590,8 @@ reset = { delete = true }
 [[tweak]]
 id = "logon-animation-off"
 name = "Logon: first-logon animation and startup sound off"
+desc = "The welcome animation on the first sign-in after an update or a new account is skipped, and Windows no longer plays the startup sound at boot. Both changes show up at the next boot."
+needs = "reboot"
 group = "Logon animation"
 preset = "std"
 
@@ -598,6 +624,8 @@ reset = 1
 [[tweak]]
 id = "cortana-search-policy"
 name = "Cortana: policy kill"
+desc = "Start menu search returns only local apps, settings and files: no web answers, no Cortana, no search highlights or trending images. Cortana and web results stay off until the tweak is undone."
+needs = "logoff"
 group = "Cortana and web search"
 preset = "std"
 
@@ -679,6 +707,8 @@ reset = { delete = true }
 [[tweak]]
 id = "taskbar-end-task"
 name = "Taskbar: End task in taskbar right-click menu"
+desc = "Adds End task to the right-click menu of a taskbar button, so a frozen program can be closed without opening Task Manager. Needs Windows 11 23H2 or newer."
+needs = "explorer"
 group = "Windows 11 shell"
 preset = "std"
 os = "11"
@@ -694,6 +724,8 @@ reset = { delete = true }
 [[tweak]]
 id = "start-recommended-off"
 name = "Start: Recommended section hidden"
+desc = "The Recommended section below the pinned tiles disappears from Start, along with tip and promotion cards. The matching toggle in Settings turns grey and only undoing the tweak brings the section back."
+needs = "explorer"
 group = "Windows 11 shell"
 preset = "std"
 os = "11"
@@ -717,6 +749,8 @@ reset = { delete = true }
 [[tweak]]
 id = "context-menu-classic"
 name = "Context menu: classic full menu (no Show more options)"
+desc = "Right-click menus open the full classic menu directly instead of the short Windows 11 menu with Show more options."
+needs = "explorer"
 group = "Windows 11 shell"
 preset = "std"
 os = "11"
@@ -743,6 +777,8 @@ exit 2
 [[tweak]]
 id = "explorer-gallery-off"
 name = "Explorer: Gallery hidden from navigation pane"
+desc = "Gallery is removed from the File Explorer navigation pane, so the pane keeps folders and drives only. Photos are still reachable from the Pictures folder."
+needs = "explorer"
 group = "Windows 11 shell"
 preset = "std"
 os = "11"
@@ -769,6 +805,8 @@ exit 2
 [[tweak]]
 id = "explorer-home-off"
 name = "Explorer: Home hidden from navigation pane"
+desc = "Home is removed from the File Explorer navigation pane, so recent files and pinned folders are no longer one click away. This PC and your own folders remain."
+needs = "explorer"
 group = "Windows 11 shell"
 preset = "std"
 os = "11"

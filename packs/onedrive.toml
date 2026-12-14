@@ -3,6 +3,8 @@ meta = { id = "onedrive", title = "OneDrive removal", description = "Uninstalls 
 [[tweak]]
 id = "onedrive-remove"
 name = "OneDrive: uninstall client + leftovers, sync service disabled"
+desc = "Uninstalls the OneDrive client, removes its leftover program folders and turns off the OneDrive sync service. Files already on disk stay where they are but stop syncing, including Desktop, Documents and Pictures if they were redirected into OneDrive. Cannot be undone."
+needs = "logoff"
 group = "OneDrive"
 
 [[tweak.action]]

@@ -3,6 +3,7 @@ meta = { id = "debloat-edge", title = "Edge / IE removal", description = "Forced
 [[tweak]]
 id = "edge-uninstall"
 name = "Edge: forced uninstall + leftover cleanup"
+desc = "Force-uninstalls Microsoft Edge, deletes its program folders and deletes the Edge profile with its history, favourites and saved passwords. WebView2 stays, so apps that embed it keep working; getting Edge back means downloading it again. Cannot be undone."
 group = "Edge removal"
 
 [[tweak.action]]
@@ -57,6 +58,8 @@ exit 1
 [[tweak]]
 id = "edge-registration"
 name = "Edge: drop app registration + Start menu client"
+desc = "Removes Edge from the Default apps list and from the Start menu internet clients, so it no longer shows up as a browser choice. Only useful once Edge itself is uninstalled; reinstalling Edge recreates both. Cannot be undone."
+needs = "explorer"
 group = "Edge removal"
 
 [[tweak.action]]
@@ -84,6 +87,8 @@ exit 1
 [[tweak]]
 id = "ie-feature-remove"
 name = "IE: remove Internet-Explorer-Optional-amd64 feature"
+desc = "Removes the Internet Explorer optional feature on Windows 10, and the separate Internet Explorer 11 component on Windows 11. IE can then no longer be started, and tools that depend on the old IE engine may stop working. Cannot be undone."
+needs = "reboot"
 group = "Internet Explorer 11"
 
 [[tweak.action]]
@@ -116,6 +121,7 @@ exit 2
 [[tweak]]
 id = "ie-shortcuts"
 name = "IE: remove Start menu client + shortcuts"
+desc = "Removes the Internet Explorer icon from the desktop and Start menu and unregisters it as a browser choice. The IE program itself is untouched, so it still starts from its own folder and the shortcuts can be made again. Cannot be undone."
 group = "Internet Explorer 11"
 
 [[tweak.action]]

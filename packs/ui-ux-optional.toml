@@ -3,6 +3,7 @@ meta = { id = "ui-ux-optional", title = "Optional UI/UX", description = "Optiona
 [[tweak]]
 id = "dark-theme"
 name = "Appearance: dark theme, no auto colorization"
+desc = "Windows and apps switch to the dark theme, and the accent color tints the Start menu, taskbar and window title bars. The accent color is no longer picked automatically from the wallpaper."
 group = "Dark theme and accent"
 preset = "manual"
 
@@ -49,6 +50,7 @@ reset = 0
 [[tweak]]
 id = "transparency-on"
 name = "Appearance: transparency effects on"
+desc = "Turns transparency effects back on, so the Start menu, taskbar and window frames get a blurred translucent background. No visible change if transparency was already on."
 group = "Dark theme and accent"
 preset = "manual"
 
@@ -63,6 +65,8 @@ reset = 1
 [[tweak]]
 id = "cursor-black"
 name = "Appearance: Windows Black cursor scheme"
+desc = "The mouse pointer uses the built-in Windows Black scheme: black arrows with white outlines that stay visible on light and dark backgrounds. Appears at the next sign-in."
+needs = "logoff"
 group = "Cursor"
 preset = "manual"
 
@@ -233,9 +237,10 @@ reset = { delete = true }
 [[tweak]]
 id = "animations-off"
 name = "Appearance: all shell animations off"
+desc = "Windows stops animating minimize, maximize and restore, taskbar buttons no longer slide or fade, and hovering the taskbar no longer previews windows (Aero Peek). Menus and windows still open, just without motion."
+needs = "logoff"
 group = "Animations"
 preset = "manual"
-desc = "turns off window minimize/maximize animation, taskbar animations and Aero Peek (custom visual effects preset; reset restores stock animation values)"
 
 [[tweak.action]]
 type = "registry"
@@ -282,6 +287,8 @@ reset = 1
 [[tweak]]
 id = "taskbar-search-box"
 name = "Taskbar: hide search box"
+desc = "Removes the search box and magnifier from the taskbar so app buttons get the space; Win+S still opens Windows search. On Windows 11 the taskbar search setting then turns grey."
+needs = "explorer"
 group = "Taskbar"
 preset = "manual"
 
@@ -312,6 +319,8 @@ reset = 2
 [[tweak]]
 id = "taskbar-search-icon"
 name = "Taskbar: search as icon only"
+desc = "Shrinks taskbar search to a single magnifier icon, freeing most of the taskbar for app buttons. Clicking the icon still opens search."
+needs = "explorer"
 group = "Taskbar"
 preset = "manual"
 
@@ -326,6 +335,8 @@ reset = 2
 [[tweak]]
 id = "taskbar-buttons"
 name = "Taskbar: Task View, People, Ink buttons off"
+desc = "Removes the Task View button and, on Windows 10, the People and Ink workspace icons from the taskbar. Win+Tab still opens Task View."
+needs = "explorer"
 group = "Taskbar"
 preset = "manual"
 
@@ -358,9 +369,10 @@ reset = { delete = true }
 [[tweak]]
 id = "taskbar-tray"
 name = "Taskbar: always show tray icons (auto-tray off)"
+desc = "All notification-area icons stay visible in the taskbar corner instead of hiding behind the overflow arrow. Apps installed later start hidden until the tweak is applied again."
+needs = "explorer"
 group = "Taskbar"
 preset = "manual"
-desc = "icons that appear later start unpromoted on Win11, so re-apply after installing new tray apps"
 
 [[tweak.action]]
 type = "registry"
@@ -419,6 +431,8 @@ exit 2
 [[tweak]]
 id = "taskbar-align-left"
 name = "Taskbar: icons aligned left"
+desc = "Taskbar buttons and the Start button line up from the left edge instead of sitting in the center. Windows 11 only."
+needs = "explorer"
 group = "Taskbar"
 preset = "manual"
 os = "11"

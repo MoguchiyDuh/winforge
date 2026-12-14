@@ -3,6 +3,7 @@ meta = { id = "power-plan", title = "Power plan", description = "High performanc
 [[tweak]]
 id = "power-plan-high-performance"
 name = "Power: High performance plan active"
+desc = "Switches the active power plan from Balanced to High performance, which keeps the CPU clocked higher, stops parking idle cores and turns off disk and PCIe power saving. Uses more electricity and runs hotter; on a laptop it noticeably shortens battery life."
 group = "Power plan"
 preset = "std"
 
@@ -29,6 +30,7 @@ exit 2
 [[tweak]]
 id = "power-timeouts"
 name = "Power: AC timeouts never, DC kept sane"
+desc = "Stops the screen, disks and PC from sleeping while it is plugged in. On battery the screen still turns off after 10 minutes and the PC sleeps after 20. The machine stays awake and warm whenever it is on AC power."
 group = "Timeouts"
 preset = "std"
 
@@ -133,6 +135,7 @@ exit 2
 [[tweak]]
 id = "processor-boost"
 name = "Power: processor boost aggressive on AC"
+desc = "Lets the CPU use its highest turbo boost level while plugged in instead of stepping back for power or heat reasons. Only affects short bursts of work, runs hotter and draws more power, and does nothing on battery."
 group = "Processor boost"
 preset = "std"
 
@@ -170,6 +173,7 @@ exit 1
 [[tweak]]
 id = "power-unhide-advanced"
 name = "Power: show hidden advanced power settings (boost, EPP, core parking, AHCI/NVMe/USB3 power, unattended sleep, console lock)"
+desc = "Unhides advanced power settings that Windows keeps hidden, adding processor boost mode, energy preference, core parking, storage and USB link power management, unattended sleep and console lock timeouts to Power Options. Only makes the controls visible; no value changes until you edit them."
 group = "Power plan"
 preset = "std"
 
@@ -248,6 +252,7 @@ reset = 1
 [[tweak]]
 id = "advanced-pcie-lspm-off"
 name = "Advanced: PCIe link state power management off"
+desc = "Stops PCIe devices such as NVMe drives and graphics cards from dropping into low-power link states, which can remove stutter and wake-up hitches on some hardware. Uses more idle power and runs hotter; most systems see no difference."
 group = "advanced"
 preset = "std"
 
@@ -288,6 +293,8 @@ exit 2
 [[tweak]]
 id = "nic-power"
 name = "Performance: NIC power saving off (adapters never sleep)"
+desc = "Stops Windows turning network adapters off to save power, which fixes some dropped connections and wake-on-LAN failures. Costs a little idle power; adapters added later are not covered unless this is applied again."
+needs = "reboot"
 group = "Network"
 preset = "std"
 
@@ -353,6 +360,8 @@ exit 2
 [[tweak]]
 id = "hibernate-fast-startup"
 name = "Power: hibernation and fast startup off"
+desc = "Turns off hibernation and Fast Startup and deletes the hibernation file, which takes about 40% of RAM on disk. Shutdowns become full cold boots, fixing skipped dual-boot menus and devices that wake in a stale state, but booting takes longer. Hibernate leaves the power menu."
+needs = "reboot"
 group = "Hibernation and fast startup"
 preset = "std"
 
@@ -393,6 +402,7 @@ exit 1
 [[tweak]]
 id = "storage-sense-off"
 name = "Storage: Storage Sense off"
+desc = "Stops Storage Sense from automatically deleting temporary files and emptying the Recycle Bin. Nothing is cleaned in the background any more, so free space stays as it is until you clean up yourself and the disk can fill without a warning."
 group = "Storage Sense"
 preset = "std"
 
@@ -417,6 +427,7 @@ reset = 1
 [[tweak]]
 id = "advanced-reserved-storage-off"
 name = "Advanced: reserved storage off (re-enable before updates)"
+desc = "Releases the disk space Windows keeps in reserve for updates and servicing, usually several GB. Feature updates can then fail on a nearly full disk until it is turned back on, and Windows refuses the change while it is installing updates."
 group = "advanced"
 preset = "std"
 
@@ -434,6 +445,8 @@ exit 2
 [[tweak]]
 id = "advanced-ntfs-8dot3-off"
 name = "Advanced: NTFS 8.3 short names off"
+desc = "Stops NTFS creating old-style 8.3 short names for new files, which saves a little directory space and speeds up folder listings. Very old installers, some backup and antivirus tools and programs that rely on short paths can break. Existing short names are kept."
+needs = "reboot"
 group = "advanced"
 preset = "std"
 
@@ -448,6 +461,7 @@ reset = 2
 [[tweak]]
 id = "task-diskcleanup-silentcleanup"
 name = "Storage: DiskCleanup SilentCleanup task off"
+desc = "Disables the scheduled Disk Cleanup task that Windows runs in the background to clear temporary files and old update leftovers. Nothing is cleaned automatically any more, so free space stays where it is until you clean up yourself."
 group = "Storage Sense"
 preset = "std"
 
@@ -461,6 +475,7 @@ reset = "enabled"
 [[tweak]]
 id = "system-restore-off"
 name = "Storage: System Restore off on system drive"
+desc = "Turns System Restore off and deletes the restore points it has saved, freeing the disk space they used. You lose the ability to roll the PC back after a bad driver, update or app install. Turning System Restore back on later does not bring the old points back."
 group = "System Restore"
 preset = "std"
 
@@ -517,6 +532,7 @@ reset = { delete = true }
 [[tweak]]
 id = "task-systemrestore-sr"
 name = "Storage: SystemRestore SR task off"
+desc = "Disables the scheduled task that creates System Restore points before updates and other system changes. No checkpoints are made automatically, so a bad change leaves nothing to roll back to."
 group = "System Restore"
 preset = "std"
 
@@ -530,9 +546,10 @@ reset = "enabled"
 [[tweak]]
 id = "pagefile-off"
 name = "Storage: automatic pagefile off (16GB+ RAM)"
+desc = "Removes the page file, so Windows has no swap space on disk and frees several GB; only runs on machines with 16 GB of RAM or more. Programs hit out-of-memory errors when memory demand exceeds RAM, and no crash dump can be written."
+needs = "reboot"
 group = "Pagefile"
 preset = "max"
-desc = "disables the automatically managed pagefile so Windows keeps no swap file (needs 16GB+ RAM, reboot to take effect; reset re-enables automatic management)"
 
 [[tweak.action]]
 type = "command"

@@ -31,14 +31,23 @@ pub struct Tweak {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    pub desc: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub desc: Option<String>,
+    pub needs: Option<Needs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<Preset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
     #[serde(default)]
     pub action: Vec<Action>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Needs {
+    Reboot,
+    Logoff,
+    Explorer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

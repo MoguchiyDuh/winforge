@@ -3,6 +3,8 @@ meta = { id = "background-noise", title = "Background noise", description = "WMI
 [[tweak]]
 id = "wmi-autologgers-off"
 name = "Autologgers: WMI telemetry ETW logs off"
+desc = "Stops the diagnostic trace sessions Windows starts at boot: telemetry staging, setup and network tracing. Nothing visible changes, the trace files just stop being written."
+needs = "reboot"
 group = "WMI autologgers"
 preset = "min"
 
@@ -47,8 +49,8 @@ exit 2
 id = "tasks-telemetry-off"
 name = "Tasks: telemetry, CEIP, maps, diagnostics, Office off"
 group = "Scheduled telemetry tasks"
+desc = "Turns off the scheduled tasks behind customer experience feedback, compatibility checks, disk and memory diagnostics, offline map updates, Office telemetry, error-report queuing and family safety reports. Cumulative updates bring some of them back, so re-apply afterwards."
 preset = "min"
-desc = "disables scheduled telemetry, CEIP and diagnostics tasks (cumulative updates can re-enable some of them like Sqm-Tasks and ProcessMemoryDiagnosticEvents, so re-apply after updates)"
 
 [[tweak.action]]
 type = "task"
@@ -214,6 +216,8 @@ reset = "enabled"
 [[tweak]]
 id = "consumer-features"
 name = "Telemetry: consumer features and spotlight off"
+desc = "Stops Windows suggesting and auto-installing promoted apps, showing Microsoft account welcome tips, and placing Spotlight suggestions in Settings. Microsoft documents these policies for Enterprise and Education only, so on Home and Pro they may do little."
+needs = "reboot"
 group = "Consumer features"
 preset = "min"
 
@@ -276,6 +280,7 @@ reset = { delete = true }
 [[tweak]]
 id = "content-delivery-off"
 name = "Content: suggestions, spotlight, silent installs off"
+desc = "Turns off Start menu and lock screen suggestions, the rotating Spotlight lock screen pictures and automatic installs of promoted Store apps for this account. The lock screen falls back to one picture you pick yourself."
 group = "Content delivery"
 preset = "min"
 
@@ -394,6 +399,8 @@ reset = 1
 [[tweak]]
 id = "notification-nags-off"
 name = "Notifications: ReviOS nag suppression policies"
+desc = "Stops feature-advertisement balloons, cloud-delivered app notifications and the finish-setting-up-your-device prompt, and keeps every notification-area icon visible instead of collapsing them behind the chevron. Cloud push messages from Store apps and company management tools stop arriving."
+needs = "explorer"
 group = "Notification nags"
 preset = "min"
 
@@ -448,6 +455,8 @@ reset = { delete = true }
 [[tweak]]
 id = "security-nags"
 name = "Security: nags, systray and Watson reporting off"
+desc = "Turns off Windows Security notifications, hides its tray icon and stops its generic error reports, so Defender detections, failed scans and switched-off protections are no longer announced. Detection history stays in the Windows Security app."
+needs = "reboot"
 group = "Windows Security nags off"
 preset = "min"
 
@@ -518,6 +527,7 @@ reset = { delete = true }
 [[tweak]]
 id = "defender-scan-tasks"
 name = "Defender: scheduled scan tasks disabled"
+desc = "Turns off Defender's five maintenance tasks, including the weekly scheduled scan, so nothing scans unless you start a scan yourself. Quick scan from the Windows Security app still works."
 group = "Defender services and scan tasks"
 preset = "min"
 
@@ -559,6 +569,8 @@ reset = "enabled"
 [[tweak]]
 id = "spooler-disable"
 name = "Spooler: print service disabled"
+desc = "Disables the Print Spooler, so nothing prints, including PDF printers, and installed printers vanish until the service is turned back on. Also removes the component that printer-worm attacks such as PrintNightmare abuse."
+needs = "reboot"
 group = "Print Spooler off"
 preset = "min"
 
@@ -571,6 +583,7 @@ reset = "auto"
 [[tweak]]
 id = "remote-assistance-off"
 name = "Remote Assistance: incoming help requests off"
+desc = "Refuses incoming Windows Remote Assistance invitations, so nobody can connect to view or control this PC through a help invitation you accept. Remote Desktop and third-party remote tools are unaffected."
 group = "Remote Assistance off"
 preset = "min"
 
@@ -593,6 +606,8 @@ reset = 1
 [[tweak]]
 id = "advanced-uwp-background-off"
 name = "Advanced: UWP background apps off"
+desc = "Stops Store apps running in the background for this account, so apps such as Mail and Calendar stop syncing or showing notifications while closed. Takes effect after signing out and back in."
+needs = "logoff"
 group = "advanced"
 preset = "min"
 
@@ -607,6 +622,8 @@ reset = { delete = true }
 [[tweak]]
 id = "edge-updater-services"
 name = "Edge: disable updater services"
+desc = "Disables the three Edge update services, so Edge and its separate updater stop updating themselves in the background. Edge keeps working but stays on its current version and misses security fixes until you update it by hand."
+needs = "reboot"
 group = "Edge removal"
 preset = "min"
 
@@ -631,6 +648,7 @@ reset = "manual"
 [[tweak]]
 id = "edge-updater-tasks"
 name = "Edge: disable EdgeUpdate scheduled tasks"
+desc = "Turns off the scheduled tasks that check for and install Microsoft Edge updates, so Edge stops updating on its own. Security fixes for Edge are missed until it is updated another way."
 group = "Edge removal"
 preset = "min"
 
@@ -660,6 +678,8 @@ exit 2
 [[tweak]]
 id = "svc-remoteregistry-disabled"
 name = "Advanced: RemoteRegistry service disabled"
+desc = "Disables the Remote Registry service, so other machines can no longer read or change this PC's registry with regedit or inventory tools. It is already off on a stock Windows client."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -672,6 +692,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-retaildemo-disabled"
 name = "Advanced: RetailDemo service disabled"
+desc = "Disables the Retail Demo service, which powers the in-store demonstration mode that wipes itself on exit. Home and work PCs never use it, so nothing changes."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -684,6 +706,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-xblauthmanager-disabled"
 name = "Advanced: XblAuthManager service disabled"
+desc = "Disables Xbox Live sign-in, so the Xbox app, Game Pass and any game that signs in with a Microsoft/Xbox account stop working. Microsoft Store games using Xbox services are affected too."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -696,6 +720,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-xblgamesave-disabled"
 name = "Advanced: XblGameSave service disabled"
+desc = "Disables Xbox cloud saves, so game progress stops syncing between this PC and other PCs or consoles. Saves already on this PC stay where they are."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -708,6 +734,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-xboxnetapisvc-disabled"
 name = "Advanced: XboxNetApiSvc service disabled"
+desc = "Disables the Xbox Live networking service used for multiplayer, matchmaking and friends in Xbox and Game Pass titles. Games that use only their own online services keep working."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -720,6 +748,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-phonesvc-disabled"
 name = "Advanced: PhoneSvc service disabled"
+desc = "Disables the Phone Service behind Phone Link, so your phone no longer pairs with this PC for calls, texts and notifications. Cellular modems and some VoIP integrations also rely on it."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -732,6 +762,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-tapisrv-disabled"
 name = "Advanced: TapiSrv service disabled"
+desc = "Disables the Telephony service, so older programs that place calls or send faxes over a modem or phone line stop working. Internet access and normal voice apps are unaffected."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -744,6 +776,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-pimsvc-disabled"
 name = "Advanced: pimsvc service disabled"
+desc = "Disables pimsvc, a legacy personal-information-manager component left over from older Windows builds. The service is not present on current Windows 10 or 11 images, so on a normal install this changes nothing."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -756,6 +790,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-pnrpsvc-disabled"
 name = "Advanced: PnrpSvc service disabled"
+desc = "Disables Peer Name Resolution Protocol, which lets peer-to-peer apps find other PCs by name over the local network. Homegroups are gone, so few programs still depend on it."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -768,6 +804,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-lltdsvc-disabled"
 name = "Advanced: lltdsvc service disabled"
+desc = "Disables Link-Layer Topology Discovery, so the Network map and the device list in File Explorer can no longer draw what is plugged into the network. Opening shares by name or address still works."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -780,6 +818,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-ssdpsrv-disabled"
 name = "Advanced: SSDPSRV service disabled"
+desc = "Disables SSDP discovery, so Windows stops finding UPnP devices and media servers on the local network, such as smart TVs, NAS drives and routers. Connecting to them by address still works."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -792,6 +832,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-upnphost-disabled"
 name = "Advanced: upnphost service disabled"
+desc = "Disables the UPnP device host, so this PC can no longer stream or serve media to other devices as a DLNA/UPnP server and Play To stops working. Playing media from elsewhere on the network is also affected."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -804,6 +846,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-browser-disabled"
 name = "Advanced: Browser service disabled"
+desc = "Disables the Computer Browser service that builds the workgroup computer list in File Explorer's Network view. Windows stopped shipping the service years ago, so current builds are unaffected."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -816,6 +860,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-icssvc-disabled"
 name = "Advanced: icssvc service disabled"
+desc = "Disables Internet Connection Sharing, so Mobile hotspot and sharing this PC's connection with other devices stop working. Normal Wi-Fi and Ethernet use is unaffected."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -828,6 +874,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-wmpnetworksvc-disabled"
 name = "Advanced: WMPNetworkSvc service disabled"
+desc = "Disables Windows Media Player Network Sharing, so this PC stops publishing its music and video library to other devices on the network. Local playback is unaffected."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -840,6 +888,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-semgrsvc-disabled"
 name = "Advanced: SEMgrSvc service disabled"
+desc = "Disables the secure-element and NFC payments service, so tapping a card or phone to pay in a store, or using a security key that relies on the secure element, stops working. Wallet features tied to it stop too."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
@@ -852,6 +902,8 @@ reset = "manual"
 [[tweak]]
 id = "svc-walletservice-disabled"
 name = "Advanced: WalletService service disabled"
+desc = "Disables the Wallet service that holds saved payment and loyalty cards for the old Microsoft Wallet. Wallet is no longer part of current Windows, so expect no visible change."
+needs = "reboot"
 group = "advanced"
 preset = "min"
 
