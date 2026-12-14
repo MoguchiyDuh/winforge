@@ -579,6 +579,10 @@ mod tests {
         fn restore(&self, _action: &crate::schema::Action, _state: &crate::journal::State) -> Option<Outcome> {
             return None;
         }
+
+        fn sweep_created(&self, _paths: &[String]) -> Vec<String> {
+            return Vec::new();
+        }
     }
 
     fn temp_journal(tag: &str) -> std::path::PathBuf {

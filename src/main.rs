@@ -81,6 +81,11 @@ fn main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
+    if let Some(extra) = solo_extra(&args) {
+        eprintln!("winforge: unknown argument '{extra}'");
+        let _ = write!(io::stderr(), "\n{USAGE}");
+        return ExitCode::from(2);
+    }
     if args.len() == 1 && args[0] == "--dump" {
         return cmd_dump();
     }
@@ -119,6 +124,17 @@ fn main() -> ExitCode {
         return code;
     }
     return execute(&packs, &selection, &cli);
+}
+
+fn solo_extra(args: &[String]) -> Option<&str> {
+    let first = args.first()?.as_str();
+    if !matches!(first, "--dump" | "--list" | "--winget-repair") {
+        return None;
+    }
+    if args.len() <= 1 {
+        return None;
+    }
+    return Some(args[1].as_str());
 }
 
 fn split_origin(raw: Vec<String>) -> (Vec<String>, Option<String>) {
@@ -295,8 +311,7 @@ fn execute(packs: &[Pack], selection: &Selection, cli: &Cli) -> ExitCode {
             (false, _) => format!("reset {} tweaks to default?", ids.len()),
         };
         if !confirm(&question) {
-            println!("winforge: aborted");
-            return ExitCode::SUCCESS;
+            return aborted();
         }
     }
     let targets = collect_targets(packs, &ids);
@@ -541,11 +556,20 @@ fn colored(code: &str, text: &str) -> String {
     return format!("\x1b[{code}m{text}\x1b[0m");
 }
 
+fn aborted() -> ExitCode {
+    println!("winforge: aborted");
+    return ExitCode::FAILURE;
+}
+
 fn prompt(text: &str) -> Option<String> {
+    return prompt_with(text, &mut io::stdin().lock());
+}
+
+fn prompt_with<R: BufRead>(text: &str, reader: &mut R) -> Option<String> {
     print!("{text} ");
     let _ = io::stdout().flush();
     let mut line = String::new();
-    return match io::stdin().lock().read_line(&mut line) {
+    return match reader.read_line(&mut line) {
         Ok(0) => None,
         Ok(_) => Some(line.trim().to_string()),
         Err(_) => None,
@@ -553,7 +577,12 @@ fn prompt(text: &str) -> Option<String> {
 }
 
 fn confirm(text: &str) -> bool {
-    let Some(answer) = prompt(&format!("{text} [y/N]")) else {
+    let answer = prompt(&format!("{text} [y/N]"));
+    return confirm_answer(answer.as_deref());
+}
+
+fn confirm_answer(answer: Option<&str>) -> bool {
+    let Some(answer) = answer else {
         return false;
     };
     return answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes");
@@ -608,6 +637,45 @@ mod tests {
         assert!(message.contains(&path.display().to_string()), "{message}");
         let _ = std::fs::remove_file(&path);
         assert!(journal_gate(&path).is_none());
+    }
+
+    #[test]
+    fn solo_flags_name_the_extra_argument() {
+        assert_eq!(solo_extra(&args(&["--list", "--yes"])), Some("--yes"));
+        assert_eq!(solo_extra(&args(&["--dump", "--yes"])), Some("--yes"));
+        assert_eq!(solo_extra(&args(&["--winget-repair", "x"])), Some("x"));
+        assert_eq!(solo_extra(&args(&["--list"])), None);
+        assert_eq!(solo_extra(&args(&["--apply"])), None);
+    }
+
+    #[test]
+    fn confirmation_handles_answers_and_eof() {
+        assert!(!confirm_answer(None));
+        assert!(!confirm_answer(Some("")));
+        assert!(!confirm_answer(Some("n")));
+        assert!(!confirm_answer(Some("no")));
+        assert!(confirm_answer(Some("y")));
+        assert!(confirm_answer(Some("YES")));
+        let mut empty = io::Cursor::new("");
+        assert_eq!(prompt_with("q", &mut empty), None);
+        let mut line = io::Cursor::new("n\n");
+        assert_eq!(prompt_with("q", &mut line), Some(String::from("n")));
+    }
+
+    #[test]
+    fn aborted_confirmation_exits_failure() {
+        assert_eq!(aborted(), ExitCode::FAILURE);
+        assert!(!confirm_answer(prompt_with("q", &mut io::Cursor::new("")).as_deref()));
+        let apply = parse_args(&args(&["--select", "ceip", "--apply"])).unwrap();
+        let reset = parse_args(&args(&["--select", "ceip", "--reset"])).unwrap();
+        assert!(matches!(apply.mode, Mode::Apply));
+        assert!(matches!(reset.mode, Mode::Reset));
+        for answer in [None, Some("n\n"), Some("\n")] {
+            let mut reader = io::Cursor::new(answer.unwrap_or(""));
+            let confirmed = confirm_answer(prompt_with("q", &mut reader).as_deref());
+            assert!(!confirmed);
+            assert_eq!(aborted(), ExitCode::FAILURE);
+        }
     }
 
     #[test]

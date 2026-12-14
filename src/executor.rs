@@ -193,6 +193,8 @@ pub trait Backend: Send + Sync + 'static {
     fn reset(&self, action: &Action) -> Outcome;
 
     fn restore(&self, action: &Action, state: &State) -> Option<Outcome>;
+
+    fn sweep_created(&self, paths: &[String]) -> Vec<String>;
 }
 
 pub struct Real;
@@ -216,6 +218,10 @@ impl Backend for Real {
 
     fn restore(&self, action: &Action, state: &State) -> Option<Outcome> {
         return journal::restore_action(action, state);
+    }
+
+    fn sweep_created(&self, paths: &[String]) -> Vec<String> {
+        return journal::sweep_created(paths);
     }
 }
 
@@ -302,6 +308,7 @@ struct JobMeta {
     pending: usize,
     started: bool,
     counts: BTreeMap<usize, (usize, usize, usize)>,
+    created: Vec<String>,
 }
 
 struct Sched {
@@ -687,6 +694,7 @@ fn submit_tweaks(shared: &Shared, mode: Mode, targets: &[Target]) -> JobId {
                     pending: valid.len(),
                     started: false,
                     counts,
+                    created: Vec::new(),
                 },
             );
         }
@@ -741,6 +749,7 @@ fn submit_apps(shared: &Shared, ops: &[AppOp]) -> JobId {
                     pending: ops.len(),
                     started: false,
                     counts: BTreeMap::new(),
+                    created: Vec::new(),
                 },
             );
         }
@@ -831,6 +840,11 @@ fn did_work(meta: &JobMeta) -> bool {
 }
 
 fn finish_job(shared: &Shared, job: JobId, meta: &JobMeta) {
+    if meta.mode == Mode::Reset && !meta.created.is_empty() {
+        for path in shared.backend.sweep_created(&meta.created) {
+            sys::log(&format!("removed empty registry key {path}"));
+        }
+    }
     for (pack, counts) in &meta.counts {
         let Some(entry) = shared.packs.get(*pack) else {
             continue;
@@ -946,6 +960,7 @@ fn run_tweak(shared: &Shared, job: JobId, target: Target, mode: Mode, keys: &[St
         failed: 0,
         failures: Vec::new(),
     };
+    let mut created_keys: Vec<String> = Vec::new();
     if mode == Mode::Reset && tweak.oneway() {
         for (index, action) in tweak.action.iter().enumerate() {
             let line = format!(
@@ -970,7 +985,8 @@ fn run_tweak(shared: &Shared, job: JobId, target: Target, mode: Mode, keys: &[St
     } else {
         for (index, action) in tweak.action.iter().enumerate() {
             let desc = action::describe(action);
-            let (outcome, source) = run_action(shared, mode, tweak, action);
+            let (outcome, source, created) = run_action(shared, mode, tweak, action);
+            created_keys.extend(created);
             let line = action_line(mode, source, &pack.meta.id, &tweak.id, &desc, &outcome);
             sys::log(&line);
             match &outcome {
@@ -1011,37 +1027,55 @@ fn run_tweak(shared: &Shared, job: JobId, target: Target, mode: Mode, keys: &[St
             counts.0 += result.done;
             counts.1 += result.skipped;
             counts.2 += result.failed;
+            meta.created.extend(created_keys);
         }
     }
     finish_unit(shared, job);
 }
 
-fn run_action(shared: &Shared, mode: Mode, tweak: &Tweak, action: &Action) -> (Outcome, Source) {
+fn run_action(
+    shared: &Shared,
+    mode: Mode,
+    tweak: &Tweak,
+    action: &Action,
+) -> (Outcome, Source, Vec<String>) {
     let key = shared.store.key(action);
     return match mode {
         Mode::Apply => {
             if let Some(key) = key.as_deref() {
                 capture(shared, tweak, action, key);
             }
-            (shared.backend.apply(action), Source::Catalog)
+            (shared.backend.apply(action), Source::Catalog, Vec::new())
         }
         Mode::Reset => match key {
             Some(key) => restore(shared, &key, action),
-            None => (shared.backend.reset(action), Source::Catalog),
+            None => (
+                shared.backend.reset(action),
+                Source::Catalog,
+                Vec::new(),
+            ),
         },
     };
 }
 
-fn restore(shared: &Shared, key: &str, action: &Action) -> (Outcome, Source) {
+fn restore(shared: &Shared, key: &str, action: &Action) -> (Outcome, Source, Vec<String>) {
     if let Some(state) = shared.store.state(key)
         && let Some(outcome) = shared.backend.restore(action, &state)
     {
-        if matches!(outcome, Outcome::Done) {
+        let created = if matches!(outcome, Outcome::Done | Outcome::Skipped) {
+            let created = journal::created_key_paths(action, &state);
             shared.store.restored(key);
-        }
-        return (outcome, Source::Captured);
+            created
+        } else {
+            Vec::new()
+        };
+        return (outcome, Source::Captured, created);
     }
-    return (shared.backend.reset(action), Source::Catalog);
+    return (
+        shared.backend.reset(action),
+        Source::Catalog,
+        Vec::new(),
+    );
 }
 
 fn capture(shared: &Shared, tweak: &Tweak, action: &Action, key: &str) {
@@ -1247,6 +1281,8 @@ mod tests {
         created: Mutex<Option<Vec<String>>>,
         resets: Mutex<Vec<String>>,
         restores: Mutex<Vec<String>>,
+        restore_outcome: Mutex<Option<Outcome>>,
+        swept: Mutex<Vec<Vec<String>>>,
         gate: Mutex<bool>,
         gate_open: Condvar,
     }
@@ -1344,7 +1380,13 @@ mod tests {
 
         fn restore(&self, action: &Action, _state: &State) -> Option<Outcome> {
             lock(&self.restores).push(action::describe(action));
-            return Some(Outcome::Done);
+            let outcome = lock(&self.restore_outcome).clone();
+            return Some(outcome.unwrap_or(Outcome::Done));
+        }
+
+        fn sweep_created(&self, paths: &[String]) -> Vec<String> {
+            lock(&self.swept).push(paths.to_vec());
+            return Vec::new();
         }
     }
 
@@ -1990,6 +2032,88 @@ mod tests {
         assert_eq!(lock(&backend.resets).len(), 1);
         executor.shutdown().unwrap();
         assert!(read_journal(&path).is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reset_drops_captured_entries_whose_target_vanished() {
+        let backend = Arc::new(Fake::new(Duration::from_millis(1)));
+        *lock(&backend.restore_outcome) = Some(Outcome::Skipped);
+        let packs = vec![pack(
+            "p",
+            vec![tweak(
+                "t",
+                vec![registry(r"HKCU\Software\winforge-test\gone", "V")],
+            )],
+        )];
+        let targets = targets_of(&packs);
+        let path = unique("vanished");
+        let options = || Options {
+            jobs: 1,
+            journal: Some(path.clone()),
+            backend: backend.clone(),
+            post: Arc::new(NoPost),
+        };
+        run(&packs, &targets, Mode::Apply, options()).unwrap();
+        assert_eq!(read_journal(&path).len(), 1);
+        let mut lines = Vec::new();
+        let executor = Executor::start(Arc::new(packs.clone()), options()).unwrap();
+        let job = executor.submit(Mode::Reset, &targets);
+        while let Some(event) = executor.recv() {
+            let finished = matches!(event, Event::JobFinished { job: done, .. } if done == job);
+            if let Event::ActionDone { line, .. } = event {
+                lines.push(line);
+            }
+            if finished {
+                break;
+            }
+        }
+        executor.shutdown().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("skipped p t :: registry"), "{}", lines[0]);
+        assert!(read_journal(&path).is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reset_sweeps_created_keys_across_restored_entries() {
+        let backend = Arc::new(Fake::new(Duration::from_millis(1)));
+        backend.capture_absent.store(true, Ordering::SeqCst);
+        *lock(&backend.created) = Some(vec![String::from("winforge-test"), String::from("deep")]);
+        let packs = vec![pack(
+            "p",
+            vec![tweak(
+                "t",
+                vec![
+                    registry(r"HKCU\Software\winforge-test\deep", "A"),
+                    registry(r"HKCU\Software\winforge-test\deep", "B"),
+                ],
+            )],
+        )];
+        let targets = targets_of(&packs);
+        let path = unique("sweep");
+        let options = || Options {
+            jobs: 1,
+            journal: Some(path.clone()),
+            backend: backend.clone(),
+            post: Arc::new(NoPost),
+        };
+        run(&packs, &targets, Mode::Apply, options()).unwrap();
+        assert_eq!(read_journal(&path).len(), 2);
+        run(&packs, &targets, Mode::Reset, options()).unwrap();
+        assert!(read_journal(&path).is_empty());
+        let swept = lock(&backend.swept);
+        assert_eq!(swept.len(), 1);
+        assert!(
+            swept[0].contains(&String::from(r"HKCU\Software\winforge-test")),
+            "{:?}",
+            swept[0]
+        );
+        assert!(
+            swept[0].contains(&String::from(r"HKCU\Software\winforge-test\deep")),
+            "{:?}",
+            swept[0]
+        );
         let _ = std::fs::remove_file(&path);
     }
 

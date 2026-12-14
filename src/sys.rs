@@ -304,17 +304,27 @@ struct PsHost {
     stdin: ChildStdin,
     rx: Receiver<String>,
     buf: Arc<Mutex<Vec<u8>>>,
+    err_path: PathBuf,
+    err_offset: u64,
 }
 
 impl Drop for PsHost {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = fs::remove_file(&self.err_path);
     }
 }
 
 impl PsHost {
     fn spawn() -> Result<PsHost, String> {
+        let err_path = temp_file(&format!("winforge-ps-err-{}.log", rand_suffix()));
+        let err_file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&err_path)
+            .map_err(|err| format!("cannot create powershell error log: {err}"))?;
         let mut child = Command::new(powershell_exe())
             .args([
                 "-NoLogo",
@@ -328,9 +338,12 @@ impl PsHost {
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::from(err_file))
             .spawn()
-            .map_err(|err| format!("cannot start powershell host: {err}"))?;
+            .map_err(|err| {
+                let _ = fs::remove_file(&err_path);
+                format!("cannot start powershell host: {err}")
+            })?;
         let stdin = child
             .stdin
             .take()
@@ -370,6 +383,8 @@ impl PsHost {
             stdin,
             rx,
             buf,
+            err_path,
+            err_offset: 0,
         });
     }
 }
@@ -379,6 +394,7 @@ impl PsExec for PsHost {
         if let Ok(mut guard) = self.buf.lock() {
             guard.clear();
         }
+        self.err_offset = fs::metadata(&self.err_path).map(|meta| meta.len()).unwrap_or(0);
         if self.stdin.write_all(line.as_bytes()).is_err() || self.stdin.flush().is_err() {
             return Err(PsExecError::Dead);
         }
@@ -397,12 +413,23 @@ impl PsExec for PsHost {
             .lock()
             .map(|guard| guard.clone())
             .unwrap_or_default();
+        let stderr = read_stderr_tail(&self.err_path, &mut self.err_offset);
         return Ok(Output {
             status: ExitStatus::from_raw(code as u32),
             stdout,
-            stderr: Vec::new(),
+            stderr,
         });
     }
+}
+
+fn read_stderr_tail(path: &Path, offset: &mut u64) -> Vec<u8> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(_) => return Vec::new(),
+    };
+    let start = usize::try_from(*offset).unwrap_or(0).min(bytes.len());
+    *offset = bytes.len() as u64;
+    return bytes[start..].to_vec();
 }
 
 type HostFactory = dyn Fn() -> Result<Box<dyn PsExec>, String> + Send + Sync;
