@@ -64,3 +64,63 @@ id = "schollz.croc"
 name = "rclone"
 desc = "Sync files to and from cloud storage providers"
 id = "Rclone.Rclone"
+[[app]]
+name = "yq"
+desc = "YAML, JSON and XML processor (jq syntax)"
+id = "MikeFarah.yq"
+
+[[app]]
+name = "duf"
+desc = "Disk usage and free space viewer"
+id = "muesli.duf"
+
+[[app]]
+name = "dust"
+desc = "Tree-shaped disk usage viewer"
+id = "bootandy.dust"
+
+[[app]]
+name = "tealdeer"
+desc = "Fast tldr client with offline cache"
+id = "dbrgn.tealdeer"
+
+[[app]]
+name = "yazi"
+desc = "Terminal file manager with previews"
+id = "sxyazi.yazi"
+
+[[app]]
+name = "delta"
+desc = "Syntax-highlighting pager for git diffs"
+id = "dandavison.delta"
+
+[[app]]
+name = "lazygit"
+desc = "Terminal UI for git"
+id = "JesseDuffield.lazygit"
+
+[[app]]
+name = "aria2"
+desc = "Multi-protocol command-line downloader"
+id = "aria2.aria2"
+
+[[app]]
+name = "sd"
+desc = "Intuitive find-and-replace CLI"
+id = "chmln.sd"
+
+[[app]]
+name = "ImageMagick"
+desc = "Image conversion and editing toolkit (magick)"
+id = "ImageMagick.ImageMagick"
+
+[[app]]
+name = "ouch"
+desc = "Archive compression and extraction for many formats"
+id = "ouch-org/ouch"
+source = "github"
+repo = "ouch-org/ouch"
+asset = "ouch-x86_64-pc-windows-msvc.zip"
+portable = true
+bin = "ouch-x86_64-pc-windows-msvc"
+
