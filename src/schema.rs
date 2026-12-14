@@ -285,6 +285,16 @@ pub struct App {
     pub args: Option<String>,
     #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
     pub match_: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_exclude: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub post: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub portable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bin_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -305,6 +315,16 @@ struct AppDef {
     args: Option<String>,
     #[serde(default, rename = "match")]
     match_: Option<String>,
+    #[serde(default)]
+    asset_exclude: Option<String>,
+    #[serde(default)]
+    post: Vec<String>,
+    #[serde(default)]
+    portable: bool,
+    #[serde(default)]
+    bin: Option<String>,
+    #[serde(default)]
+    bin_name: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for App {
@@ -323,6 +343,11 @@ impl<'de> Deserialize<'de> for App {
             asset: def.asset,
             args: def.args,
             match_: def.match_,
+            asset_exclude: def.asset_exclude,
+            post: def.post,
+            portable: def.portable,
+            bin: def.bin,
+            bin_name: def.bin_name,
         };
         if let Some(problem) = app.source_problem() {
             return Err(serde::de::Error::custom(problem));
@@ -333,17 +358,28 @@ impl<'de> Deserialize<'de> for App {
 
 impl App {
     pub fn source_problem(&self) -> Option<String> {
+        for command in &self.post {
+            if command.trim().is_empty() || command.contains('\n') || command.contains('\r') {
+                return Some(format!("post command must be one non-empty line: '{command}'"));
+            }
+        }
         let github = self.source == Some(AppSource::Github);
         if !github {
             for (field, value) in [
                 ("repo", self.repo.as_deref()),
                 ("asset", self.asset.as_deref()),
+                ("asset_exclude", self.asset_exclude.as_deref()),
                 ("args", self.args.as_deref()),
                 ("match", self.match_.as_deref()),
             ] {
                 if value.is_some() {
                     return Some(format!("{field} is only allowed with source = \"github\""));
                 }
+            }
+            if self.portable || self.bin.is_some() || self.bin_name.is_some() {
+                return Some(String::from(
+                    "portable, bin and bin_name are only allowed with source = \"github\"",
+                ));
             }
             return None;
         }
@@ -361,6 +397,42 @@ impl App {
         };
         if asset.trim().is_empty() || asset.chars().any(char::is_whitespace) {
             return Some(String::from("asset must be a non-empty glob without spaces"));
+        }
+        if let Some(exclude) = self.asset_exclude.as_deref()
+            && (exclude.trim().is_empty() || exclude.chars().any(char::is_whitespace))
+        {
+            return Some(String::from(
+                "asset_exclude must be a non-empty glob without spaces",
+            ));
+        }
+        if !self.portable {
+            if self.bin.is_some() || self.bin_name.is_some() {
+                return Some(String::from("bin and bin_name require portable = true"));
+            }
+            return None;
+        }
+        if self.args.is_some() {
+            return Some(String::from("args cannot be combined with portable = true"));
+        }
+        if self.match_.is_some() {
+            return Some(String::from(
+                "match cannot be combined with portable = true",
+            ));
+        }
+        if let Some(bin) = self.bin.as_deref() {
+            if bin.trim().is_empty() || bin.split(['/', '\\']).any(|part| part == "..") {
+                return Some(format!("bin must be a relative subdirectory, got '{bin}'"));
+            }
+            if bin.starts_with(['/', '\\']) || bin.contains(':') {
+                return Some(format!("bin must be a relative subdirectory, got '{bin}'"));
+            }
+        }
+        if let Some(bin_name) = self.bin_name.as_deref()
+            && (bin_name.trim().is_empty()
+                || bin_name.contains(['/', '\\'])
+                || bin_name.contains(':'))
+        {
+            return Some(format!("bin_name must be a file name, got '{bin_name}'"));
         }
         return None;
     }

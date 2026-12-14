@@ -54,3 +54,18 @@ id = "Unity.UnityHub"
 name = "GIMP 3 (+ PhotoGIMP)"
 desc = "Raster image editor, optionally with PhotoGIMP layout"
 id = "GIMP.GIMP.3"
+[[app]]
+name = "mpv"
+desc = "Minimal media player (shinchiro builds)"
+id = "shinchiro.mpv"
+
+[[app]]
+name = "Audacity"
+desc = "Audio editor and recorder"
+id = "Audacity.Audacity"
+
+[[app]]
+name = "Krita"
+desc = "Digital painting and illustration studio"
+id = "KDE.Krita"
+
