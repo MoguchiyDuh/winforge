@@ -46,48 +46,37 @@ group = "Updates"
 preset = "std"
 
 [[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-name = "TargetReleaseVersion"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-os = "11"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-name = "ProductVersion"
-regtype = "sz"
-apply = "Windows 11"
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-name = "ProductVersion"
-regtype = "sz"
-apply = "Windows 10"
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-os = "11"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-name = "TargetReleaseVersionInfo"
-regtype = "sz"
-apply = "26H2"
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-name = "TargetReleaseVersionInfo"
-regtype = "sz"
-apply = "22H2"
-reset = { delete = true }
+type = "command"
+apply = '''
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+$cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$dv = (Get-ItemProperty -LiteralPath $cv -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
+$cb = (Get-ItemProperty -LiteralPath $cv -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
+if (-not $dv -or -not $cb) { exit 1 }
+$pv = if ([int]$cb -ge 22000) { 'Windows 11' } else { 'Windows 10' }
+if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k | Out-Null }
+New-ItemProperty -LiteralPath $k -Name TargetReleaseVersion -Value 1 -PropertyType DWord -Force | Out-Null
+New-ItemProperty -LiteralPath $k -Name ProductVersion -Value $pv -PropertyType String -Force | Out-Null
+New-ItemProperty -LiteralPath $k -Name TargetReleaseVersionInfo -Value $dv -PropertyType String -Force | Out-Null
+exit 0
+'''
+reset = '''
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+foreach ($n in @('TargetReleaseVersion', 'ProductVersion', 'TargetReleaseVersionInfo')) {
+    Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction SilentlyContinue
+}
+exit 0
+'''
+check = '''
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+$p = Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue
+$dv = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
+$tr = if ($p) { $p.TargetReleaseVersion } else { $null }
+$ti = if ($p) { $p.TargetReleaseVersionInfo } else { $null }
+if ($tr -eq 1 -and $null -ne $ti -and $ti -eq $dv) { exit 0 }
+if ($null -eq $tr -and $null -eq $ti) { exit 1 }
+exit 2
+'''
 
 [[tweak]]
 id = "wu-defer-quality-30"
