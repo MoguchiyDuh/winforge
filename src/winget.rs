@@ -6,6 +6,7 @@ use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -787,6 +788,31 @@ fn parse_release(text: &str) -> Result<Release, String> {
 }
 
 fn github_latest(repo: &str) -> Result<Release, String> {
+    return cached_latest(repo, fetch_latest);
+}
+
+fn release_cache() -> &'static Mutex<BTreeMap<String, Result<Release, String>>> {
+    static CACHE: OnceLock<Mutex<BTreeMap<String, Result<Release, String>>>> = OnceLock::new();
+    return CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+}
+
+fn cached_latest(
+    repo: &str,
+    fetch: impl FnOnce(&str) -> Result<Release, String>,
+) -> Result<Release, String> {
+    let key = repo.to_ascii_lowercase();
+    let mut cache = release_cache()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    if let Some(hit) = cache.get(&key) {
+        return hit.clone();
+    }
+    let result = fetch(repo);
+    cache.insert(key, result.clone());
+    return result;
+}
+
+fn fetch_latest(repo: &str) -> Result<Release, String> {
     let path = temp_dir().join(format!("release-{}.json", safe_name(repo)));
     let _ = fs::remove_file(&path);
     let target = path.to_string_lossy().to_string();
@@ -2224,6 +2250,36 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             release.assets[0].url,
             "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.msi"
         );
+    }
+
+    #[test]
+    fn release_lookups_are_cached_per_repo() {
+        let mut calls = 0;
+        for _ in 0..3 {
+            let release = cached_latest("winforge-test/cache", |repo| {
+                calls += 1;
+                Ok(Release {
+                    tag_name: format!("v1-{repo}"),
+                    assets: Vec::new(),
+                })
+            })
+            .expect("cached release");
+            assert_eq!(release.tag_name, "v1-winforge-test/cache");
+        }
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn release_errors_are_cached_per_repo() {
+        let mut calls = 0;
+        for _ in 0..2 {
+            let result = cached_latest("Winforge-Test/Error", |_| {
+                calls += 1;
+                Err(String::from("rate limited"))
+            });
+            assert_eq!(result.expect_err("cached error"), "rate limited");
+        }
+        assert_eq!(calls, 1);
     }
 
     #[test]
