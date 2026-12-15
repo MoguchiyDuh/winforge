@@ -490,7 +490,7 @@ reset = { delete = true }
 [[tweak]]
 id = "context-menu-new"
 name = "Context menu: New submenu trimmed"
-desc = "The New submenu keeps only Folder, Text Document and Shortcut. Bitmap, Rich Text, Contact, Library, Compressed folder and every New entry added by installed programs are removed, and third-party entries do not come back when you undo."
+desc = "The New submenu keeps only Folder, Text Document and Shortcut. Rich Text, Contact, Library, Compressed folder and program-added entries are removed; third-party ones do not return on undo. Bitmap goes on Windows 10; on Windows 11 Paint supplies it."
 needs = "explorer"
 group = "Context menu"
 preset = "std"
@@ -503,7 +503,7 @@ $targets = @()
 $lines = reg query HKCR /f ShellNew /k /s 2>$null | Select-String 'HKEY_CLASSES_ROOT'
 foreach ($l in $lines) {
     $p = $l.ToString().Trim()
-    if ($p -match '\\\.txt\\ShellNew$' -or $p -match '\\\.lnk\\ShellNew$' -or $p -match '\\Directory\\ShellNew') { continue }
+    if ($p -match '\\\.txt\\ShellNew$' -or $p -match '\\\.lnk\\ShellNew$' -or $p -match '\\(Folder|Directory)\\ShellNew$') { continue }
     if ($p -match '\\CLSID\\') { continue }
     $targets += $p
 }
@@ -516,6 +516,17 @@ foreach ($p in $targets) {
 exit 0
 '''
 reset = '''
+$dir = 'HKLM:\SOFTWARE\Classes\Folder\ShellNew'
+if (-not (Test-Path -LiteralPath $dir)) { New-Item -Path $dir -Force -ErrorAction SilentlyContinue | Out-Null }
+New-ItemProperty -LiteralPath $dir -Name 'Directory' -Value '' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
+New-ItemProperty -LiteralPath $dir -Name 'IconPath' -Value '%SystemRoot%\system32\shell32.dll,3' -PropertyType ExpandString -Force -ErrorAction SilentlyContinue | Out-Null
+New-ItemProperty -LiteralPath $dir -Name 'ItemName' -Value '@shell32.dll,-30396' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
+New-ItemProperty -LiteralPath $dir -Name 'MenuText' -Value '@shell32.dll,-30317' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
+New-ItemProperty -LiteralPath $dir -Name 'NonLFNFileSpec' -Value '@shell32.dll,-30319' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
+if (-not (Test-Path -LiteralPath "$dir\Config")) { New-Item -Path "$dir\Config" -Force -ErrorAction SilentlyContinue | Out-Null }
+foreach ($n in @('AllDrives', 'IsFolder', 'NoExtension')) {
+    New-ItemProperty -LiteralPath "$dir\Config" -Name $n -Value '' -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null
+}
 $zip = 'HKLM:\SOFTWARE\Classes\.zip\CompressedFolder\ShellNew'
 if (-not (Test-Path -LiteralPath $zip)) { New-Item -Path $zip -Force -ErrorAction SilentlyContinue | Out-Null }
 New-ItemProperty -LiteralPath $zip -Name 'Data' -Value ([byte[]](0x50, 0x4B, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)) -PropertyType Binary -Force -ErrorAction SilentlyContinue | Out-Null
