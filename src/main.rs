@@ -13,6 +13,7 @@ mod select;
 mod status;
 mod sys;
 mod tui;
+mod unattend;
 #[cfg(test)]
 mod validate;
 mod winget;
