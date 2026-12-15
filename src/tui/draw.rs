@@ -2,14 +2,14 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
 use crate::select::Tier;
 use crate::sys;
-use crate::tui::about::About;
-use crate::tui::apps::{self, Cell};
+use crate::tui::about::{self, About, Role};
+use crate::tui::apps::{self, Cell, WingetEntry};
 use crate::tui::model::{self, Row};
-use crate::tui::{layout, modal, theme, App, Focus, Mark, Screen};
+use crate::tui::{layout, marquee, modal, theme, App, Focus, Mark, Screen};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModalButton {
@@ -26,6 +26,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     app.regions.presets.clear();
     app.regions.apps = None;
     app.regions.modal_buttons.clear();
+    app.marquee_active = false;
     header(frame, shell.header, app);
     let body = layout::body(shell.body);
     sidebar(frame, body.sidebar, app);
@@ -226,7 +227,7 @@ fn list_pane(frame: &mut Frame, area: Rect, app: &mut App) {
     let counts = app.evals_for(pack);
     let mut title = vec![
         Span::styled(format!(" {} ", pack.meta.title), theme::title()),
-        Span::styled(format!(" {} on · {} off", counts.on, counts.off), theme::muted()),
+        Span::styled(format!("{} on · {} off", counts.on, counts.off), theme::muted()),
     ];
     if counts.na > 0 {
         title.push(Span::styled(
@@ -253,13 +254,18 @@ fn list_pane(frame: &mut Frame, area: Rect, app: &mut App) {
     let offset = layout::window(app.cursor, app.list_offset, height);
     app.list_offset = offset;
     let width = inner.width as usize;
+    let tick = app.tick;
+    let mut active = false;
     let mut lines = Vec::new();
     for (position, row) in rows.iter().enumerate().skip(offset).take(height) {
         let current = focused && position == app.cursor;
         lines.push(match row {
             Row::Group(name) => group_row(name, width, current),
-            Row::Tweak(tweak) => tweak_row(app, index, *tweak, width, current),
+            Row::Tweak(tweak) => tweak_row(app, index, *tweak, width, current, tick, &mut active),
         });
+    }
+    if active {
+        app.marquee_active = true;
     }
     frame.render_widget(
         Paragraph::new(lines).block(block(Line::from(title), focused)),
@@ -286,6 +292,8 @@ fn tweak_row(
     tweak_index: usize,
     width: usize,
     current: bool,
+    tick: usize,
+    active: &mut bool,
 ) -> Line<'static> {
     let Some(pack) = app.packs.get(pack_index) else {
         return Line::default();
@@ -345,17 +353,25 @@ fn tweak_row(
     if let Some(reason) = &na {
         right.push((reason.clone(), Style::default().fg(theme::DIMMED)));
     }
-    let prefix_width: usize = spans.iter().map(|span| span.content.chars().count()).sum();
+    let prefix_width: usize = spans.iter().map(|span| span.width()).sum();
     let right_width = right
         .iter()
-        .map(|(text, _)| text.chars().count())
+        .map(|(text, _)| model::width(text))
         .sum::<usize>()
         + right.len().saturating_sub(1);
     let name_room = width
         .saturating_sub(prefix_width + right_width + 1)
         .max(4);
-    let name = model::elide(&tweak.name, name_room);
-    let used = prefix_width + name.chars().count();
+    let name = if current {
+        let (shown, overflows) = marquee::render(&tweak.name, name_room, tick);
+        if overflows {
+            *active = true;
+        }
+        shown
+    } else {
+        model::elide(&tweak.name, name_room)
+    };
+    let used = prefix_width + model::width(&name);
     spans.push(Span::styled(name, base));
     let gap = width.saturating_sub(used + right_width);
     if gap > 0 {
@@ -392,9 +408,17 @@ fn mark_color(mark: Mark) -> ratatui::style::Color {
 
 fn about_pane(frame: &mut Frame, area: Rect, app: &mut App) {
     let focused = false;
-    let title = Line::from(Span::styled(" About ", theme::title()));
-    let inner = block(title.clone(), focused).inner(area);
+    let inner = block(Line::from(Span::styled(" About ", theme::title())), focused).inner(area);
     let width = inner.width as usize;
+    let key = match app.screen {
+        Screen::Category(index) => Some((Screen::Category(index), app.cursor)),
+        Screen::Apps => Some((Screen::Apps, app.apps.cursor)),
+        Screen::Activate => Some((Screen::Activate, 0)),
+    };
+    if app.about_key != key {
+        app.about_key = key;
+        app.about_scroll = 0;
+    }
     let mut lines: Vec<Line> = Vec::new();
     match app.screen {
         Screen::Category(pack_index) => match app.hovered_tweak() {
@@ -409,8 +433,13 @@ fn about_pane(frame: &mut Frame, area: Rect, app: &mut App) {
                         os: app.os,
                         build: app.build,
                     };
-                    for (line_index, text) in about.lines(width).into_iter().enumerate() {
-                        lines.push(about_line(text, line_index, width));
+                    for line in about.styled(width) {
+                        let style = match line.role {
+                            Role::Title => theme::title(),
+                            Role::Muted => theme::muted(),
+                            Role::Text => theme::text(),
+                        };
+                        lines.push(Line::from(Span::styled(line.text, style)));
                     }
                 }
                 let _ = pack_index;
@@ -422,97 +451,140 @@ fn about_pane(frame: &mut Frame, area: Rect, app: &mut App) {
         },
         Screen::Apps => {
             let grid = app.apps.grid(app.list_height);
-            match app.apps.hovered(&grid) {
-                Some(selected) => {
-                    lines.push(Line::from(Span::styled(
-                        model::elide(&selected.name, width),
-                        theme::title(),
-                    )));
-                    let mark = app.apps.mark_for(&selected);
-                    lines.push(Line::from(Span::styled(
-                        model::elide(&apps::mark_label(&mark), width),
-                        theme::muted(),
-                    )));
-                    lines.push(Line::default());
-                    for text in crate::tui::about::wrap(&selected.desc, width) {
-                        lines.push(Line::from(Span::styled(text, theme::text())));
-                    }
-                    lines.push(Line::default());
-                    lines.push(Line::from(Span::styled(
-                        model::elide(&format!("id: {}", selected.id), width),
-                        theme::dimmed(),
-                    )));
-                    let source = match selected.source {
-                        Some(crate::schema::AppSource::Msstore) => "msstore",
-                        Some(crate::schema::AppSource::Github) => "github",
-                        _ => "winget",
+            match app.apps.hovered_cell(&grid) {
+                Some(Cell::Winget(entry)) => {
+                    let title = match entry {
+                        WingetEntry::Install => "Install winget",
+                        WingetEntry::Repair => "Repair winget",
                     };
-                    lines.push(Line::from(Span::styled(
-                        format!("source: {source}"),
-                        theme::dimmed(),
-                    )));
-                    if let Some(result) = app.apps.results.get(&selected.id) {
-                        lines.push(Line::from(Span::styled(
-                            model::elide(result, width),
-                            if result.starts_with("FAILED") {
+                    let meta = match entry {
+                        WingetEntry::Install => "winget missing",
+                        WingetEntry::Repair => "winget broken",
+                    };
+                    push_wrapped(&mut lines, title, width, theme::title());
+                    push_wrapped(&mut lines, meta, width, theme::muted());
+                    lines.push(Line::default());
+                    let desc = match entry {
+                        WingetEntry::Install => {
+                            "WinGet is not installed on this PC. winforge downloads the signed Microsoft WinGet package and its dependencies, so it also works on LTSC and Server images without the Store. Needs internet and administrator rights."
+                        }
+                        WingetEntry::Repair => {
+                            "WinGet is installed but does not run. winforge repairs it by reinstalling the signed Microsoft WinGet package and resetting the sources. Needs internet and administrator rights."
+                        }
+                    };
+                    push_wrapped(&mut lines, desc, width, theme::text());
+                    lines.push(Line::default());
+                    if app.apps.winget_busy {
+                        let status = format!("{} working...", app.spinner());
+                        push_wrapped(&mut lines, &status, width, Style::default().fg(theme::CYAN));
+                    }
+                    if let Some(result) = app.apps.winget_result.as_deref() {
+                        let style = if result.contains("failed") || result.starts_with("FAILED") {
+                            Style::default().fg(theme::RED)
+                        } else {
+                            Style::default().fg(theme::GREEN)
+                        };
+                        push_wrapped(&mut lines, result, width, style);
+                    }
+                }
+                Some(Cell::App { group, app: index }) => {
+                    if let Some(selected) = app.apps.app(group, index) {
+                        push_wrapped(&mut lines, &selected.name, width, theme::title());
+                        let mark = app.apps.mark_for(selected);
+                        push_wrapped(&mut lines, &apps::mark_label(&mark), width, theme::muted());
+                        lines.push(Line::default());
+                        push_wrapped(&mut lines, &selected.desc, width, theme::text());
+                        lines.push(Line::default());
+                        push_wrapped(
+                            &mut lines,
+                            &format!("id: {}", selected.id),
+                            width,
+                            theme::dimmed(),
+                        );
+                        let source = match selected.source {
+                            Some(crate::schema::AppSource::Msstore) => "msstore",
+                            Some(crate::schema::AppSource::Github) => "github",
+                            _ => "winget",
+                        };
+                        push_wrapped(
+                            &mut lines,
+                            &format!("source: {source}"),
+                            width,
+                            theme::dimmed(),
+                        );
+                        if let Some(result) = app.apps.results.get(&selected.id) {
+                            let style = if result.starts_with("FAILED") {
                                 Style::default().fg(theme::RED)
                             } else {
                                 Style::default().fg(theme::GREEN)
-                            },
-                        )));
+                            };
+                            push_wrapped(&mut lines, result, width, style);
+                        }
                     }
                 }
-                None => lines.push(Line::from(Span::styled("no app under the cursor", theme::dimmed()))),
+                _ => lines.push(Line::from(Span::styled(
+                    "no app under the cursor",
+                    theme::dimmed(),
+                ))),
             }
         }
         Screen::Activate => {
-            for text in crate::tui::about::wrap(
+            push_wrapped(
+                &mut lines,
                 "Activation options are opened in a separate window. Nothing is changed until you choose an option there.",
                 width,
-            ) {
-                lines.push(Line::from(Span::styled(text, theme::text())));
-            }
+                theme::text(),
+            );
         }
     }
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(block(title, focused))
-            .wrap(Wrap { trim: false }),
-        area,
-    );
+    let height = inner.height as usize;
+    let max_scroll = lines.len().saturating_sub(height);
+    let scroll = app.about_scroll.min(max_scroll);
+    app.about_scroll = scroll;
+    let title = if max_scroll > 0 {
+        Line::from(vec![
+            Span::styled(" About ", theme::title()),
+            Span::styled(
+                format!("{}/{} ", scroll + 1, max_scroll + 1),
+                theme::dimmed(),
+            ),
+        ])
+    } else {
+        Line::from(Span::styled(" About ", theme::title()))
+    };
+    let visible: Vec<Line> = lines.into_iter().skip(scroll).collect();
+    frame.render_widget(Paragraph::new(visible).block(block(title, focused)), area);
     app.regions.about = Some(inner);
 }
 
-fn about_line(text: String, index: usize, width: usize) -> Line<'static> {
-    let _ = width;
-    if index == 0 {
-        return Line::from(Span::styled(text, theme::title()));
+fn push_wrapped(lines: &mut Vec<Line<'static>>, text: &str, width: usize, style: Style) {
+    for part in about::wrap_any(text, width) {
+        lines.push(Line::from(Span::styled(part, style)));
     }
-    if index == 1 {
-        return Line::from(Span::styled(text, theme::muted()));
-    }
-    return Line::from(Span::styled(text, theme::text()));
 }
 
 fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
     let focused = app.focus == Focus::List;
     let badge = match &app.apps.winget {
-        Some(status) if status.present => {
-            let version = status
-                .version
+        Some(crate::winget::WingetStatus::Ready { version }) => {
+            let version = version
                 .as_deref()
                 .map(|version| format!(" {version}"))
                 .unwrap_or_default();
             (
-                format!(" winget ✓{version} "),
+                format!("winget ✓{version} "),
                 Style::default().fg(theme::GREEN),
             )
         }
-        Some(_) => (
-            String::from(" winget ✗ r = repair "),
+        Some(crate::winget::WingetStatus::Broken) => (
+            String::from("winget ✗ broken "),
             Style::default().fg(theme::RED),
         ),
-        None => (String::from(" winget … "), theme::dimmed()),
+        Some(crate::winget::WingetStatus::Missing) => (
+            String::from("winget ✗ missing "),
+            Style::default().fg(theme::RED),
+        ),
+        None => (String::from("winget … "), theme::dimmed()),
     };
     let title = Line::from(vec![
         Span::styled(" apps ", theme::title()),
@@ -531,6 +603,8 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
         offset = cursor_column + 1 - columns;
     }
     app.apps.col_offset = offset;
+    let tick = app.tick;
+    let mut active = false;
     let mut lines: Vec<Line> = Vec::new();
     for row in 0..height {
         let mut spans: Vec<Span> = Vec::new();
@@ -557,6 +631,44 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
                             style
                         },
                     )]
+                }
+                Some(Cell::Winget(entry)) => {
+                    let busy = app.apps.winget_busy;
+                    let mut spans = vec![Span::styled(
+                        "[!]",
+                        Style::default().fg(theme::ORANGE),
+                    )];
+                    if busy {
+                        spans.push(Span::styled(
+                            format!(" {}", app.spinner()),
+                            Style::default().fg(theme::CYAN),
+                        ));
+                    } else {
+                        spans.push(Span::raw("  "));
+                    }
+                    spans.push(Span::raw(" "));
+                    let text = entry.title();
+                    let prefix: usize = spans.iter().map(|span| span.width()).sum();
+                    let room = column_width.saturating_sub(prefix + 1).max(6);
+                    let name = if current {
+                        let (shown, overflows) = marquee::render(text, room, tick);
+                        if overflows {
+                            active = true;
+                        }
+                        shown
+                    } else {
+                        model::elide(text, room)
+                    };
+                    let color = match entry {
+                        WingetEntry::Install => theme::YELLOW,
+                        WingetEntry::Repair => theme::ORANGE,
+                    };
+                    spans.push(Span::styled(
+                        name,
+                        Style::default().fg(color).add_modifier(Modifier::BOLD),
+                    ));
+                    pad_spans(&mut spans, column_width);
+                    spans
                 }
                 Some(Cell::App { group, app: index }) => {
                     let Some(entry) = app.apps.app(*group, *index) else {
@@ -594,24 +706,31 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
                         }
                         apps::Mark::Missing => (String::new(), theme::dimmed()),
                     };
-                    let prefix: usize = spans
-                        .iter()
-                        .map(|span| span.content.chars().count())
-                        .sum();
+                    let prefix: usize = spans.iter().map(|span| span.width()).sum();
+                    let state_width = model::width(&state_text);
                     let room = column_width
-                        .saturating_sub(prefix + state_text.chars().count() + 1)
+                        .saturating_sub(prefix + state_width + 1)
                         .max(6);
-                    let name = model::elide(&entry.name, room);
-                    spans.push(Span::styled(name.clone(), theme::text()));
-                    let used = prefix + name.chars().count();
-                    let gap = column_width
-                        .saturating_sub(1)
-                        .saturating_sub(used + state_text.chars().count());
+                    let name = if current {
+                        let (shown, overflows) = marquee::render(&entry.name, room, tick);
+                        if overflows {
+                            active = true;
+                        }
+                        shown
+                    } else {
+                        model::elide(&entry.name, room)
+                    };
+                    let used = prefix + model::width(&name);
+                    spans.push(Span::styled(name, theme::text()));
                     if !state_text.is_empty() {
+                        let gap = column_width
+                            .saturating_sub(1)
+                            .saturating_sub(used + state_width);
                         spans.push(Span::raw(" ".repeat(gap.max(1))));
                         spans.push(Span::styled(state_text, state_style));
                         spans.push(Span::raw(" "));
                     }
+                    pad_spans(&mut spans, column_width);
                     spans
                 }
                 None => vec![Span::raw(" ".repeat(column_width))],
@@ -626,6 +745,9 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
         }
         lines.push(Line::from(spans));
     }
+    if active {
+        app.marquee_active = true;
+    }
     frame.render_widget(
         Paragraph::new(lines).block(block(title, focused)),
         area,
@@ -634,6 +756,13 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
     app.regions.list = inner;
     app.regions.list_offset = 0;
     app.list_height = height.max(1);
+}
+
+fn pad_spans(spans: &mut Vec<Span<'static>>, width: usize) {
+    let used: usize = spans.iter().map(|span| span.width()).sum();
+    if used < width {
+        spans.push(Span::raw(" ".repeat(width - used)));
+    }
 }
 
 fn activate_pane(frame: &mut Frame, area: Rect, app: &mut App) {
@@ -651,7 +780,7 @@ fn activate_pane(frame: &mut Frame, area: Rect, app: &mut App) {
     ];
     frame.render_widget(
         Paragraph::new(lines).block(block(
-            Line::from(Span::styled(" activate ", theme::title())),
+            pane_title(" activate ", area.width),
             app.focus == Focus::List,
         )),
         area,
@@ -663,7 +792,13 @@ fn log_pane(frame: &mut Frame, area: Rect, app: &mut App) {
     let height = inner.height as usize;
     let lines: Vec<Line> = sys::log_tail(height)
         .into_iter()
-        .map(|line| Line::from(Span::styled(model::elide(&line, inner.width as usize), theme::log_style(&line))))
+        .map(|line| {
+            let text = model::compact(&line);
+            Line::from(Span::styled(
+                model::elide(&text, inner.width as usize),
+                theme::log_style(&line),
+            ))
+        })
         .collect();
     let title = Line::from(vec![Span::styled(" log ", theme::title())]);
     let widget = Paragraph::new(lines).block(
@@ -674,7 +809,7 @@ fn log_pane(frame: &mut Frame, area: Rect, app: &mut App) {
     app.regions.log = inner;
 }
 
-fn footer(frame: &mut Frame, area: Rect, app: &App) {
+fn footer(frame: &mut Frame, area: Rect, app: &mut App) {
     let glyphs = theme::g();
     let mut spans = vec![
         Span::styled(format!(" {}{} on ", glyphs.applied, ""), Style::default().fg(theme::GREEN)),
@@ -716,13 +851,15 @@ fn footer(frame: &mut Frame, area: Rect, app: &App) {
     if app.key_pending() {
         spans.push(Span::styled(" g ", Style::default().fg(theme::CYAN)));
     }
-    let left_width: usize = spans.iter().map(|span| span.content.chars().count()).sum();
-    let room = (area.width as usize).saturating_sub(left_width + 1);
+    let left_width: usize = spans.iter().map(|span| span.width()).sum();
+    let room = (area.width as usize).saturating_sub(left_width + 1).max(4);
     spans.push(Span::raw(" "));
-    spans.push(Span::styled(
-        model::elide(&right.0, room.max(4)),
-        right.1,
-    ));
+    let text = model::compact(&right.0);
+    let (shown, overflows) = marquee::render(&text, room, app.tick);
+    if overflows {
+        app.marquee_active = true;
+    }
+    spans.push(Span::styled(shown, right.1));
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
@@ -773,10 +910,17 @@ fn confirm_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
             )));
         }
     } else {
-        body.push(Line::from(Span::styled("y = confirm   n = cancel", theme::muted())));
+        body.push(Line::from(Span::styled(
+            "nothing is changed until you confirm",
+            theme::muted(),
+        )));
     }
     let width = 64.min(area.width.saturating_sub(2)).max(20);
-    let height = (body.len() as u16 + 2).min(area.height.saturating_sub(2)).max(4);
+    let height = (body.len() as u16 + 3)
+        .min(area.height.saturating_sub(2))
+        .max(4);
+    let capacity = height.saturating_sub(3) as usize;
+    body.truncate(capacity);
     let rect = layout::overlay(area, width, height);
     frame.render_widget(Clear, rect);
     let block = Block::bordered()
@@ -883,17 +1027,51 @@ fn unavailable_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
 
 fn help_overlay(frame: &mut Frame, area: Rect) {
     let help = modal::help_lines();
+    let key_width = 20usize;
+    let mut max_text = 0usize;
+    for (keys, text) in &help {
+        max_text = max_text.max(model::width(keys).max(key_width) + model::width(text));
+    }
+    let natural = max_text + 4;
+    let width = natural
+        .min(area.width.saturating_sub(2) as usize)
+        .max(30) as u16;
+    let inner_width = width.saturating_sub(2) as usize;
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(" keys ", theme::title())));
     lines.push(Line::default());
-    for (keys, text) in help {
-        lines.push(Line::from(vec![
-            Span::styled(format!("{keys:<20}"), Style::default().fg(theme::CYAN)),
-            Span::styled(text, theme::text()),
-        ]));
+    for (keys, text) in &help {
+        let text_width = model::width(text);
+        let padding = key_width.saturating_sub(model::width(keys));
+        let first_room = inner_width.saturating_sub(key_width).max(1);
+        if text_width <= first_room {
+            lines.push(Line::from(vec![
+                Span::styled(format!("{keys}{}", " ".repeat(padding)), Style::default().fg(theme::CYAN)),
+                Span::styled(text.clone(), theme::text()),
+            ]));
+            continue;
+        }
+        let wrapped = about::wrap_any(text, first_room);
+        for (index, part) in wrapped.into_iter().enumerate() {
+            if index == 0 {
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("{keys}{}", " ".repeat(padding)),
+                        Style::default().fg(theme::CYAN),
+                    ),
+                    Span::styled(part, theme::text()),
+                ]));
+            } else {
+                lines.push(Line::from(vec![
+                    Span::styled(" ".repeat(key_width.min(inner_width)), theme::text()),
+                    Span::styled(part, theme::text()),
+                ]));
+            }
+        }
     }
-    let width = 86.min(area.width.saturating_sub(2)).max(30);
-    let height = (lines.len() as u16 + 2).min(area.height.saturating_sub(2)).max(5);
+    let height = (lines.len() as u16 + 2)
+        .min(area.height.saturating_sub(2))
+        .max(5);
     let rect = layout::overlay(area, width, height);
     frame.render_widget(Clear, rect);
     let block = Block::bordered()
@@ -918,7 +1096,13 @@ fn full_log(frame: &mut Frame, area: Rect, app: &mut App) {
     let start = end.saturating_sub(height);
     let lines: Vec<Line> = all[start..end]
         .iter()
-        .map(|line| Line::from(Span::styled(model::elide(line, inner.width as usize), theme::log_style(line))))
+        .map(|line| {
+            let text = model::compact(line);
+            Line::from(Span::styled(
+                model::elide(&text, inner.width as usize),
+                theme::log_style(line),
+            ))
+        })
         .collect();
     let block = Block::bordered()
         .border_type(BorderType::Rounded)

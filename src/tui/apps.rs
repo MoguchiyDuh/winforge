@@ -2,7 +2,30 @@ use std::collections::HashMap;
 
 use crate::schema::{App, AppGroup};
 use crate::select::Selection;
-use crate::winget::{AppState, ScanReport};
+use crate::winget::{AppState, ScanReport, WingetStatus};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WingetEntry {
+    Install,
+    Repair,
+}
+
+impl WingetEntry {
+    pub fn title(self) -> &'static str {
+        return match self {
+            WingetEntry::Install => "Install winget",
+            WingetEntry::Repair => "Repair winget",
+        };
+    }
+}
+
+pub fn winget_entry(status: Option<&WingetStatus>) -> Option<WingetEntry> {
+    return match status {
+        Some(WingetStatus::Missing) => Some(WingetEntry::Install),
+        Some(WingetStatus::Broken) => Some(WingetEntry::Repair),
+        _ => None,
+    };
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mark {
@@ -16,6 +39,7 @@ pub enum Mark {
 pub enum Cell {
     Header { group: usize, title: String, count: usize },
     App { group: usize, app: usize },
+    Winget(WingetEntry),
 }
 
 pub struct Grid {
@@ -62,14 +86,30 @@ impl Grid {
 
     pub fn selectable(&self) -> Vec<usize> {
         return (0..self.flat_len())
-            .filter(|index| matches!(self.cell(*index), Some(Cell::App { .. })))
+            .filter(|index| {
+                matches!(
+                    self.cell(*index),
+                    Some(Cell::App { .. }) | Some(Cell::Winget(_))
+                )
+            })
             .collect();
     }
 }
 
+#[cfg(test)]
 pub fn grid(groups: &[AppGroup], height: usize) -> Grid {
+    return grid_with_entry(groups, height, None);
+}
+
+pub fn grid_with_entry(groups: &[AppGroup], height: usize, entry: Option<WingetEntry>) -> Grid {
     let height = height.max(1);
     let mut columns: Vec<Vec<Cell>> = vec![Vec::new()];
+    if let Some(entry) = entry {
+        columns
+            .last_mut()
+            .expect("grid always has a column")
+            .push(Cell::Winget(entry));
+    }
     for (group_index, group) in groups.iter().enumerate() {
         let mut block: Vec<Cell> = Vec::with_capacity(group.app.len() + 1);
         block.push(Cell::Header {
@@ -140,7 +180,9 @@ pub struct Apps {
     pub scan: Option<ScanReport>,
     pub scanning: bool,
     pub scanned: bool,
-    pub winget: Option<crate::winget::WingetStatus>,
+    pub winget: Option<WingetStatus>,
+    pub winget_busy: bool,
+    pub winget_result: Option<String>,
     pub col_offset: usize,
     pub results: HashMap<String, String>,
     pub selected: Selection,
@@ -155,10 +197,27 @@ impl Apps {
             scanning: false,
             scanned: false,
             winget: None,
+            winget_busy: false,
+            winget_result: None,
             col_offset: 0,
             results: HashMap::new(),
             selected: Selection::new(),
             cursor: 0,
+        };
+    }
+
+    pub fn entry(&self) -> Option<WingetEntry> {
+        return winget_entry(self.winget.as_ref());
+    }
+
+    pub fn hovered_cell(&self, grid: &Grid) -> Option<Cell> {
+        return grid.cell(self.cursor).cloned();
+    }
+
+    pub fn hovered_entry(&self, grid: &Grid) -> Option<WingetEntry> {
+        return match grid.cell(self.cursor) {
+            Some(Cell::Winget(entry)) => Some(*entry),
+            _ => None,
         };
     }
 
@@ -179,7 +238,7 @@ impl Apps {
     }
 
     pub fn grid(&self, height: usize) -> Grid {
-        return grid(&self.groups, height);
+        return grid_with_entry(&self.groups, height, self.entry());
     }
 
     pub fn selected_apps(&self) -> Vec<App> {
@@ -194,7 +253,7 @@ impl Apps {
     pub fn hovered(&self, grid: &Grid) -> Option<App> {
         match grid.cell(self.cursor)? {
             Cell::App { group, app } => return self.app(*group, *app).cloned(),
-            Cell::Header { .. } => return None,
+            Cell::Header { .. } | Cell::Winget(_) => return None,
         }
     }
 }
@@ -369,5 +428,51 @@ mod tests {
         let apps = Apps::new(groups);
         let names: Vec<String> = apps.all().into_iter().map(|app| app.name).collect();
         assert_eq!(names, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn winget_entry_state_follows_the_probe() {
+        assert_eq!(winget_entry(None), None);
+        assert_eq!(
+            winget_entry(Some(&WingetStatus::Missing)),
+            Some(WingetEntry::Install)
+        );
+        assert_eq!(
+            winget_entry(Some(&WingetStatus::Broken)),
+            Some(WingetEntry::Repair)
+        );
+        assert_eq!(
+            winget_entry(Some(&WingetStatus::Ready {
+                version: Some(String::from("1.30.320"))
+            })),
+            None
+        );
+    }
+
+    #[test]
+    fn winget_entry_is_pinned_first_and_selectable() {
+        let groups = vec![group("one", &["a", "b"])];
+        let grid = grid_with_entry(&groups, 5, Some(WingetEntry::Install));
+        assert_eq!(grid.cell(0), Some(&Cell::Winget(WingetEntry::Install)));
+        assert_eq!(grid.selectable().first().copied(), Some(0));
+        assert!(matches!(grid.cell(1), Some(Cell::Header { .. })));
+        let mut apps = Apps::new(groups);
+        apps.winget = Some(WingetStatus::Broken);
+        let grid = apps.grid(5);
+        assert_eq!(grid.cell(0), Some(&Cell::Winget(WingetEntry::Repair)));
+        assert_eq!(grid.selectable().first().copied(), Some(0));
+        apps.cursor = 0;
+        assert_eq!(apps.hovered_entry(&grid), Some(WingetEntry::Repair));
+        assert!(apps.hovered(&grid).is_none());
+    }
+
+    #[test]
+    fn healthy_winget_adds_no_entry() {
+        let groups = vec![group("one", &["a", "b"])];
+        let mut apps = Apps::new(groups);
+        apps.winget = Some(WingetStatus::Ready { version: None });
+        let grid = apps.grid(5);
+        assert!(matches!(grid.cell(0), Some(Cell::Header { .. })));
+        assert_eq!(grid.selectable(), vec![1, 2]);
     }
 }

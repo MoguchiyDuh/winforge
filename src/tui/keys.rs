@@ -14,6 +14,7 @@ pub enum Command {
     PrevCategory,
     FocusLeft,
     FocusRight,
+    ScrollAbout(i32),
     Toggle,
     SelectCategory,
     SelectAll,
@@ -63,6 +64,8 @@ impl Keymap {
                 KeyCode::Char('c') => Some(Command::ForceQuit),
                 KeyCode::Char('d') => Some(Command::HalfPage(1)),
                 KeyCode::Char('u') => Some(Command::HalfPage(-1)),
+                KeyCode::Char('e') => Some(Command::ScrollAbout(1)),
+                KeyCode::Char('y') => Some(Command::ScrollAbout(-1)),
                 _ => None,
             };
         }
@@ -157,9 +160,13 @@ mod tests {
         let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
         let ctrl_u = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        let ctrl_e = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL);
+        let ctrl_y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL);
         assert_eq!(keymap.feed(ctrl_d), Some(Command::HalfPage(1)));
         assert_eq!(keymap.feed(ctrl_u), Some(Command::HalfPage(-1)));
         assert_eq!(keymap.feed(ctrl_c), Some(Command::ForceQuit));
+        assert_eq!(keymap.feed(ctrl_e), Some(Command::ScrollAbout(1)));
+        assert_eq!(keymap.feed(ctrl_y), Some(Command::ScrollAbout(-1)));
     }
 
     #[test]

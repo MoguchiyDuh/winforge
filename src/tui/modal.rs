@@ -201,6 +201,7 @@ pub fn help_lines() -> Vec<(String, String)> {
         (String::from("h / l / Tab"), String::from("move between panes")),
         (String::from("gg / G"), String::from("jump to the top / bottom")),
         (String::from("Ctrl-d / Ctrl-u"), String::from("half page down / up")),
+        (String::from("Ctrl-e / Ctrl-y"), String::from("scroll the about pane down / up")),
         (String::from("{ / }"), String::from("previous / next group")),
         (String::from("[ / ]"), String::from("previous / next category")),
         (String::from("space"), String::from("toggle the hovered row")),
@@ -414,8 +415,8 @@ reset = 1
             .collect::<Vec<_>>()
             .join(" ");
         for key in [
-            "j / k", "h / l", "gg", "Ctrl-d", "{ / }", "[ / ]", "space", "a / A", "1 / 2 / 3",
-            "Enter", "u", "/", "n / N", "i", "L", "R", "?", "q / Esc", "Ctrl-c",
+            "j / k", "h / l", "gg", "Ctrl-d", "Ctrl-e", "{ / }", "[ / ]", "space", "a / A",
+            "1 / 2 / 3", "Enter", "u", "/", "n / N", "i", "L", "R", "?", "q / Esc", "Ctrl-c",
         ] {
             assert!(text.contains(key), "missing {key}");
         }

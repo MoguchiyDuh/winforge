@@ -15,6 +15,7 @@ pub enum Request {
     Tweaks { apply: bool, items: Vec<TweakRef> },
     App { app: Box<App>, task: AppTask },
     Repair,
+    InstallWinget,
     Scan,
     Probe,
     Mas,
@@ -48,6 +49,7 @@ pub enum Event {
     AppFinished { id: String, task: AppTask, result: String },
     ScanFinished { report: Option<ScanReport>, failed: bool },
     WingetReady(WingetStatus),
+    WingetDone { message: String },
     Note(String),
     Finished(RunSummary),
 }
@@ -55,6 +57,7 @@ pub enum Event {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Service {
     Repair,
+    InstallWinget,
     Scan,
     Probe,
     Mas,
@@ -63,6 +66,7 @@ enum Service {
 fn service_of(request: &Request) -> Option<Service> {
     return match request {
         Request::Repair => Some(Service::Repair),
+        Request::InstallWinget => Some(Service::InstallWinget),
         Request::Scan => Some(Service::Scan),
         Request::Probe => Some(Service::Probe),
         Request::Mas => Some(Service::Mas),
@@ -455,6 +459,7 @@ fn run_lane(lane: Arc<Lane>, tx: Sender<Event>) {
             }
             Service::Scan => scan(&tx),
             Service::Repair => repair(&tx),
+            Service::InstallWinget => install_winget(&tx),
             Service::Mas => mas(&tx),
         }
     }
@@ -487,6 +492,7 @@ fn scan(tx: &Sender<Event>) {
 }
 
 fn repair(tx: &Sender<Event>) {
+    sys::log("winget: repair started");
     if !winget::available() {
         let _ = tx.send(Event::Note(String::from(
             "winget missing; installing it (needs internet)",
@@ -500,18 +506,52 @@ fn repair(tx: &Sender<Event>) {
     match winget::repair() {
         Ok(text) => {
             sys::log(&format!("winget: {text}"));
-            let _ = tx.send(Event::Note(text));
+            let _ = tx.send(Event::Note(text.clone()));
+            let _ = tx.send(Event::WingetDone { message: text });
             done += 1;
         }
         Err(message) => {
             sys::log(&format!("winget: repair failed: {message}"));
-            let _ = tx.send(Event::Note(format!("repair failed: {message}")));
+            let text = format!("repair failed: {message}");
+            let _ = tx.send(Event::Note(text.clone()));
+            let _ = tx.send(Event::WingetDone { message: text });
             failed += 1;
         }
     }
     let _ = tx.send(Event::Finished(RunSummary {
         kind: Kind::Repair,
         label: String::from("repair winget"),
+        touched: Vec::new(),
+        done,
+        skipped: 0,
+        failed,
+    }));
+}
+
+fn install_winget(tx: &Sender<Event>) {
+    sys::log("winget: install started (needs internet)");
+    let _ = tx.send(Event::Note(String::from(
+        "installing winget (needs internet)",
+    )));
+    let mut done = 0;
+    let mut failed = 0;
+    match winget::ensure() {
+        Ok(()) => {
+            let text = String::from("winget installed");
+            sys::log(&format!("winget: {text}"));
+            let _ = tx.send(Event::WingetDone { message: text });
+            done += 1;
+        }
+        Err(message) => {
+            let text = format!("install failed: {message}");
+            sys::log(&format!("winget: {text}"));
+            let _ = tx.send(Event::WingetDone { message: text });
+            failed += 1;
+        }
+    }
+    let _ = tx.send(Event::Finished(RunSummary {
+        kind: Kind::Repair,
+        label: String::from("install winget"),
         touched: Vec::new(),
         done,
         skipped: 0,
@@ -651,6 +691,10 @@ reset = 0
         assert_eq!(service_of(&Request::Scan), Some(Service::Scan));
         assert_eq!(service_of(&Request::Probe), Some(Service::Probe));
         assert_eq!(service_of(&Request::Repair), Some(Service::Repair));
+        assert_eq!(
+            service_of(&Request::InstallWinget),
+            Some(Service::InstallWinget)
+        );
         assert_eq!(service_of(&Request::Mas), Some(Service::Mas));
         assert_eq!(
             service_of(&Request::Tweaks {

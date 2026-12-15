@@ -167,9 +167,16 @@ pub enum AppState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WingetStatus {
-    pub present: bool,
-    pub version: Option<String>,
+pub enum WingetStatus {
+    Ready { version: Option<String> },
+    Broken,
+    Missing,
+}
+
+impl WingetStatus {
+    pub fn present(&self) -> bool {
+        return matches!(self, WingetStatus::Ready { .. });
+    }
 }
 
 pub fn winget_exe() -> Option<PathBuf> {
@@ -213,20 +220,13 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
 
 pub fn winget_status() -> WingetStatus {
     let Some(exe) = winget_exe() else {
-        return WingetStatus {
-            present: false,
-            version: None,
-        };
+        return WingetStatus::Missing;
     };
     return match sys::run(&exe, &["--version"], sys::TIMEOUT_PROBE) {
-        Ok(out) if out.status.success() => WingetStatus {
-            present: true,
+        Ok(out) if out.status.success() => WingetStatus::Ready {
             version: parse_version(&sys::output_text(&out)),
         },
-        _ => WingetStatus {
-            present: false,
-            version: None,
-        },
+        _ => WingetStatus::Broken,
     };
 }
 
@@ -240,7 +240,7 @@ pub fn parse_version(text: &str) -> Option<String> {
 }
 
 pub fn available() -> bool {
-    return winget_status().present;
+    return winget_status().present();
 }
 
 pub fn ensure() -> Result<(), String> {
@@ -273,8 +273,26 @@ fn run_winget_script(force: bool) -> Result<String, String> {
         sys::log(&format!("winget.ps1: {}", line.trim()));
     }
     if !out.status.success() {
+        let lines: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        let tail = lines
+            .iter()
+            .rev()
+            .take(3)
+            .rev()
+            .copied()
+            .collect::<Vec<_>>()
+            .join("; ");
+        let detail = if tail.is_empty() {
+            String::from("no output")
+        } else {
+            tail
+        };
         return Err(format!(
-            "winget bootstrap failed (exit {})",
+            "winget script failed (exit {}): {detail}",
             out.status.code().unwrap_or(-1)
         ));
     }

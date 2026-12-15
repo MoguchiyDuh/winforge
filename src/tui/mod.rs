@@ -4,6 +4,7 @@ mod draw;
 mod jobs;
 mod keys;
 mod layout;
+mod marquee;
 mod modal;
 mod model;
 mod search;
@@ -16,8 +17,8 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers,
-    MouseButton, MouseEvent, MouseEventKind,
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use crossterm::execute;
 use ratatui::Frame;
@@ -28,7 +29,7 @@ use crate::schema::{App as AppEntry, Build, Os, Pack};
 use crate::select::{Selection, Tier};
 use crate::status::{self, StatusMsg, TweakEval};
 use crate::sys;
-use crate::tui::apps::Apps;
+use crate::tui::apps::{Apps, WingetEntry};
 use crate::tui::jobs::{Event as JobEvent, Jobs, Request, RunSummary};
 use crate::tui::keys::{Command, Keymap};
 use crate::tui::modal::{Modal, Mode, Plan};
@@ -107,6 +108,9 @@ pub struct App {
     pub banner: Option<String>,
     pub search: Option<Search>,
     pub about_forced: bool,
+    pub about_scroll: usize,
+    pub about_key: Option<(Screen, usize)>,
+    pub marquee_active: bool,
     pub hover: Option<(u16, u16)>,
     pub hover_tier: Option<Tier>,
     pub log_scroll: usize,
@@ -167,6 +171,9 @@ impl App {
             banner: None,
             search: None,
             about_forced: false,
+            about_scroll: 0,
+            about_key: None,
+            marquee_active: false,
             hover: None,
             hover_tier: None,
             log_scroll: 0,
@@ -199,14 +206,39 @@ impl App {
         };
     }
 
-    fn screen_at(&self, index: usize) -> Screen {
+    pub fn sidebar_entries(&self) -> Vec<usize> {
+        return (0..self.packs.len())
+            .chain([self.packs.len() + 1, self.packs.len() + 2])
+            .collect();
+    }
+
+    pub fn screen_at(&self, index: usize) -> Option<Screen> {
         if index < self.packs.len() {
-            return Screen::Category(index);
+            return Some(Screen::Category(index));
         }
         if index == self.packs.len() + 1 {
-            return Screen::Apps;
+            return Some(Screen::Apps);
         }
-        return Screen::Activate;
+        if index == self.packs.len() + 2 {
+            return Some(Screen::Activate);
+        }
+        return None;
+    }
+
+    fn move_sidebar(&mut self, delta: i32) {
+        let entries = self.sidebar_entries();
+        if entries.is_empty() {
+            return;
+        }
+        let current = entries
+            .iter()
+            .position(|&index| index >= self.sidebar_cursor)
+            .unwrap_or(0);
+        let next = (current as i64 + delta as i64).clamp(0, entries.len() as i64 - 1) as usize;
+        self.sidebar_cursor = entries[next];
+        if let Some(screen) = self.screen_at(self.sidebar_cursor) {
+            self.set_screen(screen);
+        }
     }
 
     pub fn set_screen(&mut self, screen: Screen) {
@@ -270,13 +302,7 @@ impl App {
     fn move_cursor(&mut self, delta: i32) {
         match self.focus {
             Focus::Sidebar => {
-                let len = self.sidebar_len();
-                if len == 0 {
-                    return;
-                }
-                let next = (self.sidebar_cursor as i64 + delta as i64).clamp(0, len as i64 - 1);
-                self.sidebar_cursor = next as usize;
-                self.set_screen(self.screen_at(self.sidebar_cursor));
+                self.move_sidebar(delta);
                 return;
             }
             Focus::List => {}
@@ -318,8 +344,13 @@ impl App {
 
     fn jump_top(&mut self) {
         if self.focus == Focus::Sidebar {
-            self.sidebar_cursor = 0;
-            self.set_screen(self.screen_at(0));
+            let Some(first) = self.sidebar_entries().first().copied() else {
+                return;
+            };
+            self.sidebar_cursor = first;
+            if let Some(screen) = self.screen_at(first) {
+                self.set_screen(screen);
+            }
             return;
         }
         if self.screen == Screen::Apps {
@@ -337,8 +368,13 @@ impl App {
 
     fn jump_bottom(&mut self) {
         if self.focus == Focus::Sidebar {
-            self.sidebar_cursor = self.sidebar_len() - 1;
-            self.set_screen(self.screen_at(self.sidebar_cursor));
+            let Some(last) = self.sidebar_entries().last().copied() else {
+                return;
+            };
+            self.sidebar_cursor = last;
+            if let Some(screen) = self.screen_at(last) {
+                self.set_screen(screen);
+            }
             return;
         }
         if self.screen == Screen::Apps {
@@ -543,7 +579,26 @@ impl App {
         ));
     }
 
+    fn start_winget(&mut self, entry: WingetEntry) {
+        if self.apps.winget_busy {
+            return;
+        }
+        self.apps.winget_busy = true;
+        self.apps.winget_result = None;
+        match entry {
+            WingetEntry::Install => self.jobs.submit(Request::InstallWinget),
+            WingetEntry::Repair => self.jobs.submit(Request::Repair),
+        }
+    }
+
     fn request_app(&mut self, mode: Mode) {
+        if mode == Mode::Install {
+            let grid = self.apps.grid(self.list_height);
+            if let Some(entry) = self.apps.hovered_entry(&grid) {
+                self.start_winget(entry);
+                return;
+            }
+        }
         let apps: Vec<AppEntry> = if self.apps.selected.is_empty() {
             let grid = self.apps.grid(self.list_height);
             match self.apps.hovered(&grid) {
@@ -675,7 +730,8 @@ impl App {
         }
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self) -> bool {
+        let mut changed = false;
         let mut statuses = 0usize;
         loop {
             match self.status_rx.try_recv() {
@@ -687,6 +743,7 @@ impl App {
                     {
                         self.evals.insert(tweak.id.clone(), eval);
                     }
+                    changed = true;
                     statuses += 1;
                     if statuses > 64 {
                         break;
@@ -694,14 +751,19 @@ impl App {
                 }
                 Ok(StatusMsg::Idle { .. }) => {
                     self.status_idle = true;
+                    changed = true;
                 }
                 Err(_) => break,
             }
         }
         let job_events = self.jobs.poll();
+        if !job_events.is_empty() {
+            changed = true;
+        }
         for event in job_events {
             self.handle_job_event(event);
         }
+        return changed;
     }
 
     fn handle_job_event(&mut self, event: JobEvent) {
@@ -744,13 +806,26 @@ impl App {
             JobEvent::ScanFinished { report, failed } => {
                 self.apps.scanning = false;
                 self.apps.scanned = true;
-                self.apps.scan = report;
                 if failed {
                     self.notice = Some(String::from("app scan failed"));
+                } else if let Some(errors) = report.as_ref().map(|report| &report.errors) {
+                    if errors.is_empty() {
+                        self.notice = None;
+                    } else {
+                        self.notice = scan_error_summary(errors);
+                    }
+                } else {
+                    self.notice = None;
                 }
+                self.apps.scan = report;
             }
             JobEvent::WingetReady(status) => {
                 self.apps.winget = Some(status);
+            }
+            JobEvent::WingetDone { message } => {
+                self.apps.winget_busy = false;
+                self.apps.winget_result = Some(message.clone());
+                self.notice = Some(message);
             }
             JobEvent::Note(text) => {
                 self.notice = Some(text);
@@ -838,6 +913,9 @@ impl App {
                 self.notice = Some(String::from("rescanning every status"));
             }
             Command::ToggleAbout => self.about_forced = !self.about_forced,
+            Command::ScrollAbout(delta) => {
+                self.about_scroll = self.about_scroll.saturating_add_signed(delta as isize);
+            }
             Command::Help => self.modal = Some(Modal::Help),
             Command::FullLog => {
                 self.log_scroll = 0;
@@ -846,7 +924,9 @@ impl App {
             Command::Quit => self.quit_or_cancel(),
             Command::ForceQuit => self.should_quit = true,
             Command::RepairWinget => {
-                if self.screen == Screen::Apps {
+                if self.screen == Screen::Apps && !self.apps.winget_busy {
+                    self.apps.winget_busy = true;
+                    self.apps.winget_result = None;
                     self.jobs.submit(Request::Repair);
                 }
             }
@@ -877,6 +957,9 @@ impl App {
     }
 
     fn handle_key(&mut self, key: KeyEvent) {
+        if key.kind != KeyEventKind::Press {
+            return;
+        }
         if self.modal.is_some() {
             self.handle_modal_key(key);
             return;
@@ -896,6 +979,9 @@ impl App {
     }
 
     fn handle_search_key(&mut self, key: KeyEvent) {
+        if key.kind != KeyEventKind::Press {
+            return;
+        }
         let Some(mut search) = self.search.take() else {
             return;
         };
@@ -927,6 +1013,9 @@ impl App {
     }
 
     fn handle_modal_key(&mut self, key: KeyEvent) {
+        if key.kind != KeyEventKind::Press {
+            return;
+        }
         let step = match self.modal.as_ref() {
             None => return,
             Some(Modal::Help) | Some(Modal::FullLog) => match key.code {
@@ -1014,10 +1103,22 @@ impl App {
                 if self.modal.is_some() {
                     return;
                 }
+                if let Some(rect) = self.regions.about
+                    && contains(rect, mouse.column, mouse.row)
+                {
+                    self.about_scroll = self.about_scroll.saturating_add(1);
+                    return;
+                }
                 self.move_cursor(1);
             }
             MouseEventKind::ScrollUp => {
                 if self.modal.is_some() {
+                    return;
+                }
+                if let Some(rect) = self.regions.about
+                    && contains(rect, mouse.column, mouse.row)
+                {
+                    self.about_scroll = self.about_scroll.saturating_sub(1);
                     return;
                 }
                 self.move_cursor(-1);
@@ -1052,10 +1153,11 @@ impl App {
         if sidebar.width > 0 && contains(sidebar, x, y) {
             if let Some(index) = layout::row_at(sidebar, self.regions.sidebar_offset, x, y)
                 && index < self.sidebar_len()
+                && let Some(screen) = self.screen_at(index)
             {
                 self.focus = Focus::Sidebar;
                 self.sidebar_cursor = index;
-                self.set_screen(self.screen_at(index));
+                self.set_screen(screen);
             }
             return;
         }
@@ -1134,6 +1236,29 @@ impl App {
     pub fn key_pending(&self) -> bool {
         return self.keymap.pending();
     }
+
+    pub fn animating(&self) -> bool {
+        return self.marquee_active
+            || self.apps.winget_busy
+            || self
+                .marks
+                .values()
+                .any(|mark| matches!(mark, Mark::Running));
+    }
+
+    fn advance_tick(&mut self) {
+        if self.animating() {
+            self.tick = self.tick.wrapping_add(1);
+        }
+    }
+}
+
+fn scan_error_summary(errors: &[String]) -> Option<String> {
+    let first = errors.first()?;
+    if errors.len() == 1 {
+        return Some(format!("app scan error: {first}"));
+    }
+    return Some(format!("app scan: {} errors: {first}", errors.len()));
 }
 
 fn contains(rect: ratatui::layout::Rect, x: u16, y: u16) -> bool {
@@ -1207,19 +1332,39 @@ pub fn run() {
         }
     };
     let _ = execute!(io::stdout(), EnableMouseCapture);
+    let mut dirty = true;
     loop {
-        app.poll();
-        app.ensure_app_scan();
-        app.tick = app.tick.wrapping_add(1);
-        if terminal
-            .draw(|frame: &mut Frame| draw::draw(frame, &mut app))
-            .is_err()
-        {
-            break;
+        if app.poll() {
+            dirty = true;
         }
-        match event::poll(Duration::from_millis(50)) {
+        app.ensure_app_scan();
+        if app.animating() {
+            app.advance_tick();
+            dirty = true;
+        }
+        if dirty {
+            if terminal
+                .draw(|frame: &mut Frame| draw::draw(frame, &mut app))
+                .is_err()
+            {
+                break;
+            }
+            dirty = false;
+        }
+        let (_, pending_checks) = app.checking();
+        let timeout = if app.animating() {
+            Duration::from_millis(marquee::TICK_MS)
+        } else if pending_checks > 0 || app.jobs.pending() > 0 {
+            Duration::from_millis(50)
+        } else {
+            Duration::from_millis(250)
+        };
+        match event::poll(timeout) {
             Ok(true) => match event::read() {
-                Ok(ev) => app.handle(ev),
+                Ok(ev) => {
+                    app.handle(ev);
+                    dirty = true;
+                }
                 Err(_) => break,
             },
             Ok(false) => {}
@@ -1659,5 +1804,327 @@ reset = 1
         app.request_undo();
         assert!(app.modal.is_none());
         assert!(app.notice.is_some());
+    }
+
+    fn key_of(code: KeyCode, kind: KeyEventKind) -> KeyEvent {
+        let mut event = KeyEvent::new(code, KeyModifiers::NONE);
+        event.kind = kind;
+        return event;
+    }
+
+    fn render_rows(app: &mut App, width: u16, height: u16) -> Vec<String> {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw::draw(frame, app))
+            .expect("draw succeeds");
+        let buffer = terminal.backend().buffer().clone();
+        return (0..height)
+            .map(|row| {
+                (0..width)
+                    .map(|col| buffer[(col, row)].symbol().to_string())
+                    .collect::<String>()
+            })
+            .collect();
+    }
+
+    #[test]
+    fn non_press_key_events_are_ignored() {
+        for kind in [KeyEventKind::Release, KeyEventKind::Repeat] {
+            let mut app = preview();
+            let before = app.cursor;
+            app.handle_key(key_of(KeyCode::Char('j'), kind));
+            assert_eq!(app.cursor, before);
+            app.search_open();
+            app.handle_search_key(key_of(KeyCode::Char('a'), kind));
+            assert!(app.search.as_ref().unwrap().query().is_empty());
+            app.handle_key(key_of(KeyCode::Char('a'), kind));
+            assert!(app.search.as_ref().unwrap().query().is_empty());
+            app.search = None;
+            app.modal = Some(Modal::Help);
+            app.handle_modal_key(key_of(KeyCode::Esc, kind));
+            assert!(matches!(app.modal, Some(Modal::Help)));
+            app.modal = Some(Modal::Quit);
+            app.handle_key(key_of(KeyCode::Char('y'), kind));
+            assert!(!app.should_quit);
+            assert!(matches!(app.modal, Some(Modal::Quit)));
+        }
+        let mut app = preview();
+        let before = app.cursor;
+        app.handle_key(key_of(KeyCode::Char('j'), KeyEventKind::Press));
+        assert_ne!(app.cursor, before);
+    }
+
+    #[test]
+    fn sidebar_skips_the_blank_separator() {
+        let mut app = preview();
+        assert_eq!(app.sidebar_entries(), vec![0, 1, 3, 4]);
+        assert_eq!(app.screen_at(app.packs.len()), None);
+        app.focus = Focus::Sidebar;
+        app.command(Command::Move(1));
+        assert_eq!(app.screen, Screen::Category(1));
+        assert_eq!(app.sidebar_cursor, 1);
+        app.command(Command::Move(1));
+        assert_eq!(app.screen, Screen::Apps);
+        assert_eq!(app.sidebar_cursor, 3);
+        app.command(Command::Move(1));
+        assert_eq!(app.screen, Screen::Activate);
+        assert_eq!(app.sidebar_cursor, 4);
+        app.command(Command::Move(1));
+        assert_eq!(app.screen, Screen::Activate);
+        app.command(Command::Move(-1));
+        assert_eq!(app.screen, Screen::Apps);
+        app.command(Command::Move(-1));
+        assert_eq!(app.screen, Screen::Category(1));
+        app.command(Command::Move(-1));
+        assert_eq!(app.screen, Screen::Category(0));
+        app.command(Command::Bottom);
+        assert_eq!(app.screen, Screen::Activate);
+        app.command(Command::Top);
+        assert_eq!(app.screen, Screen::Category(0));
+    }
+
+    #[test]
+    fn sidebar_click_ignores_the_blank_separator() {
+        let mut app = preview();
+        let _ = render(&mut app, 120, 32);
+        let sidebar = app.regions.sidebar;
+        app.focus = Focus::Sidebar;
+        app.click(sidebar.x + 2, sidebar.y + app.packs.len() as u16);
+        assert_eq!(app.screen, Screen::Category(0));
+        app.click(sidebar.x + 2, sidebar.y + 1);
+        assert_eq!(app.screen, Screen::Category(1));
+        app.click(sidebar.x + 2, sidebar.y + app.packs.len() as u16);
+        assert_eq!(app.screen, Screen::Category(1));
+        app.click(sidebar.x + 2, sidebar.y + app.packs.len() as u16 + 1);
+        assert_eq!(app.screen, Screen::Apps);
+    }
+
+    #[test]
+    fn confirm_prompt_and_buttons_use_separate_rows() {
+        let mut app = preview();
+        app.selection.select_tweak("telemetry-policy", true);
+        app.request_apply();
+        let rows = render_rows(&mut app, 120, 32);
+        let prompt_row = rows
+            .iter()
+            .position(|row| row.contains("nothing is changed until you confirm"))
+            .expect("prompt row is painted");
+        let confirm_row = rows
+            .iter()
+            .position(|row| row.contains("( y confirm )"))
+            .expect("confirm button is painted");
+        let cancel_row = rows
+            .iter()
+            .position(|row| row.contains("( n cancel )"))
+            .expect("cancel button is painted");
+        assert_eq!(confirm_row, cancel_row);
+        assert_ne!(prompt_row, confirm_row);
+        let buttons = app.regions.modal_buttons.clone();
+        assert_eq!(buttons.len(), 2);
+        assert_eq!(buttons[0].1, draw::ModalButton::Confirm);
+        assert_ne!(buttons[0].0.y as usize, prompt_row);
+        app.click(buttons[0].0.x + 1, buttons[0].0.y);
+        assert!(app.modal.is_none());
+        app.selection.select_tweak("telemetry-policy", true);
+        app.request_apply();
+        let rows = render_rows(&mut app, 120, 32);
+        let buttons = app.regions.modal_buttons.clone();
+        app.click(buttons[1].0.x + 1, buttons[1].0.y);
+        assert!(app.modal.is_none());
+        assert!(rows.iter().any(|row| row.contains("( n cancel )")));
+    }
+
+    #[test]
+    fn help_overlay_fits_the_full_legend() {
+        let mut app = preview();
+        app.modal = Some(Modal::Help);
+        for (width, height) in [(140u16, 50u16), (100, 50), (70, 60)] {
+            let rows = render_rows(&mut app, width, height);
+            let joined = rows.join("");
+            for word in ["on", "off", "partly", "unknown", "n/a", "needs", "risky"] {
+                assert!(joined.contains(word), "width {width} missing {word}");
+            }
+            assert!(joined.contains("Ctrl-e"), "width {width} missing Ctrl-e");
+            assert!(rows.iter().any(|row| row.contains("legend")));
+        }
+    }
+
+    #[test]
+    fn scan_finish_clears_the_scanning_note() {
+        let mut app = preview();
+        app.apps.scanning = true;
+        app.notice = Some(String::from("scanning installed apps"));
+        app.handle_job_event(JobEvent::ScanFinished {
+            report: Some(crate::winget::ScanReport::default()),
+            failed: false,
+        });
+        assert!(app.notice.is_none());
+        assert!(!app.apps.scanning);
+        assert!(app.apps.scanned);
+        let mut report = crate::winget::ScanReport::default();
+        report.errors.push(String::from("installed scan: timeout"));
+        app.notice = Some(String::from("scanning installed apps"));
+        app.handle_job_event(JobEvent::ScanFinished {
+            report: Some(report),
+            failed: false,
+        });
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("app scan error: installed scan: timeout")
+        );
+        app.handle_job_event(JobEvent::ScanFinished {
+            report: None,
+            failed: true,
+        });
+        assert_eq!(app.notice.as_deref(), Some("app scan failed"));
+    }
+
+    #[test]
+    fn missing_winget_shows_a_pinned_install_entry() {
+        let mut app = preview();
+        app.set_screen(Screen::Apps);
+        app.apps.winget = Some(crate::winget::WingetStatus::Missing);
+        let rows = render_rows(&mut app, 120, 32);
+        let text = rows.join("");
+        assert!(text.contains("winget ✗ missing"), "{text}");
+        assert!(text.contains("Install winget"));
+        let grid = app.apps.grid(app.list_height);
+        assert_eq!(grid.selectable().first().copied(), Some(0));
+        app.apps.cursor = 0;
+        app.command(Command::Apply);
+        assert!(app.apps.winget_busy);
+        assert_eq!(app.jobs.pending(), 1);
+        assert!(app.animating());
+        app.handle_job_event(JobEvent::WingetDone {
+            message: String::from("winget installed"),
+        });
+        assert!(!app.apps.winget_busy);
+        assert_eq!(app.apps.winget_result.as_deref(), Some("winget installed"));
+        assert_eq!(app.notice.as_deref(), Some("winget installed"));
+    }
+
+    #[test]
+    fn broken_winget_shows_a_repair_entry() {
+        let mut app = preview();
+        app.set_screen(Screen::Apps);
+        app.apps.winget = Some(crate::winget::WingetStatus::Broken);
+        let rows = render_rows(&mut app, 120, 32);
+        let text = rows.join("");
+        assert!(text.contains("winget ✗ broken"), "{text}");
+        assert!(text.contains("Repair winget"));
+        app.apps.cursor = 0;
+        app.command(Command::Apply);
+        assert!(app.apps.winget_busy);
+        assert_eq!(app.jobs.pending(), 1);
+    }
+
+    #[test]
+    fn about_pane_scrolls_with_keys_and_wheel() {
+        let mut app = preview();
+        app.about_forced = true;
+        let rows = render_rows(&mut app, 100, 12);
+        let about = app.regions.about.expect("about pane is open");
+        assert_eq!(app.about_scroll, 0);
+        app.handle_key(key_of(KeyCode::Char('e'), KeyEventKind::Press));
+        assert_eq!(app.about_scroll, 0);
+        let ctrl_e = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL);
+        app.handle_key(ctrl_e);
+        app.handle_key(ctrl_e);
+        assert_eq!(app.about_scroll, 2);
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: about.x,
+            row: about.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.about_scroll, 3);
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: about.x,
+            row: about.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.about_scroll, 2);
+        let ctrl_y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL);
+        app.handle_key(ctrl_y);
+        assert_eq!(app.about_scroll, 1);
+        let scrolled = render_rows(&mut app, 100, 12);
+        assert!(scrolled.iter().any(|row| row.contains("About")));
+        assert!(rows.iter().any(|row| row.contains("Telemetry")));
+    }
+
+    #[test]
+    fn tick_only_advances_while_something_animates() {
+        let mut app = preview();
+        let _ = render(&mut app, 120, 32);
+        assert!(!app.animating());
+        let tick = app.tick;
+        app.advance_tick();
+        assert_eq!(app.tick, tick);
+        app.marquee_active = true;
+        assert!(app.animating());
+        app.advance_tick();
+        assert_eq!(app.tick, tick + 1);
+        app.marquee_active = false;
+        app.marks.insert(String::from("x"), Mark::Running);
+        assert!(app.animating());
+        app.advance_tick();
+        assert_eq!(app.tick, tick + 2);
+        app.marks.insert(String::from("x"), Mark::Done);
+        app.apps.winget_busy = true;
+        assert!(app.animating());
+        app.advance_tick();
+        assert_eq!(app.tick, tick + 3);
+    }
+
+    #[test]
+    fn only_the_hovered_row_marquees() {
+        let text = r#"
+meta = { id = "privacy", title = "Privacy", description = "privacy" }
+
+[[tweak]]
+id = "long-one"
+name = "This hovered tweak name is far too long to fit on a single list row width"
+group = "g"
+desc = "First tweak."
+preset = "manual"
+
+[[tweak]]
+id = "long-two"
+name = "This other tweak name is also far too long to fit on a single list row width"
+group = "g"
+desc = "Second tweak."
+preset = "manual"
+"#;
+        let pack: Pack = toml::from_str(text).unwrap();
+        let mut app = App::assemble(
+            Arc::new(vec![pack]),
+            Arc::new(Noop),
+            Some(Os::Win11),
+            Build::parse("26100.1000"),
+            Jobs::headless(),
+        );
+        app.tick = 0;
+        let first = render_rows(&mut app, 120, 24);
+        assert!(app.marquee_active);
+        let list = app.regions.list;
+        let row_at = |rows: &Vec<String>, y: u16| -> String {
+            let line = &rows[y as usize];
+            let start = list.x as usize;
+            let end = start + list.width as usize;
+            return line.chars().skip(start).take(end - start).collect();
+        };
+        let hovered_y = list.y + 1;
+        let other_y = list.y + 2;
+        let hovered_first = row_at(&first, hovered_y);
+        let other_first = row_at(&first, other_y);
+        assert!(hovered_first.contains("This hovered tweak"));
+        app.tick = marquee::PAUSE_TICKS + 15;
+        let later = render_rows(&mut app, 120, 24);
+        let hovered_later = row_at(&later, hovered_y);
+        let other_later = row_at(&later, other_y);
+        assert_ne!(hovered_first, hovered_later);
+        assert_eq!(other_first, other_later);
     }
 }
