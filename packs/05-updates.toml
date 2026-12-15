@@ -6,6 +6,7 @@ name = "Updates: Insider preview builds off"
 desc = "Blocks joining the Windows Insider Program, so preview builds cannot be offered or installed. Regular updates are unaffected."
 group = "Updates"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -21,6 +22,7 @@ name = "Updates: feature updates held for a year"
 desc = "New Windows feature updates are held back for up to a year instead of arriving as soon as they are released. Security updates keep installing on their normal schedule."
 group = "Updates"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -44,6 +46,7 @@ name = "Updates: pin feature updates to this version"
 desc = "Pins feature updates to the Windows version already installed, so a newer release is never offered even after the deferral ends. You stay on that version until you undo this or it reaches end of service."
 group = "Updates"
 preset = "std"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -84,6 +87,7 @@ name = "Updates: security updates delayed 30 days"
 desc = "Delays every monthly security update by 30 days. That is 30 extra days of exposure to already-patched vulnerabilities, and the delay applies to each quality update until you undo it."
 group = "Updates"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -107,6 +111,7 @@ name = "Updates: no driver installs from Windows Update"
 desc = "Windows Update stops installing device drivers and driver metadata. New hardware then needs a driver from the manufacturer or Device Manager, and device apps or icons delivered with downloaded metadata may be missing."
 group = "Updates"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -196,6 +201,7 @@ name = "Updates: automatic updates off, paused until 2038"
 desc = "Stops Windows Update downloading and installing on its own with the legacy policy and marks updates paused until 2038. Windows 11 24H2 and later may ignore both, security updates and Defender definitions can still install, and checking by hand still works."
 group = "Updates"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -267,6 +273,7 @@ name = "Updates: pause updates for 35 days"
 desc = "Pauses feature and quality updates for 35 days from today, then Windows Update resumes by itself. Security updates are held during that time; applying it again restarts the window."
 group = "Updates"
 preset = "manual"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -307,6 +314,7 @@ name = "Updates: Windows Update settings access off"
 desc = "Removes Check for updates and the rest of the Windows Update controls from Settings while automatic updates keep running. Undoing this is the only way back, so a PC that stops updating cannot be fixed from Settings."
 group = "Updates"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -322,6 +330,7 @@ name = "Updates: Microsoft Store app updates off"
 desc = "Stops the Microsoft Store downloading and installing app updates on its own; you update apps yourself from the Store Library page. The Store's manual update check keeps working."
 group = "Updates"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -337,6 +346,7 @@ name = "Delivery Optimization: no sharing with other PCs"
 desc = "Stops Windows sharing updates and Store downloads with other PCs and stops fetching them from Microsoft's cloud cache, so downloads come straight from Microsoft. Updates can be slower when several PCs on one connection update at once."
 group = "Delivery Optimization"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"

@@ -6,6 +6,7 @@ name = "Dark theme, accent tint on"
 group = "Theme & colour"
 desc = "Windows and apps switch to the dark theme, and the accent colour tints the Start menu, taskbar and window title bars. The accent colour is no longer picked automatically from the wallpaper."
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -45,6 +46,7 @@ name = "Transparency effects on"
 group = "Theme & colour"
 desc = "Puts transparency effects back to the Windows default, so the Start menu, taskbar and window frames get a blurred see-through background. No visible change if transparency is already on."
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -61,6 +63,7 @@ group = "Theme & colour"
 desc = "Sets a soft purple accent colour for the Start menu, taskbar, title bars and highlight palette. The Colors page may not show this swatch as selected until you pick a colour there once."
 needs = "logoff"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -217,6 +220,7 @@ group = "Wallpaper"
 desc = "Uses a pure black image as the desktop wallpaper and as the lock screen background, so the screen is black behind icons and at sign-in. The lock screen part applies to every account on the PC."
 needs = "logoff"
 preset = "manual"
+stage = "user"
 
 [[tweak.action]]
 type = "file"
@@ -292,6 +296,7 @@ name = "Wallpaper JPEG quality kept at 100"
 group = "Wallpaper"
 desc = "Windows stops recompressing desktop images at 85 percent quality, so large photos stay sharp on the desktop. Re-apply the wallpaper once after this is on."
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -308,6 +313,7 @@ group = "Cursor & animations"
 desc = "The mouse pointer uses the built-in Windows Black scheme: black arrows with white outlines that stay visible on light and dark backgrounds. Appears at the next sign-in."
 needs = "logoff"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -641,6 +647,7 @@ desc = "Windows stops animating minimize, maximize and restore, taskbar buttons 
 needs = "logoff"
 conflicts = ["visual-effects-performance"]
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -692,6 +699,7 @@ desc = "Taskbar buttons and the Start button line up from the left edge instead 
 needs = "explorer"
 os = "11"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -709,6 +717,7 @@ desc = "Removes the search box from the taskbar so app buttons get the space. On
 needs = "explorer"
 conflicts = ["taskbar-search-icon"]
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -735,6 +744,7 @@ group = "Taskbar & Start layout"
 desc = "Every window gets its own taskbar button with its title next to the icon instead of being grouped behind one button per app. Works on Windows 10 and on Windows 11 22H2 with the 2023 update or later."
 needs = "explorer"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -759,6 +769,7 @@ group = "Taskbar & Start layout"
 desc = "The clock in the taskbar corner shows hours, minutes and seconds instead of hours and minutes. It stays wider to fit the extra digits."
 needs = "explorer"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -776,6 +787,7 @@ desc = "The All apps list in the Start menu opens as a grid of icons instead of 
 needs = "explorer"
 build = "26100.7019"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -793,6 +805,7 @@ desc = "Removes the grouped category view from the Start menu's All apps list, s
 needs = "explorer"
 build = "26100.7019"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -809,6 +822,7 @@ group = "Input"
 desc = "Turns off Enhance pointer precision, so the cursor travels the same distance however fast you move the mouse. Pointer speed itself is not changed. Applies at the next sign-in."
 needs = "logoff"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -841,6 +855,7 @@ group = "Input"
 desc = "Holding a key starts repeating almost immediately instead of after the default delay. The repeat rate stays as it is. Applies at the next sign-in."
 needs = "logoff"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -857,6 +872,7 @@ group = "Input"
 desc = "NumLock is already on at the sign-in screen, so the numeric keypad types digits without pressing the key. Takes effect after a reboot and stays on until someone turns NumLock off."
 needs = "reboot"
 preset = "manual"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "registry"
@@ -872,6 +888,7 @@ name = "Clipboard history on"
 group = "Clipboard"
 desc = "Turns on clipboard history, so Win+V lists what you copied lately and lets you paste it again. Anything you copy, including passwords, stays in that list on this PC until you clear it."
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -896,6 +913,7 @@ group = "Explorer & windows"
 desc = "File Explorer shows hidden files and protected operating-system files such as desktop.ini. System folders become visible, so deleting the wrong file can break Windows."
 needs = "explorer"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -919,6 +937,7 @@ name = "Window snapping off"
 group = "Explorer & windows"
 desc = "Dragging a window to a screen edge no longer snaps it to half or a quarter of the screen. The Snap Layouts menu on the maximise button keeps working."
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -934,6 +953,7 @@ name = "Toast notifications off"
 group = "Notifications"
 desc = "No app shows pop-up notifications in the corner of the screen anymore, including Windows Security and Defender alerts. The notification panel itself still opens with Win+N."
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
