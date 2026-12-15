@@ -22,6 +22,7 @@ mod winget;
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -96,6 +97,9 @@ fn run() -> ExitCode {
         eprintln!("winforge: unknown argument '{extra}'");
         let _ = write!(io::stderr(), "\n{USAGE}");
         return ExitCode::from(2);
+    }
+    if let Some(code) = deploy_dispatch(&args) {
+        return code;
     }
     if args.len() == 1 && args[0] == "--dump" {
         return cmd_dump();
@@ -463,6 +467,190 @@ fn run_tui() -> ExitCode {
     sys::shutdown_hosts();
     sys::log("winforge exit");
     return ExitCode::SUCCESS;
+}
+
+fn deploy_dispatch(args: &[String]) -> Option<ExitCode> {
+    let mut rest: Vec<String> = args.to_vec();
+    let subcommand = rest.first().map(String::as_str) == Some("deploy");
+    if subcommand {
+        rest.remove(0);
+    }
+    let mut from_config: Option<PathBuf> = None;
+    let mut filtered: Vec<String> = Vec::with_capacity(rest.len());
+    let mut index = 0usize;
+    while index < rest.len() {
+        if rest[index] == "--from-config" {
+            let Some(value) = rest.get(index + 1) else {
+                eprintln!("winforge: --from-config requires a TOML file path");
+                return Some(ExitCode::from(2));
+            };
+            from_config = Some(PathBuf::from(value));
+            index += 2;
+            continue;
+        }
+        filtered.push(rest[index].clone());
+        index += 1;
+    }
+    let flags = match tui::deploy::parse_flags(&filtered) {
+        Ok(flags) => flags,
+        Err(message) => {
+            eprintln!("winforge: {message}");
+            return Some(ExitCode::from(2));
+        }
+    };
+    let explicit = subcommand || from_config.is_some() || flags.is_some();
+    if !explicit {
+        if !args.is_empty() {
+            return None;
+        }
+        let detection = tui::deploy::detect_environment();
+        if !tui::deploy::should_enter_deploy(None, detection) {
+            return None;
+        }
+        return Some(run_deploy_tui(&tui::deploy::Flags::default()));
+    }
+    if let Some(path) = from_config {
+        return Some(run_deploy_from_config(&path, flags.as_ref()));
+    }
+    return Some(run_deploy_tui(&flags.unwrap_or_default()));
+}
+
+fn run_deploy_tui(flags: &tui::deploy::Flags) -> ExitCode {
+    return match tui::deploy::run(flags) {
+        Ok(tui::deploy::Outcome::Plan(plan)) => run_deploy_driver(&plan),
+        Ok(tui::deploy::Outcome::Shell) => ExitCode::FAILURE,
+        Ok(tui::deploy::Outcome::Cancelled) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("winforge: {message}");
+            ExitCode::FAILURE
+        }
+    };
+}
+
+fn run_deploy_driver(plan: &tui::deploy::DeployPlan) -> ExitCode {
+    let options = deploy::driver::DriverOptions {
+        reboot: true,
+        ..deploy::driver::DriverOptions::default()
+    };
+    return match deploy::driver::execute(plan, &options, &mut deploy::driver::RealBackend) {
+        Ok(report) => {
+            println!(
+                "winforge: deploy complete: {} offline, {} firstboot, {} user; log {}",
+                report.offline_ids.len(),
+                report.firstboot_ids.len(),
+                report.user_ids.len(),
+                report.log_path
+            );
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("winforge: {message}");
+            ExitCode::FAILURE
+        }
+    };
+}
+
+fn run_deploy_from_config(
+    path: &Path,
+    flags: Option<&tui::deploy::Flags>,
+) -> ExitCode {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) => {
+            eprintln!("winforge: cannot read config {}: {err}", path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut config = match deploy::driver::load_config(&text) {
+        Ok(config) => config,
+        Err(message) => {
+            eprintln!("winforge: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    let Some(image_path) = flags.and_then(|flags| flags.image.clone()) else {
+        eprintln!(
+            "winforge: --from-config requires --image <path to install.wim or install.esd>"
+        );
+        return ExitCode::from(2);
+    };
+    if let Err(message) = resolve_config_edition(&mut config, &image_path) {
+        eprintln!("winforge: {message}");
+        return ExitCode::FAILURE;
+    }
+    let disks = match tui::deploy::DiskSource::list(&tui::deploy::SystemDisks) {
+        Ok(disks) => disks,
+        Err(message) => {
+            eprintln!("winforge: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let plan = match deploy::driver::plan_from_config(
+        &config,
+        &disks,
+        Some(image_path),
+        Vec::new(),
+    ) {
+        Ok(plan) => plan,
+        Err(message) => {
+            eprintln!("winforge: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    return run_deploy_driver(&plan);
+}
+
+fn resolve_config_edition(
+    config: &mut deploy::config::DeployConfig,
+    image_path: &Path,
+) -> Result<(), String> {
+    if config.edition.index.is_some() && config.edition.name.is_some() {
+        return Ok(());
+    }
+    let editions = tui::deploy::editions::read_editions(image_path)?;
+    if editions.is_empty() {
+        return Err(format!(
+            "no editions found in {}",
+            image_path.display()
+        ));
+    }
+    if let Some(index) = config.edition.index {
+        if config.edition.name.is_none()
+            && let Some(edition) = editions.iter().find(|edition| edition.index == index)
+        {
+            config.edition.name = Some(edition_label(edition));
+        }
+    } else if let Some(name) = config.edition.name.as_deref() {
+        let found = editions.iter().find(|edition| {
+            edition.name.eq_ignore_ascii_case(name.trim())
+                || edition.display_name.eq_ignore_ascii_case(name.trim())
+                || edition.edition_id.eq_ignore_ascii_case(name.trim())
+        });
+        let Some(edition) = found else {
+            return Err(format!("edition '{name}' not found in {}", image_path.display()));
+        };
+        config.edition.index = Some(edition.index);
+    } else {
+        let index = tui::deploy::editions::default_edition_index(&editions);
+        let Some(edition) = editions.get(index) else {
+            return Err(String::from("no default edition found"));
+        };
+        config.edition.index = Some(edition.index);
+        config.edition.name = Some(edition_label(edition));
+    }
+    if config.edition.name.is_none()
+        && let Some(index) = config.edition.index
+    {
+        config.edition.name = Some(format!("Edition {index}"));
+    }
+    return Ok(());
+}
+
+fn edition_label(edition: &tui::deploy::Edition) -> String {
+    if !edition.display_name.is_empty() {
+        return edition.display_name.clone();
+    }
+    return edition.name.clone();
 }
 
 fn gate(args: &[String]) -> Option<ExitCode> {
