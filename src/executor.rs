@@ -636,6 +636,18 @@ fn has_marker(script: &str) -> bool {
         .any(|marker| text.contains(marker));
 }
 
+fn sets_safeboot(tweak: &Tweak) -> bool {
+    for action in &tweak.action {
+        if let Action::Command(act) = action {
+            let text = act.apply.to_lowercase();
+            if text.contains("bcdedit") && text.contains("safeboot") {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 const REFRESH_SUBKEYS: [&str; 10] = [
     r"software\microsoft\windows\currentversion\explorer",
     r"software\microsoft\windows\currentversion\themes",
@@ -788,6 +800,32 @@ pub fn plan_units(
                     })
                     .collect();
                 wait_for.insert(*target, waits);
+            }
+            let safeboot: Vec<Target> = targets
+                .iter()
+                .copied()
+                .filter(|target| find_tweak(packs, *target).is_some_and(sets_safeboot))
+                .collect();
+            let servicing: Vec<Target> = targets
+                .iter()
+                .copied()
+                .filter(|target| {
+                    find_tweak(packs, *target)
+                        .is_some_and(|tweak| lane_of(tweak) == Lane::Servicing)
+                })
+                .collect();
+            for target in &safeboot {
+                let waits = wait_for.entry(*target).or_default();
+                for service in &servicing {
+                    if service != target && !waits.contains(service) {
+                        waits.push(*service);
+                    }
+                }
+            }
+            for target in &servicing {
+                if let Some(waits) = wait_for.get_mut(target) {
+                    waits.retain(|item| !safeboot.contains(item));
+                }
             }
             let mut ordered = owners;
             ordered.extend(guarded);
@@ -3368,6 +3406,93 @@ mod tests {
         assert_eq!(wait_for.get(&targets[1]), Some(&vec![targets[0]]));
         assert!(wait_for.get(&targets[0]).is_none_or(|list| list.is_empty()));
         assert!(wait_for.get(&targets[2]).is_none_or(|list| list.is_empty()));
+    }
+
+    #[test]
+    fn plan_units_makes_safeboot_wait_for_servicing_targets() {
+        let packs = vec![pack(
+            "p",
+            vec![
+                tweak(
+                    "safeboot",
+                    vec![command("bcdedit.exe /set {current} safeboot minimal")],
+                ),
+                tweak(
+                    "feature",
+                    vec![command("Remove-WindowsCapability -Online -Name X")],
+                ),
+                tweak("other", vec![registry(r"HKCU\Software\Other\Key", "V")]),
+            ],
+        )];
+        let targets = targets_of(&packs);
+        let (_, wait_for) = plan_units(&packs, &targets, Mode::Apply);
+        assert_eq!(wait_for.get(&targets[0]), Some(&vec![targets[1]]));
+        assert!(wait_for.get(&targets[1]).is_none_or(|list| list.is_empty()));
+        assert!(wait_for.get(&targets[2]).is_none_or(|list| list.is_empty()));
+        let (_, wait_for) = plan_units(&packs, &targets, Mode::Reset);
+        assert!(wait_for.get(&targets[0]).is_none_or(|list| list.is_empty()));
+    }
+
+    #[test]
+    fn plan_units_breaks_safeboot_servicing_wait_cycles() {
+        let safeboot = tweak(
+            "safeboot",
+            vec![command(
+                "Remove-Item -LiteralPath 'HKLM:\\SOFTWARE\\Microsoft\\X' -Recurse -Force\nbcdedit.exe /set {current} safeboot minimal",
+            )],
+        );
+        let servicing = tweak(
+            "servicing",
+            vec![
+                command("Remove-WindowsCapability -Online -Name X"),
+                registry(r"HKLM\SOFTWARE\Microsoft\Windows\X", "V"),
+            ],
+        );
+        let packs = vec![pack("p", vec![safeboot, servicing])];
+        let targets = targets_of(&packs);
+        let (_, wait_for) = plan_units(&packs, &targets, Mode::Apply);
+        assert_eq!(wait_for.get(&targets[0]), Some(&vec![targets[1]]));
+        assert!(wait_for.get(&targets[1]).is_none_or(|list| list.is_empty()));
+    }
+
+    #[test]
+    fn safeboot_tweak_waits_for_servicing_tweak_in_same_job() {
+        let backend = Arc::new(Fake::new(Duration::from_millis(20)));
+        let packs = vec![pack(
+            "p",
+            vec![
+                tweak(
+                    "safeboot",
+                    vec![command("bcdedit.exe /set {current} safeboot minimal")],
+                ),
+                tweak(
+                    "feature",
+                    vec![command("Remove-WindowsCapability -Online -Name X")],
+                ),
+            ],
+        )];
+        let targets = targets_of(&packs);
+        let path = unique("safeboot-order");
+        let options = Options {
+            jobs: 4,
+            journal: Some(path.clone()),
+            backend: backend.clone() as Arc<dyn Backend>,
+            post: Arc::new(NoPost),
+            ..Options::default()
+        };
+        let run = run(&packs, &targets, Mode::Apply, options).unwrap();
+        assert_eq!(run.summary.report().done, 2);
+        let log = lock(&backend.log).clone();
+        let servicing_at = log
+            .iter()
+            .position(|line| line.contains("Remove-WindowsCapability"))
+            .unwrap();
+        let safeboot_at = log
+            .iter()
+            .position(|line| line.contains("bcdedit.exe"))
+            .unwrap();
+        assert!(servicing_at < safeboot_at, "{log:?}");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
