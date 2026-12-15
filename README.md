@@ -4,7 +4,7 @@ Single-binary Windows 10/11 tweak and debloat tool: one static Rust exe with a t
 
 ## What it does
 
-- 11 categories, 231 tweaks, 627 actions: registry values and keys, services, scheduled tasks, AppX packages, file operations and PowerShell commands.
+- 11 categories, 231 tweaks, 628 actions: registry values and keys, services, scheduled tasks, AppX packages, file operations and PowerShell commands.
 - Catalog: 231 tweaks, of which 7 are Windows-10-only; on Windows 11 those 7 are hidden from `--list` and dimmed (`n/a: Win10 only`) in the TUI.
 - Undo is real: the original value of every target is captured before the first change, and reset puts it back.
 - OS- and build-aware: tweaks and actions can be gated with `os = "10"` / `"11"` and a minimum `build`; gated-out rows stay visible but dimmed (`n/a: Win10 only`, `n/a: needs 26100`, `n/a: not installed`).
