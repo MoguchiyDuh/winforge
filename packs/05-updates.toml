@@ -54,7 +54,7 @@ $dv = (Get-ItemProperty -LiteralPath $cv -Name DisplayVersion -ErrorAction Silen
 $cb = (Get-ItemProperty -LiteralPath $cv -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
 if (-not $dv -or -not $cb) { exit 1 }
 $pv = if ([int]$cb -ge 22000) { 'Windows 11' } else { 'Windows 10' }
-if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k | Out-Null }
+if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k -Force | Out-Null }
 New-ItemProperty -LiteralPath $k -Name TargetReleaseVersion -Value 1 -PropertyType DWord -Force | Out-Null
 New-ItemProperty -LiteralPath $k -Name ProductVersion -Value $pv -PropertyType String -Force | Out-Null
 New-ItemProperty -LiteralPath $k -Name TargetReleaseVersionInfo -Value $dv -PropertyType String -Force | Out-Null
@@ -273,7 +273,7 @@ type = "command"
 apply = '''
 $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
 $s = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k | Out-Null }
+if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k -Force | Out-Null }
 New-ItemProperty -LiteralPath $k -Name 'PauseFeatureUpdatesStartTime' -Value $s -PropertyType String -Force | Out-Null
 New-ItemProperty -LiteralPath $k -Name 'PauseQualityUpdatesStartTime' -Value $s -PropertyType String -Force | Out-Null
 exit 0

@@ -204,6 +204,10 @@ pub trait Backend: Send + Sync + 'static {
 
     fn sweep_created(&self, paths: &[String]) -> Vec<String>;
 
+    fn cleanup_worker_leftovers(&self) -> Vec<String> {
+        return Vec::new();
+    }
+
     fn capture_batch(&self, actions: &[Action]) -> Vec<Result<Option<State>, String>> {
         return actions.iter().map(|action| self.capture(action)).collect();
     }
@@ -251,6 +255,10 @@ impl Backend for Real {
 
     fn sweep_created(&self, paths: &[String]) -> Vec<String> {
         return journal::sweep_created(paths);
+    }
+
+    fn cleanup_worker_leftovers(&self) -> Vec<String> {
+        return sys::cleanup_appx_workers();
     }
 
     fn capture_batch(&self, actions: &[Action]) -> Vec<Result<Option<State>, String>> {
@@ -947,6 +955,13 @@ fn roll_up(result: &TweakResult) -> Outcome {
     return Outcome::Skipped;
 }
 
+fn uses_appx_worker(tweak: &Tweak) -> bool {
+    return tweak.action.iter().any(|action| match action {
+        Action::Command(act) => act.apply.contains("winforge-appx-"),
+        _ => false,
+    });
+}
+
 fn find_tweak(packs: &[Pack], target: Target) -> Option<&Tweak> {
     return packs.get(target.pack)?.tweak.get(target.tweak);
 }
@@ -1303,6 +1318,11 @@ fn run_tweak(
     };
     let mut created_keys: Vec<String> = Vec::new();
     if mode == Mode::Reset && tweak.oneway() {
+        if uses_appx_worker(tweak) {
+            for line in shared.backend.cleanup_worker_leftovers() {
+                sys::log(&line);
+            }
+        }
         for (index, action) in tweak.action.iter().enumerate() {
             let line = format!(
                 "skipped {} {} :: {} (oneway)",
@@ -1766,6 +1786,7 @@ mod tests {
         restores: Mutex<Vec<String>>,
         restore_outcome: Mutex<Option<Outcome>>,
         swept: Mutex<Vec<Vec<String>>>,
+        cleanups: AtomicUsize,
         gate: Mutex<bool>,
         gate_open: Condvar,
     }
@@ -1869,6 +1890,11 @@ mod tests {
 
         fn sweep_created(&self, paths: &[String]) -> Vec<String> {
             lock(&self.swept).push(paths.to_vec());
+            return Vec::new();
+        }
+
+        fn cleanup_worker_leftovers(&self) -> Vec<String> {
+            self.cleanups.fetch_add(1, Ordering::SeqCst);
             return Vec::new();
         }
     }
@@ -2658,7 +2684,41 @@ mod tests {
         let result = result.expect("result");
         assert_eq!(result.skipped, 1);
         assert_eq!(result.outcome, Outcome::Skipped);
+        assert_eq!(backend.cleanups.load(Ordering::SeqCst), 0);
         assert!(read_journal(&path).is_empty());
+        executor.shutdown().unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reset_of_appx_worker_tweak_cleans_leftovers() {
+        let backend = Arc::new(Fake::new(Duration::from_millis(1)));
+        let packs = vec![pack(
+            "p",
+            vec![oneway(tweak(
+                "t",
+                vec![command(
+                    "$task = \"winforge-appx-coreai\"\nUnregister-ScheduledTask -TaskName $task",
+                )],
+            ))],
+        )];
+        let targets = targets_of(&packs);
+        let path = unique("worker-cleanup");
+        let options = Options {
+            jobs: 1,
+            journal: Some(path.clone()),
+            backend: backend.clone(),
+            post: Arc::new(NoPost),
+            ..Options::default()
+        };
+        let executor = Executor::start(Arc::new(packs), options).unwrap();
+        let job = executor.submit(Mode::Reset, &targets);
+        while let Some(event) = executor.recv() {
+            if matches!(event, Event::JobFinished { job: done, .. } if done == job) {
+                break;
+            }
+        }
+        assert_eq!(backend.cleanups.load(Ordering::SeqCst), 1);
         executor.shutdown().unwrap();
         let _ = std::fs::remove_file(&path);
     }
