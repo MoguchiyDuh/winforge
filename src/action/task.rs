@@ -120,16 +120,21 @@ pub fn current_with(
         Err(_) => return (Status::Unknown, String::from("unknown")),
     };
     let text = state_text(cur);
-    let apply_hit = act.apply == cur;
+    let apply = act.apply;
     if oneway {
-        return if apply_hit {
+        return if apply == cur {
             (Status::Applied, text)
         } else {
             (Status::Default, text)
         };
     }
-    let reset_hit = act.reset == Some(cur);
-    let status = match (apply_hit, reset_hit) {
+    let Some(reset) = act.reset else {
+        return (Status::Unknown, text);
+    };
+    if apply == reset {
+        return (Status::Neutral, text);
+    }
+    let status = match (apply == cur, reset == cur) {
         (true, _) => Status::Applied,
         (false, true) => Status::Default,
         (false, false) => Status::Mixed,
@@ -988,6 +993,25 @@ mod tests_current {
         assert_eq!(
             current_with(Some(&map), &absent, false),
             (Status::Absent, String::from("absent"))
+        );
+    }
+
+    #[test]
+    fn current_treats_equal_apply_and_reset_as_neutral() {
+        let map = TaskMap::from_bulk_xml(BULK.as_bytes()).unwrap();
+        let mut same = action(r"\Microsoft\Windows\Maps\", "MapsUpdateTask");
+        same.apply = TaskState::Disabled;
+        same.reset = Some(TaskState::Disabled);
+        assert_eq!(
+            current_with(Some(&map), &same, false),
+            (Status::Neutral, String::from("disabled"))
+        );
+        let mut flipped = action(r"\Microsoft\Windows\.NET Framework\", ".NET Framework NGEN v4.0.30319 64 Critical");
+        flipped.apply = TaskState::Disabled;
+        flipped.reset = Some(TaskState::Disabled);
+        assert_eq!(
+            current_with(Some(&map), &flipped, false),
+            (Status::Neutral, String::from("enabled"))
         );
     }
 

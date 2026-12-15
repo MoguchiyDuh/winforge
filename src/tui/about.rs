@@ -76,7 +76,11 @@ pub fn action_line(
         None => theme::checking(),
     };
     let target = model::short_target(action);
-    let apply = model::payload_text(action);
+    let apply = if status == Some(Status::Neutral) {
+        String::from("same as default")
+    } else {
+        model::payload_text(action)
+    };
     let target_width = (width / 3).clamp(6, 20);
     let current = if current.is_empty() {
         String::from("?")
@@ -274,6 +278,33 @@ check = "exit 1"
         assert!(lines[0].contains("0 (0x0) → 0 (0x0)"));
         assert!(lines[1].starts_with(&format!("{} DiagTrack", theme::UNICODE.default)));
         assert!(lines[1].contains("auto → disabled"));
+    }
+
+    #[test]
+    fn action_lines_mark_neutral_actions_as_same_as_default() {
+        let pack = pack();
+        let eval = TweakEval {
+            status: Status::Default,
+            actions: vec![
+                ActionEval {
+                    status: Status::Neutral,
+                    value: String::from("0 (0x0)"),
+                },
+                ActionEval {
+                    status: Status::Default,
+                    value: String::from("auto"),
+                },
+            ],
+        };
+        let about = About {
+            pack: &pack,
+            tweak: &pack.tweak[0],
+            eval: Some(&eval),
+            os: Some(Os::Win11),
+            build: None,
+        };
+        let lines = about.action_lines(60);
+        assert!(lines[0].contains("0 (0x0) → same as default"), "{}", lines[0]);
     }
 
     #[test]

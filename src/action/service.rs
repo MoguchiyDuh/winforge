@@ -25,21 +25,31 @@ pub fn current(act: &ServiceAction, oneway: bool) -> (Status, String) {
         Err(_) => return (Status::Unknown, String::from("unknown")),
     };
     let text = start_text(cur);
-    let apply_hit = to_start(act.apply) == cur;
+    let apply_start = to_start(act.apply);
     if oneway {
-        return if apply_hit {
+        return if apply_start == cur {
             (Status::Applied, text)
         } else {
             (Status::Default, text)
         };
     }
-    let reset_hit = act.reset.map(to_start) == Some(cur);
-    let status = match (apply_hit, reset_hit) {
+    let reset_start = act.reset.map(to_start);
+    let status = classify(apply_start, reset_start, cur);
+    return (status, text);
+}
+
+fn classify(apply: Start, reset: Option<Start>, cur: Start) -> Status {
+    let Some(reset) = reset else {
+        return Status::Unknown;
+    };
+    if apply == reset {
+        return Status::Neutral;
+    }
+    return match (apply == cur, reset == cur) {
         (true, _) => Status::Applied,
         (false, true) => Status::Default,
         (false, false) => Status::Mixed,
     };
-    return (status, text);
 }
 
 fn start_text(start: Start) -> String {
@@ -560,5 +570,30 @@ mod tests_current {
     fn sc_words_are_stable() {
         assert_eq!(sc_word(Start::AutoDelayed), "delayed-auto");
         assert_eq!(sc_word(Start::Demand), "demand");
+    }
+
+    #[test]
+    fn classify_treats_equal_apply_and_reset_as_neutral() {
+        assert_eq!(
+            classify(Start::Disabled, Some(Start::Disabled), Start::Auto),
+            Status::Neutral
+        );
+        assert_eq!(
+            classify(Start::Disabled, Some(Start::Disabled), Start::Disabled),
+            Status::Neutral
+        );
+        assert_eq!(
+            classify(Start::Disabled, Some(Start::Auto), Start::Disabled),
+            Status::Applied
+        );
+        assert_eq!(
+            classify(Start::Disabled, Some(Start::Auto), Start::Auto),
+            Status::Default
+        );
+        assert_eq!(
+            classify(Start::Disabled, Some(Start::Auto), Start::Demand),
+            Status::Mixed
+        );
+        assert_eq!(classify(Start::Disabled, None, Start::Auto), Status::Unknown);
     }
 }
