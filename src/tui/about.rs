@@ -1,8 +1,21 @@
 use crate::action::Status;
-use crate::schema::{Build, Os, Pack, Tweak};
+use crate::schema::{Action, Build, Os, Pack, Tweak};
 use crate::status::TweakEval;
 use crate::tui::model;
 use crate::tui::theme;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Title,
+    Muted,
+    Text,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AboutLine {
+    pub role: Role,
+    pub text: String,
+}
 
 pub struct About<'a> {
     pub pack: &'a Pack,
@@ -36,7 +49,7 @@ impl<'a> About<'a> {
     }
 
     pub fn action_lines(&self, width: usize) -> Vec<String> {
-        let mut lines = Vec::with_capacity(self.tweak.action.len());
+        let mut lines = Vec::new();
         for (index, action) in self.tweak.action.iter().enumerate() {
             let status = self
                 .eval
@@ -47,53 +60,217 @@ impl<'a> About<'a> {
                 .and_then(|eval| eval.actions.get(index))
                 .map(|eval| eval.value.as_str())
                 .unwrap_or("");
-            lines.push(action_line(action, status, current, width));
+            lines.extend(action_block(action, status, current, width));
         }
         return lines;
     }
 
-    pub fn lines(&self, width: usize) -> Vec<String> {
+    pub fn styled(&self, width: usize) -> Vec<AboutLine> {
         let mut lines = Vec::new();
-        lines.push(model::elide(&self.tweak.name, width));
-        lines.push(model::elide(&self.meta_line(), width));
-        lines.extend(self.desc_lines(width));
-        if !self.tweak.action.is_empty() {
-            lines.push(String::new());
+        for text in wrap(&self.tweak.name, width) {
+            lines.push(AboutLine {
+                role: Role::Title,
+                text,
+            });
         }
-        lines.extend(self.action_lines(width));
+        for text in wrap_any(&self.meta_line(), width) {
+            lines.push(AboutLine {
+                role: Role::Muted,
+                text,
+            });
+        }
+        for text in self.desc_lines(width) {
+            lines.push(AboutLine {
+                role: Role::Text,
+                text,
+            });
+        }
+        if !self.tweak.action.is_empty() {
+            lines.push(AboutLine {
+                role: Role::Text,
+                text: String::new(),
+            });
+        }
+        for text in self.action_lines(width) {
+            lines.push(AboutLine {
+                role: Role::Text,
+                text,
+            });
+        }
         return lines;
+    }
+
+    #[cfg(test)]
+    pub fn lines(&self, width: usize) -> Vec<String> {
+        return self
+            .styled(width)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
     }
 }
 
-pub fn action_line(
-    action: &crate::schema::Action,
+pub fn action_target(action: &Action) -> String {
+    return match action {
+        Action::Registry(act) => format!("{}\\{}", model::compact(&act.path), act.name),
+        Action::Service(act) => act.name.clone(),
+        Action::Task(act) => format!("{}{}", model::compact(&act.path), act.name),
+        Action::Appx(act) => act.pattern.clone(),
+        Action::File(act) => model::compact(&act.to),
+        Action::Command(_) => String::from("check"),
+    };
+}
+
+fn action_block(
+    action: &Action,
     status: Option<Status>,
     current: &str,
     width: usize,
-) -> String {
+) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
     let (glyph, _) = match status {
         Some(status) => theme::status_glyph(status),
         None => theme::checking(),
     };
-    let target = model::short_target(action);
+    let target = action_target(action);
     let apply = if status == Some(Status::Neutral) {
         String::from("same as default")
     } else {
         model::payload_text(action)
     };
-    let target_width = (width / 3).clamp(6, 20);
     let current = if current.is_empty() {
         String::from("?")
     } else {
         current.to_string()
     };
-    let head = format!("{glyph} {}", model::elide(&target, target_width));
-    let tail = format!("  {current} {} {apply}", theme::g().arrow);
-    if head.chars().count() + tail.chars().count() > width {
-        let room = width.saturating_sub(head.chars().count() + 2);
-        return format!("{head}  {}", model::elide(&format!("{current} {} {apply}", theme::g().arrow), room));
+    let tail = format!("{current} {} {apply}", theme::g().arrow);
+    let head = format!("{glyph} {target}");
+    if model::width(&head) + 2 + model::width(&tail) <= width {
+        return vec![format!("{head}  {tail}")];
     }
-    return format!("{head}{tail}");
+    if width < 4 {
+        return hard_split(&format!("{head} {tail}"), width);
+    }
+    let indent = if width >= 6 { 2 } else { 0 };
+    let body_width = width.saturating_sub(indent).max(1);
+    let mut lines = Vec::new();
+    let target_lines = wrap_target(&target, body_width);
+    if target_lines.is_empty() {
+        lines.push(glyph.to_string());
+    }
+    for (index, line) in target_lines.into_iter().enumerate() {
+        if index == 0 {
+            lines.push(format!("{glyph} {line}"));
+        } else {
+            lines.push(format!("{}{}", " ".repeat(indent), line));
+        }
+    }
+    for line in wrap_any(&tail, body_width) {
+        lines.push(format!("{}{}", " ".repeat(indent), line));
+    }
+    return lines;
+}
+
+pub fn wrap_target(text: &str, width: usize) -> Vec<String> {
+    if text.contains('\\') || text.contains('/') {
+        return wrap_path(text, width);
+    }
+    return wrap_any(text, width);
+}
+
+pub fn wrap_path(text: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut segments: Vec<&str> = Vec::new();
+    let mut start = 0usize;
+    for (index, ch) in text.char_indices() {
+        if ch == '\\' || ch == '/' {
+            let end = index + ch.len_utf8();
+            segments.push(&text[start..end]);
+            start = end;
+        }
+    }
+    if start < text.len() {
+        segments.push(&text[start..]);
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    let mut used = 0usize;
+    for segment in segments {
+        let seg_width = model::width(segment);
+        if used > 0 && used + seg_width > width {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        if seg_width > width {
+            if used > 0 {
+                lines.push(std::mem::take(&mut line));
+                used = 0;
+            }
+            let parts = hard_split(segment, width);
+            let last = parts.len().saturating_sub(1);
+            for (index, part) in parts.into_iter().enumerate() {
+                if index == last {
+                    used = model::width(&part);
+                    line = part;
+                } else {
+                    lines.push(part);
+                }
+            }
+            continue;
+        }
+        line.push_str(segment);
+        used += seg_width;
+    }
+    if used > 0 {
+        lines.push(line);
+    }
+    return lines;
+}
+
+pub fn wrap_any(text: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0usize;
+    for word in text.split_whitespace() {
+        let word_width = model::width(word);
+        if used == 0 {
+            if word_width > width {
+                lines.extend(wrap_target(word, width));
+                continue;
+            }
+            line.push_str(word);
+            used = word_width;
+            continue;
+        }
+        if used + 1 + word_width <= width {
+            line.push(' ');
+            line.push_str(word);
+            used += 1 + word_width;
+            continue;
+        }
+        lines.push(std::mem::take(&mut line));
+        used = 0;
+        if word_width > width {
+            lines.extend(wrap_target(word, width));
+            continue;
+        }
+        line.push_str(word);
+        used = word_width;
+    }
+    if used > 0 {
+        lines.push(line);
+    }
+    return lines;
 }
 
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
@@ -102,38 +279,57 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     }
     let mut lines = Vec::new();
     let mut line = String::new();
+    let mut used = 0usize;
     for word in text.split_whitespace() {
-        if line.is_empty() {
-            if word.chars().count() > width {
+        let word_width = model::width(word);
+        if used == 0 {
+            if word_width > width {
                 lines.extend(hard_split(word, width));
                 continue;
             }
             line.push_str(word);
+            used = word_width;
             continue;
         }
-        if line.chars().count() + 1 + word.chars().count() <= width {
+        if used + 1 + word_width <= width {
             line.push(' ');
             line.push_str(word);
+            used += 1 + word_width;
             continue;
         }
         lines.push(std::mem::take(&mut line));
-        if word.chars().count() > width {
+        used = 0;
+        if word_width > width {
             lines.extend(hard_split(word, width));
             continue;
         }
         line.push_str(word);
+        used = word_width;
     }
-    if !line.is_empty() {
+    if used > 0 {
         lines.push(line);
     }
     return lines;
 }
 
 fn hard_split(word: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    let chars: Vec<char> = word.chars().collect();
-    for chunk in chars.chunks(width) {
-        out.push(chunk.iter().collect());
+    let mut current = String::new();
+    let mut used = 0usize;
+    for ch in word.chars() {
+        let step = model::char_width(ch);
+        if step > 0 && used + step > width && used > 0 {
+            out.push(std::mem::take(&mut current));
+            used = 0;
+        }
+        current.push(ch);
+        used += step;
+    }
+    if !current.is_empty() {
+        out.push(current);
     }
     return out;
 }
@@ -272,9 +468,16 @@ check = "exit 1"
             os: Some(Os::Win11),
             build: None,
         };
-        let lines = about.action_lines(60);
+        let lines = about.action_lines(140);
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].starts_with(&format!("{} AllowTelemetry", theme::UNICODE.applied)));
+        assert!(
+            lines[0].starts_with(&format!(
+                "{} HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection\\AllowTelemetry",
+                theme::UNICODE.applied
+            )),
+            "{}",
+            lines[0]
+        );
         assert!(lines[0].contains("0 (0x0) → 0 (0x0)"));
         assert!(lines[1].starts_with(&format!("{} DiagTrack", theme::UNICODE.default)));
         assert!(lines[1].contains("auto → disabled"));
@@ -303,8 +506,12 @@ check = "exit 1"
             os: Some(Os::Win11),
             build: None,
         };
-        let lines = about.action_lines(60);
-        assert!(lines[0].contains("0 (0x0) → same as default"), "{}", lines[0]);
+        let lines = about.action_lines(140);
+        assert!(
+            lines[0].contains("0 (0x0) → same as default"),
+            "{}",
+            lines[0]
+        );
     }
 
     #[test]
@@ -317,13 +524,13 @@ check = "exit 1"
             os: Some(Os::Win11),
             build: None,
         };
-        let lines = about.action_lines(60);
+        let lines = about.action_lines(140);
         assert!(lines[0].starts_with(&format!("{} ", theme::UNICODE.checking)));
         assert!(lines[0].contains("? → 0 (0x0)"));
     }
 
     #[test]
-    fn action_lines_truncate_long_targets() {
+    fn action_lines_wrap_long_targets_without_ellipsis() {
         let pack = pack();
         let lines = About {
             pack: &pack,
@@ -332,10 +539,86 @@ check = "exit 1"
             os: Some(Os::Win11),
             build: None,
         }
-        .action_lines(18);
+        .action_lines(24);
+        assert!(lines.len() > 4);
         for line in &lines {
-            assert!(line.chars().count() <= 18, "{line}");
+            assert!(model::width(line) <= 24, "{line}");
+            assert!(!line.contains('…'), "{line}");
         }
+        let joined = lines.join("");
+        assert!(joined.contains("HKLM\\SOFTWARE\\"));
+        assert!(joined.contains("AllowTelemetry"));
+        assert!(joined.contains("? → 0 (0x0)"));
+    }
+
+    #[test]
+    fn long_paths_wrap_at_backslash_boundaries() {
+        let pack = pack();
+        let lines = About {
+            pack: &pack,
+            tweak: &pack.tweak[0],
+            eval: None,
+            os: Some(Os::Win11),
+            build: None,
+        }
+        .action_lines(30);
+        let target_lines: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains("HKLM") || line.starts_with("  ") || line.contains("Telemetry"))
+            .collect();
+        for line in &target_lines {
+            assert!(model::width(line) <= 30, "{line}");
+            assert!(!line.contains('…'), "{line}");
+        }
+        for line in &lines {
+            if line.starts_with(' ') && line.contains('\\') {
+                assert!(line.trim_end().ends_with('\\'), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn long_names_and_meta_wrap_without_ellipsis() {
+        let text = r#"
+meta = { id = "privacy", title = "Privacy", description = "privacy" }
+
+[[tweak]]
+id = "long"
+name = "Extremely long tweak name that cannot possibly fit inside a narrow about pane"
+group = "g"
+desc = "A description that is also far too long to fit on a single narrow line of the about pane and must wrap completely."
+preset = "manual"
+oneway = true
+danger = true
+needs = "logoff"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKEY_LOCAL_MACHINE\SOFTWARE\VeryLongVendorName\VeryLongProductName\VeryLongSubKey\Deeper\StillDeeper'
+name = "LongValueNameThatAlsoNeedsToWrap"
+regtype = "dword"
+apply = 0
+reset = 1
+"#;
+        let pack: Pack = toml::from_str(text).unwrap();
+        let about = About {
+            pack: &pack,
+            tweak: &pack.tweak[0],
+            eval: None,
+            os: Some(Os::Win11),
+            build: None,
+        };
+        let lines = about.lines(24);
+        for line in &lines {
+            assert!(model::width(line) <= 24, "{line}");
+            assert!(!line.contains('…'), "{line}");
+        }
+        let joined = lines.join(" ").replace("  ", " ");
+        assert!(joined.contains("Extremely long tweak"));
+        assert!(joined.contains("A description that is"));
+        assert!(joined.contains("HKLM\\SOFTWARE\\"));
+        let squeezed = joined.replace(' ', "");
+        assert!(squeezed.contains("LongValueNameThatAlsoNeedsToWrap"));
     }
 
     #[test]

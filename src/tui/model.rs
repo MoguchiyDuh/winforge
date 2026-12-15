@@ -331,6 +331,7 @@ pub fn payload_text(action: &Action) -> String {
     };
 }
 
+#[cfg(test)]
 pub fn short_target(action: &Action) -> String {
     return match action {
         Action::Registry(act) => act.name.clone(),
@@ -350,9 +351,36 @@ fn first_line(text: &str) -> &str {
     return text.lines().next().unwrap_or(text).trim();
 }
 
+pub fn width(text: &str) -> usize {
+    return ratatui::text::Line::from(text).width();
+}
+
+pub fn char_width(ch: char) -> usize {
+    if ch.is_control() {
+        return 0;
+    }
+    return ratatui::text::Line::from(ch.to_string()).width();
+}
+
+pub fn compact(text: &str) -> String {
+    let mut out = text.to_string();
+    for (long, short) in [
+        ("HKEY_LOCAL_MACHINE", "HKLM"),
+        ("HKEY_CURRENT_USER", "HKCU"),
+        ("HKEY_CLASSES_ROOT", "HKCR"),
+        ("HKEY_CURRENT_CONFIG", "HKCC"),
+        ("HKEY_USERS", "HKU"),
+    ] {
+        if out.contains(long) {
+            out = out.replace(long, short);
+        }
+    }
+    return out;
+}
+
 pub fn padded(left: &str, right: &str, width: usize) -> String {
-    let left_width = left.chars().count();
-    let right_width = right.chars().count();
+    let left_width = self::width(left);
+    let right_width = self::width(right);
     if right.is_empty() {
         return elide_pad(left, width);
     }
@@ -368,7 +396,7 @@ pub fn padded(left: &str, right: &str, width: usize) -> String {
 
 fn elide_pad(text: &str, width: usize) -> String {
     let elided = elide(text, width);
-    let used = elided.chars().count();
+    let used = self::width(&elided);
     return format!("{elided}{}", " ".repeat(width.saturating_sub(used)));
 }
 
@@ -380,14 +408,26 @@ pub fn elide(text: &str, width: usize) -> String {
     if width == 0 {
         return String::new();
     }
-    let count = text.chars().count();
-    if count <= width {
+    if self::width(text) <= width {
         return text.to_string();
     }
     if width == 1 {
         return String::from("…");
     }
-    let mut out: String = text.chars().take(width - 1).collect();
+    let limit = width - 1;
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let step = char_width(ch);
+        if step > 0 && used + step > limit {
+            break;
+        }
+        if step == 0 && out.is_empty() {
+            continue;
+        }
+        out.push(ch);
+        used += step;
+    }
     out.push('…');
     return out;
 }
