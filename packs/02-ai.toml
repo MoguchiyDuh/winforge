@@ -7,6 +7,7 @@ group = "Recall"
 desc = "Turns Recall off so Windows stops saving screenshots of your screen and deletes the snapshots it already stored, and turns off Click to Do and the Copilot agent inside Settings. Needs Windows 11 24H2 with the mid-2025 update (26100.3915) or later; older builds ignore it."
 needs = "reboot"
 preset = "min"
+stage = "offline"
 os = "11"
 build = "26100.3915"
 
@@ -65,6 +66,7 @@ group = "Recall"
 desc = "Removes the Recall component and its snapshot store from Windows, so Recall cannot be turned back on without reinstalling the feature. Saved snapshots are deleted. Needs a restart and a 24H2-or-later build."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 os = "11"
 build = "26100"
 
@@ -104,12 +106,19 @@ if ($f.State -eq 'Disabled' -or $f.State -eq 'DisabledWithPayloadRemoved') { exi
 exit 1
 '''
 
+[[tweak.offline]]
+type = "feature"
+name = "Recall"
+apply = "remove"
+reset = "enable"
+
 [[tweak]]
 id = "copilot-block-install"
 name = "Copilot: app install and update blocked"
 group = "Copilot"
 desc = "Blocks the Copilot app from being installed or updated through Microsoft Edge Update. A Copilot app that is already installed keeps working until it is removed."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -134,6 +143,7 @@ group = "Copilot"
 desc = "Removes the Ask Copilot entry from the taskbar search box. Local search results and the rest of the search menu are unchanged."
 needs = "explorer"
 preset = "min"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -151,6 +161,7 @@ group = "Copilot"
 desc = "Removes the Copilot app and the Windows AI core package for every user, including the staged copies that feature updates install from. Copilot and the AI features that depend on the core package stop working. Cannot be undone."
 needs = "logoff"
 preset = "max"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -376,12 +387,23 @@ if ((Test-Path -LiteralPath $refused) -and ((Get-Content -LiteralPath $refused -
 exit 1
 '''
 
+[[tweak.offline]]
+type = "appx"
+pattern = "*Copilot*"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "MicrosoftWindows.Client.CoreAI"
+apply = "both"
+
 [[tweak]]
 id = "ai-inbox-apps-off"
 name = "AI in apps: Notepad and Paint AI features off"
 group = "AI in apps"
 desc = "Removes the AI features from Notepad and Paint: no Rewrite or Summarize in Notepad, and no Cocreator, Image Creator, generative fill or erase, or background removal in Paint. The rest of both apps works as before."
 preset = "min"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -438,6 +460,7 @@ name = "AI in apps: Office AI training and content safety off"
 group = "AI in apps"
 desc = "Stops Office apps from using your documents to train Microsoft's AI models and from checking prompts, images and documents against its cloud content-safety service. Office features that send your content to Microsoft for AI help stop working."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -533,6 +556,7 @@ name = "AI in apps: Copilot and AI features in Edge off"
 group = "AI in apps"
 desc = "Removes Copilot and the AI extras from Edge: the sidebar, the Copilot toolbar button, page-context sharing, AI history search, inline Compose, AI themes and Edge's built-in AI APIs. Normal browsing and Edge updates are unaffected."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -637,6 +661,7 @@ group = "AI service"
 desc = "Stops the Windows AI service that hosts on-device AI features from starting at boot. Apps and features that rely on it lose their AI functions until the service is started again."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
