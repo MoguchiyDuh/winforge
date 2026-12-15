@@ -5,12 +5,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, LocalFree};
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
@@ -20,7 +21,8 @@ use windows_sys::Win32::System::Console::{
     STD_OUTPUT_HANDLE, SetConsoleMode,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, GetCurrentProcess, OpenProcessToken,
+    CREATE_NO_WINDOW, GetCurrentProcess, OpenProcess, OpenProcessToken,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
@@ -529,6 +531,7 @@ pub struct HostPool {
     state: Mutex<PoolState>,
     ready: Condvar,
     factory: Box<HostFactory>,
+    shutdown: AtomicBool,
 }
 
 pub struct HostCheckout<'a> {
@@ -582,6 +585,7 @@ impl HostPool {
             }),
             ready: Condvar::new(),
             factory,
+            shutdown: AtomicBool::new(false),
         };
     }
 
@@ -590,7 +594,8 @@ impl HostPool {
             let pool = self.clone();
             thread::spawn(move || {
                 let mut slot = lock_slot(&pool.slots[index]);
-                if slot.is_none()
+                if !pool.shutdown.load(Ordering::SeqCst)
+                    && slot.is_none()
                     && let Ok(host) = (pool.factory)()
                 {
                     *slot = Some(host);
@@ -651,6 +656,15 @@ impl HostPool {
             job,
         };
     }
+
+    pub fn shutdown(&self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        for slot in &self.slots {
+            let mut guard = lock_slot(slot);
+            let _ = guard.take();
+        }
+        return;
+    }
 }
 
 impl HostCheckout<'_> {
@@ -684,8 +698,9 @@ impl HostCheckout<'_> {
     }
 }
 
+static POOL: OnceLock<Arc<HostPool>> = OnceLock::new();
+
 fn pool() -> Arc<HostPool> {
-    static POOL: OnceLock<Arc<HostPool>> = OnceLock::new();
     return POOL
         .get_or_init(|| {
             let pool = Arc::new(HostPool::with_factory(Box::new(|| {
@@ -695,6 +710,93 @@ fn pool() -> Arc<HostPool> {
             return pool;
         })
         .clone();
+}
+
+pub fn shutdown_hosts() {
+    if let Some(pool) = POOL.get() {
+        pool.shutdown();
+    }
+    return;
+}
+
+const ERR_LOG_PREFIX: &str = "winforge-ps-err-";
+const ERR_LOG_SUFFIX: &str = ".log";
+const STALE_ERR_LOG_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+pub fn err_log_pid(name: &str) -> Option<u32> {
+    let rest = name
+        .strip_prefix(ERR_LOG_PREFIX)?
+        .strip_suffix(ERR_LOG_SUFFIX)?;
+    let pid = rest.split('-').next()?;
+    return pid.parse::<u32>().ok();
+}
+
+pub fn stale_err_log(name: &str, age: Duration, running: &dyn Fn(u32) -> bool) -> bool {
+    let Some(pid) = err_log_pid(name) else {
+        return false;
+    };
+    return age > STALE_ERR_LOG_AGE || !running(pid);
+}
+
+pub fn pid_running(pid: u32) -> bool {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if !handle.is_null() {
+            CloseHandle(handle);
+            return true;
+        }
+        return GetLastError() == ERROR_ACCESS_DENIED;
+    }
+}
+
+pub fn cleanup_stale_err_logs() {
+    let dir = env::temp_dir();
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if err_log_pid(name).is_none() {
+            continue;
+        }
+        let age = entry
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| now.duration_since(time).ok())
+            .unwrap_or(Duration::ZERO);
+        if stale_err_log(name, age, &pid_running) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    return;
+}
+
+const APPX_WORKER_CLEANUP: &str = "$ErrorActionPreference = 'SilentlyContinue'\n\
+$tasks = @(Get-ScheduledTask -TaskName 'winforge-appx-*' -ErrorAction SilentlyContinue)\n\
+foreach ($item in $tasks) { Unregister-ScheduledTask -TaskName $item.TaskName -TaskPath $item.TaskPath -Confirm:$false -ErrorAction SilentlyContinue }\n\
+$files = @(Get-ChildItem -Path 'C:\\ProgramData\\winforge\\appx-remove-*.ps1', 'C:\\ProgramData\\winforge\\appx-remove-*.result' -ErrorAction SilentlyContinue)\n\
+foreach ($entry in $files) { Remove-Item -LiteralPath $entry.FullName -Force -ErrorAction SilentlyContinue }\n\
+Write-Output (\"{0} task(s), {1} file(s) removed\" -f $tasks.Count, $files.Count)\n\
+exit 0\n";
+
+pub fn cleanup_appx_workers() -> Vec<String> {
+    let mut lines = Vec::new();
+    match run_script(APPX_WORKER_CLEANUP, TIMEOUT_SCRIPT) {
+        Ok(out) => {
+            let text = output_text(&out);
+            if !text.is_empty() {
+                lines.push(format!("worker leftover cleanup: {text}"));
+            }
+        }
+        Err(err) => lines.push(format!("worker leftover cleanup failed: {err}")),
+    }
+    return lines;
 }
 
 pub fn ps_host_run(line: &str, timeout: Duration) -> Result<Output, String> {
@@ -1195,5 +1297,68 @@ mod tests {
             .find(|line| line.ends_with(&outer))
             .expect("untagged line missing");
         assert!(!plain.contains(&format!("[{marker}]")), "{plain}");
+    }
+
+    #[test]
+    fn err_log_pid_parses_only_worker_logs() {
+        assert_eq!(err_log_pid("winforge-ps-err-123-456.log"), Some(123));
+        assert_eq!(err_log_pid("winforge-ps-err-42-7.log"), Some(42));
+        assert_eq!(err_log_pid("winforge-ps-err-0-1.log"), Some(0));
+        assert_eq!(err_log_pid("winforge-ps-err-x-1.log"), None);
+        assert_eq!(err_log_pid("winforge-ps-err-123-1.txt"), None);
+        assert_eq!(err_log_pid("winforge-ps-123-1.log"), None);
+        assert_eq!(err_log_pid("winforge-ps-err-.log"), None);
+    }
+
+    #[test]
+    fn stale_err_log_selection() {
+        let old = Duration::from_secs(25 * 60 * 60);
+        let fresh = Duration::from_secs(60);
+        let running = |pid: u32| pid == 100;
+        assert!(stale_err_log("winforge-ps-err-100-1.log", old, &running));
+        assert!(!stale_err_log("winforge-ps-err-100-1.log", fresh, &running));
+        assert!(stale_err_log("winforge-ps-err-200-1.log", fresh, &running));
+        assert!(stale_err_log("winforge-ps-err-200-1.log", old, &running));
+        assert!(!stale_err_log("winforge-ps-err-bad-1.log", old, &running));
+        assert!(!stale_err_log("other-100-1.log", old, &running));
+    }
+
+    struct DropHost(Arc<Mutex<usize>>);
+
+    impl PsExec for DropHost {
+        fn exec(&mut self, line: &str, timeout: Duration) -> Result<Output, PsExecError> {
+            let _ = timeout;
+            return Ok(Output {
+                status: ExitStatus::from_raw(0),
+                stdout: line.as_bytes().to_vec(),
+                stderr: Vec::new(),
+            });
+        }
+    }
+
+    impl Drop for DropHost {
+        fn drop(&mut self) {
+            *self.0.lock().unwrap_or_else(|err| err.into_inner()) += 1;
+        }
+    }
+
+    #[test]
+    fn shutdown_ends_hosts() {
+        let dropped = Arc::new(Mutex::new(0usize));
+        let counter = Arc::clone(&dropped);
+        let factory: Box<HostFactory> = Box::new(move || {
+            return Ok(Box::new(DropHost(Arc::clone(&counter))) as Box<dyn PsExec>);
+        });
+        let pool = HostPool::with_factory(factory);
+        {
+            let mut host = pool.checkout(Lane::Job);
+            assert_eq!(text(&host.exec("x", TIMEOUT_PROBE).unwrap()), "x");
+            assert_eq!(text(&host.exec("y", TIMEOUT_PROBE).unwrap()), "y");
+        }
+        assert_eq!(*dropped.lock().unwrap(), 0);
+        pool.shutdown();
+        assert_eq!(*dropped.lock().unwrap(), 1);
+        pool.shutdown();
+        assert_eq!(*dropped.lock().unwrap(), 1);
     }
 }

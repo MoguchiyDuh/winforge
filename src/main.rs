@@ -72,6 +72,13 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
+    sys::cleanup_stale_err_logs();
+    let code = run();
+    sys::shutdown_hosts();
+    return code;
+}
+
+fn run() -> ExitCode {
     let (args, origin) = split_origin(std::env::args().skip(1).collect());
     sys::set_origin_sid(origin);
     if args.iter().any(|arg| arg == "--help") {
@@ -450,6 +457,7 @@ fn run_tui() -> ExitCode {
         return code;
     }
     tui::run();
+    sys::shutdown_hosts();
     sys::log("winforge exit");
     return ExitCode::SUCCESS;
 }
