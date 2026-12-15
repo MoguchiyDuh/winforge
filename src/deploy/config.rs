@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub struct DeployConfig {
     pub disk: DiskSelection,
     pub layout: Layout,
+    #[serde(default)]
     pub edition: Edition,
     pub credentials: Credentials,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -21,6 +22,17 @@ pub struct DeployConfig {
     pub wipe: WipeMode,
     #[serde(default)]
     pub encryption: EncryptionMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tweaks: Option<TweakSelection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TweakSelection {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +65,7 @@ pub struct Layout {
     pub c_size_gb: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Edition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,6 +193,45 @@ password = "pass"
         let config =
             toml::from_str::<DeployConfig>(&empty_layout).expect("default layout must parse");
         assert_eq!(config.layout.mode, LayoutMode::Whole);
+        return;
+    }
+
+    #[test]
+    fn edition_section_may_be_omitted() {
+        let text = r#"
+[disk]
+number = 0
+
+[layout]
+mode = "whole"
+
+[credentials]
+username = "user"
+password = "pass"
+"#;
+        let config = toml::from_str::<DeployConfig>(text).expect("config without edition parses");
+        assert_eq!(config.edition, Edition::default());
+        assert_eq!(config.edition.index, None);
+        assert_eq!(config.edition.name, None);
+        return;
+    }
+
+    #[test]
+    fn tweaks_selection_parses_and_round_trips() {
+        let text = format!(
+            "{CONFIG}\n[tweaks]\npacks = [\"privacy\", \"debloat\"]\nids = [\"copilot-remove-app\"]\n"
+        );
+        let config = toml::from_str::<DeployConfig>(&text).expect("tweaks config parses");
+        let tweaks = config.tweaks.as_ref().expect("tweaks present");
+        assert_eq!(tweaks.packs, vec!["privacy", "debloat"]);
+        assert_eq!(tweaks.ids, vec!["copilot-remove-app"]);
+        let again = toml::to_string_pretty(&config).expect("serialize");
+        let parsed = toml::from_str::<DeployConfig>(&again).expect("reparse");
+        assert_eq!(parsed, config);
+        let none = toml::from_str::<DeployConfig>(CONFIG).unwrap();
+        assert_eq!(none.tweaks, None);
+        let bad = format!("{CONFIG}\n[tweaks]\nbogus = []\n");
+        assert!(toml::from_str::<DeployConfig>(&bad).is_err());
         return;
     }
 

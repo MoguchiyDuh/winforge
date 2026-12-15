@@ -231,6 +231,14 @@ pub fn launch_script() -> String {
         "if \"%WF_ROOT%\"==\"\" for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist \"%%D:\\ventoy\\winforge\\winforge.exe\" set \"WF_ROOT=%%D:\"",
         "if \"%WF_ROOT%\"==\"\" exit /b 1",
         "if exist \"X:\\winforge\\drivers\" for /R \"X:\\winforge\\drivers\" %%I in (*.inf) do @drvload \"%%I\" >>\"X:\\winforge-drvload.log\" 2>&1",
+        "set \"WF_CFG=%WF_ROOT%\\ventoy\\winforge\\deploy-config.toml\"",
+        "set \"WF_IMG=\"",
+        "for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if not defined WF_IMG if exist \"%%D:\\sources\\install.wim\" set \"WF_IMG=%%D:\\sources\\install.wim\"",
+        "for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if not defined WF_IMG if exist \"%%D:\\sources\\install.esd\" set \"WF_IMG=%%D:\\sources\\install.esd\"",
+        "if exist \"%WF_CFG%\" if defined WF_IMG (",
+        "  \"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --from-config \"%WF_CFG%\" --image \"%WF_IMG%\"",
+        "  exit /b %errorlevel%",
+        ")",
         "\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --winpe",
     ];
     let mut text = String::new();
@@ -644,6 +652,7 @@ pub fn build_captured_config(snapshot: &CapturedSnapshot, username: &str) -> Dep
         wifi: snapshot.wifi.clone(),
         wipe: WipeMode::default(),
         encryption: EncryptionMode::default(),
+        tweaks: None,
     };
 }
 
@@ -1022,6 +1031,20 @@ mod tests {
         assert!(script.contains(r#"if exist "X:\winforge\drivers" for /R "X:\winforge\drivers" %%I in (*.inf) do @drvload "%%I""#));
         assert!(script.contains(r#""%WF_ROOT%\ventoy\winforge\winforge.exe" --winpe"#));
         assert!(script.contains("exit /b 1"));
+    }
+
+    #[test]
+    fn launch_script_runs_from_config_when_present_else_falls_back_to_tui() {
+        let script = launch_script();
+        assert!(script.contains(r#"set "WF_CFG=%WF_ROOT%\ventoy\winforge\deploy-config.toml""#));
+        assert!(script.contains(r#"if exist "%%D:\sources\install.wim" set "WF_IMG=%%D:\sources\install.wim""#));
+        assert!(script.contains(r#"if exist "%%D:\sources\install.esd" set "WF_IMG=%%D:\sources\install.esd""#));
+        assert!(script.contains(r#"if exist "%WF_CFG%" if defined WF_IMG ("#));
+        assert!(script.contains(r#"  "%WF_ROOT%\ventoy\winforge\winforge.exe" --from-config "%WF_CFG%" --image "%WF_IMG%""#));
+        assert!(script.contains("  exit /b %errorlevel%"));
+        let from_config = script.find("--from-config").unwrap();
+        let fallback = script.rfind("--winpe").unwrap();
+        assert!(from_config < fallback, "from-config branch precedes TUI fallback");
     }
 
     #[test]
