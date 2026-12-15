@@ -519,8 +519,15 @@ foreach ($t in @('Cache Maintenance', 'Cleanup', 'Scheduled Scan', 'Verification
     $name = "Windows Defender $t"
     & schtasks.exe /query /tn "$path$name" 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { continue }
-    & schtasks.exe /change /tn "$path$name" /disable 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { Write-Output "could not disable $name"; exit 5 }
+    $ok = $false
+    $detail = ''
+    for ($attempt = 0; $attempt -lt 5 -and -not $ok; $attempt++) {
+        $out = & schtasks.exe /change /tn "$path$name" /disable 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+        $detail = $out.Trim()
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not $ok) { Write-Output ("could not disable ${name}: " + $detail); exit 5 }
 }
 '''
 check = '''
@@ -550,7 +557,11 @@ foreach ($t in $tasks) {
     $name = "Windows Defender $($t[0])"
     $task = Get-ScheduledTask -TaskPath $path -TaskName $name -ErrorAction SilentlyContinue
     if ($null -ne $task) {
-        & schtasks.exe /change /tn "$path$name" /enable 2>&1 | Out-Null
+        for ($attempt = 0; $attempt -lt 5; $attempt++) {
+            & schtasks.exe /change /tn "$path$name" /enable 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Milliseconds 500
+        }
         continue
     }
     if (-not (Test-Path 'C:\Program Files\Windows Defender\MpCmdRun.exe')) { continue }

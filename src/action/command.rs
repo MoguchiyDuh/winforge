@@ -6,6 +6,8 @@ use crate::sys;
 
 const STATUS_MARK: &str = "---WF-STATUS---|";
 
+const REFUSED_CHECK_CODE: i32 = 4;
+
 pub fn current(act: &CommandAction) -> (Status, String) {
     let out = match sys::run_script_scan(&act.check, sys::TIMEOUT_SCRIPT) {
         Ok(out) => out,
@@ -22,6 +24,7 @@ pub fn status_for_code(code: Option<i32>) -> (Status, String) {
     let status = match code {
         0 => Status::Applied,
         1 => Status::Default,
+        REFUSED_CHECK_CODE => Status::Mixed,
         _ => Status::Unknown,
     };
     return (status, format!("rc {code}"));
@@ -117,7 +120,7 @@ pub fn combined_outcome(codes: Option<(i32, i32)>, text: &str) -> Option<(Option
         Some(text.trim().to_owned())
     };
     let outcome = match check_code {
-        0 => Outcome::Done,
+        0 | REFUSED_CHECK_CODE => Outcome::Done,
         1 => Outcome::Failed("applied, but check still reports default".into()),
         _ => Outcome::Failed("applied, but check could not confirm".into()),
     };
@@ -353,6 +356,18 @@ mod tests {
                 Outcome::Failed(String::from("applied, but check could not confirm"))
             ))
         );
+        assert_eq!(
+            combined_outcome(
+                Some((0, 4)),
+                "Windows refuses live removal; offline deploy strips it"
+            ),
+            Some((
+                Some(String::from(
+                    "Windows refuses live removal; offline deploy strips it"
+                )),
+                Outcome::Done
+            ))
+        );
         assert_eq!(combined_outcome(None, ""), None);
     }
 
@@ -410,6 +425,20 @@ mod tests {
         assert_eq!(
             status_from_code(None, "---WF-STATUS---|x"),
             (Status::Unknown, String::from("x"))
+        );
+        assert_eq!(
+            status_from_code(
+                Some(4),
+                "---WF-STATUS---|Windows refuses live removal; offline deploy strips it\r\n"
+            ),
+            (
+                Status::Mixed,
+                String::from("Windows refuses live removal; offline deploy strips it")
+            )
+        );
+        assert_eq!(
+            status_from_code(Some(4), "no marker"),
+            (Status::Mixed, String::from("rc 4"))
         );
     }
 
