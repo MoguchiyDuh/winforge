@@ -112,6 +112,8 @@ mod tests {
             danger: None,
             conflicts: Vec::new(),
             action: actions,
+            stage: None,
+            offline: Vec::new(),
         };
     }
 
