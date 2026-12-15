@@ -3,6 +3,7 @@ compile_error!("winforge targets Windows only");
 
 mod action;
 mod catalog;
+pub mod deploy;
 mod elevation;
 mod engine;
 mod executor;

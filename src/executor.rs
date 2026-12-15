@@ -2032,12 +2032,14 @@ mod tests {
             desc: String::from("desc"),
             needs: None,
             preset: Preset::Std,
+            stage: None,
             os: None,
             build: None,
             oneway: None,
             danger: None,
             conflicts: Vec::new(),
             action: actions,
+            offline: Vec::new(),
         };
     }
 
