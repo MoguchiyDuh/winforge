@@ -55,14 +55,13 @@ try {
     [void][WF.Refresh]::SendMsgTimeoutP([IntPtr]0xffff, 0x0320, [IntPtr]::Zero, [IntPtr]::Zero, 2, 3000, [ref]$res)
 } catch { }
 $explorer = Get-Process -Name explorer -ErrorAction SilentlyContinue
-if ($explorer) {
-    foreach ($proc in $explorer) {
-        try { Stop-Process -Id $proc.Id -Force -ErrorAction Stop } catch { }
-    }
-    $deadline = (Get-Date).AddSeconds(5)
-    while ((Get-Process -Name explorer -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
-        Start-Sleep -Milliseconds 100
-    }
+if (-not $explorer) { exit 0 }
+foreach ($proc in $explorer) {
+    try { Stop-Process -Id $proc.Id -Force -ErrorAction Stop } catch { }
+}
+$deadline = (Get-Date).AddSeconds(5)
+while ((Get-Process -Name explorer -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 100
 }
 if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) {
     Start-Process -FilePath 'explorer.exe'
