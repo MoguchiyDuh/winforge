@@ -384,17 +384,10 @@ foreach ($t in @('Cache Maintenance', 'Cleanup', 'Scheduled Scan', 'Verification
 '''
 check = '''
 $path = '\Microsoft\Windows\Windows Defender\'
-$present = 0
-$disabled = 0
-foreach ($t in @('Cache Maintenance', 'Cleanup', 'Scheduled Scan', 'Verification')) {
-    $lines = & schtasks.exe /query /tn "$($path)Windows Defender $t" /fo list 2>$null
-    if ($LASTEXITCODE -ne 0) { continue }
-    $present++
-    $status = @($lines | Where-Object { $_ -match '^Status:' }) -join ''
-    if ($status -match 'Disabled') { $disabled++; continue }
-    $state = "$((Get-ScheduledTask -TaskPath $path -TaskName "Windows Defender $t" -ErrorAction SilentlyContinue).State)"
-    if ($state -eq 'Disabled') { $disabled++ }
-}
+$names = @('Windows Defender Cache Maintenance', 'Windows Defender Cleanup', 'Windows Defender Scheduled Scan', 'Windows Defender Verification')
+$tasks = @(Get-ScheduledTask -TaskPath $path -ErrorAction SilentlyContinue | Where-Object { $names -contains $_.TaskName })
+$present = $tasks.Count
+$disabled = @($tasks | Where-Object { $_.State -eq 'Disabled' }).Count
 if ($present -eq 0) {
     $start = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend' -Name Start -ErrorAction SilentlyContinue).Start
     if ($start -eq 4) { exit 0 }

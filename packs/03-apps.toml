@@ -259,7 +259,7 @@ foreach ($task in $tasks) {
 exit 0
 '''
 check = '''
-$tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'MicrosoftEdgeUpdateTaskMachine*' })
+$tasks = @(Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'MicrosoftEdgeUpdateTaskMachine*' })
 if ($tasks.Count -eq 0) { exit 0 }
 if (@($tasks | Where-Object { $_.State -ne 'Disabled' }).Count -eq 0) { exit 0 }
 exit 1

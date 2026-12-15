@@ -504,16 +504,22 @@ if (-not $cb -or [int]$cb -lt 22000) {
 exit 0
 '''
 check = '''
+$keys = @(
+    '.zip\CompressedFolder\ShellNew',
+    '.contact\ShellNew',
+    '.library-ms\ShellNew'
+)
+$cb = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber -ErrorAction SilentlyContinue).CurrentBuildNumber
+if (-not $cb -or [int]$cb -lt 22000) {
+    $keys += '.bmp\ShellNew'
+    $keys += '.rtf\ShellNew'
+}
 $found = 0
-$lines = reg query HKCR /f ShellNew /k /s 2>$null | Select-String 'HKEY_CLASSES_ROOT'
-foreach ($l in $lines) {
-    $p = $l.ToString().Trim()
-    if ($p -match '\\\.txt\\ShellNew$' -or $p -match '\\\.lnk\\ShellNew$' -or $p -match '\\Directory\\ShellNew') { continue }
-    if ($p -match '\\CLSID\\') { continue }
-    $found++
+foreach ($k in $keys) {
+    if ((Test-Path -LiteralPath "HKLM:\SOFTWARE\Classes\$k") -or (Test-Path -LiteralPath "HKCU:\Software\Classes\$k")) { $found++ }
 }
 if ($found -eq 0) { exit 0 }
-if ($found -ge 4) { exit 1 }
+if ($found -eq $keys.Count) { exit 1 }
 exit 2
 '''
 
