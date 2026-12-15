@@ -9,6 +9,7 @@ mod engine;
 mod executor;
 pub mod journal;
 mod mas;
+pub mod offline;
 mod schema;
 mod select;
 mod status;
