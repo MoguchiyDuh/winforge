@@ -41,6 +41,7 @@ usage:
   winforge --list                   list packs, tweaks and their status
   winforge --select <spec>... [--preset <tier>] (--apply | --reset) [--yes]
   winforge --winget-repair          install or repair winget only, no apps
+  winforge --prepare-usb <drive> [--iso <path-or-dir>] [--drivers <dir>] [--capture] [--scrub]
 
 specs:
   <tweak-id>       act on one tweak
@@ -470,6 +471,9 @@ fn run_tui() -> ExitCode {
 }
 
 fn deploy_dispatch(args: &[String]) -> Option<ExitCode> {
+    if args.first().map(String::as_str) == Some("--prepare-usb") {
+        return Some(run_prepare_usb(&args[1..]));
+    }
     let mut rest: Vec<String> = args.to_vec();
     let subcommand = rest.first().map(String::as_str) == Some("deploy");
     if subcommand {
@@ -513,6 +517,28 @@ fn deploy_dispatch(args: &[String]) -> Option<ExitCode> {
         return Some(run_deploy_from_config(&path, flags.as_ref()));
     }
     return Some(run_deploy_tui(&flags.unwrap_or_default()));
+}
+
+fn run_prepare_usb(args: &[String]) -> ExitCode {
+    let options = match deploy::prepare::parse_args(args) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("winforge: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    return match deploy::prepare::execute(&options) {
+        Ok(report) => {
+            for line in &report.lines {
+                println!("{line}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("winforge: {message}");
+            ExitCode::FAILURE
+        }
+    };
 }
 
 fn run_deploy_tui(flags: &tui::deploy::Flags) -> ExitCode {
