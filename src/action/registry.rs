@@ -31,6 +31,9 @@ pub fn current(act: &RegistryAction, oneway: bool) -> (Status, String) {
     let Some(reset) = act.reset.as_ref() else {
         return (Status::Unknown, text);
     };
+    if payloads_equal(act.regtype, &act.apply, reset) {
+        return (Status::Neutral, text);
+    }
     let reset_hit = payload_matches(cur.as_ref(), act.regtype, reset);
     let status = match (apply_hit, reset_hit) {
         (true, true) => Status::Neutral,
@@ -215,6 +218,19 @@ fn read_current(path: &str, name: &str) -> Result<Option<RegValue<'static>>, Str
         Ok(value) => Ok(Some(value)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(format!("cannot read registry value {path}\\{name}: {err}")),
+    };
+}
+
+fn payloads_equal(regtype: RegType, apply: &Value, reset: &Value) -> bool {
+    return match (apply, reset) {
+        (Value::Delete(a), Value::Delete(b)) => a.delete && b.delete,
+        (Value::Delete(_), _) | (_, Value::Delete(_)) => false,
+        (Value::Val(a), Value::Val(b)) => {
+            match (reg_value(regtype, a), reg_value(regtype, b)) {
+                (Ok(left), Ok(right)) => left == right,
+                _ => false,
+            }
+        }
     };
 }
 
@@ -886,6 +902,45 @@ mod tests {
         act.apply = Value::Delete(crate::schema::DeleteWord { delete: true });
         assert_eq!(apply(&act), Outcome::Done);
         assert!(!key_exists(&format!(r"{TEST_ROOT}\Missing")));
+        cleanup();
+    }
+
+    #[test]
+    fn current_treats_equal_apply_and_reset_as_neutral() {
+        let _held = guard();
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(format!(r"{TEST_ROOT}\Neutral"))
+            .unwrap()
+            .0;
+        key.set_value("Num", &1u32).unwrap();
+        let mut act = sz_act("Neutral", "Num");
+        act.regtype = RegType::Dword;
+        act.apply = Value::Val(RegistryValue::U32(0));
+        act.reset = Some(Value::Val(RegistryValue::U32(0)));
+        assert_eq!(
+            current(&act, false),
+            (Status::Neutral, String::from("1 (0x1)"))
+        );
+        key.set_value("Num", &0u32).unwrap();
+        assert_eq!(
+            current(&act, false),
+            (Status::Neutral, String::from("0 (0x0)"))
+        );
+        act.reset = Some(Value::Val(RegistryValue::U32(2)));
+        assert_eq!(
+            current(&act, false),
+            (Status::Applied, String::from("0 (0x0)"))
+        );
+        key.set_value("Num", &1u32).unwrap();
+        assert_eq!(
+            current(&act, false),
+            (Status::Mixed, String::from("1 (0x1)"))
+        );
+        key.set_value("Num", &2u32).unwrap();
+        assert_eq!(
+            current(&act, false),
+            (Status::Default, String::from("2 (0x2)"))
+        );
         cleanup();
     }
 }

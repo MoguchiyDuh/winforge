@@ -772,6 +772,18 @@ mod tests {
             ]),
             Status::Applied
         );
+        assert_eq!(
+            roll_up(&[eval(Status::Default), eval(Status::Neutral)]),
+            Status::Default
+        );
+        assert_eq!(
+            roll_up(&[
+                eval(Status::Applied),
+                eval(Status::Neutral),
+                eval(Status::Default)
+            ]),
+            Status::Mixed
+        );
     }
 
     #[test]
