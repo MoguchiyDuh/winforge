@@ -208,6 +208,142 @@ $lines += 'echo done %DATE% %TIME%'
 $lines += ') >> "%LOG%" 2>&1'
 $lines += 'shutdown /r /t 20 /c "winforge: finishing Defender disable"'
 Set-Content -LiteralPath "$dir\defender-off.cmd" -Value $lines -Encoding Ascii
+function Test-CbsPending {
+    $cbs = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'
+    if (Test-Path -LiteralPath "$cbs\RebootPending") { return $true }
+    if (Test-Path -LiteralPath "$cbs\PackagesPending") { return $true }
+    if (Test-Path -LiteralPath "$cbs\RebootInProgress") { return $true }
+    if (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'WinSxS\pending.xml')) { return $true }
+    $ti = Get-Service -Name TrustedInstaller -ErrorAction SilentlyContinue
+    if ($null -ne $ti -and $ti.Status -eq 'Running') { return $true }
+    if ($null -ne (Get-Process -Name TiWorker -ErrorAction SilentlyContinue)) { return $true }
+    return $false
+}
+if (Test-CbsPending) {
+    $workerSvc = 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defoff'
+    $workerSb = 'HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winforge-defoff'
+    if ((Test-Path -LiteralPath $workerSvc) -or (Test-Path -LiteralPath $workerSb)) {
+        Remove-Item -Path $workerSb -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path $workerSvc -Recurse -Force -ErrorAction SilentlyContinue
+        & bcdedit.exe /deletevalue '{current}' safeboot 2>$null | Out-Null
+    }
+    $stage = @'
+$dir = 'C:\ProgramData\winforge'
+$log = Join-Path $dir 'defender-off.log'
+$countFile = Join-Path $dir 'defender-stage.count'
+$stageSvc = 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defstage'
+$workerSvc = 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defoff'
+$workerSb = 'HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winforge-defoff'
+function Write-Log([string]$text) {
+    Add-Content -LiteralPath $log -Value ("winforge defender-stage " + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + " " + $text) -Encoding Ascii -ErrorAction SilentlyContinue
+}
+function Test-ServicingPending {
+    $cbs = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'
+    if (Test-Path -LiteralPath "$cbs\RebootPending") { return $true }
+    if (Test-Path -LiteralPath "$cbs\PackagesPending") { return $true }
+    if (Test-Path -LiteralPath "$cbs\RebootInProgress") { return $true }
+    if (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'WinSxS\pending.xml')) { return $true }
+    if ($null -ne (Get-Process -Name TiWorker -ErrorAction SilentlyContinue)) { return $true }
+    $ti = Get-Service -Name TrustedInstaller -ErrorAction SilentlyContinue
+    if ($null -ne $ti -and $ti.Status -eq 'Running') { return $true }
+    return $false
+}
+function Remove-StageArtifacts {
+    & sc.exe delete winforge-defstage 2>$null | Out-Null
+    if (Test-Path -LiteralPath $stageSvc) { Remove-Item -Path $stageSvc -Recurse -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath (Join-Path $dir 'defender-stage.ps1') -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $dir 'defender-stage.cmd') -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $countFile -Force -ErrorAction SilentlyContinue
+}
+if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+Write-Log 'start'
+try {
+    $deadline = (Get-Date).AddSeconds(300)
+    $pending = Test-ServicingPending
+    while ($pending -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 5
+        $pending = Test-ServicingPending
+    }
+    if ($pending) {
+        $attempt = 0
+        if (Test-Path -LiteralPath $countFile) {
+            $raw = Get-Content -LiteralPath $countFile -Raw -ErrorAction SilentlyContinue
+            if ($null -ne $raw) { [void][int]::TryParse($raw.Trim(), [ref]$attempt) }
+        }
+        if ($attempt -ge 3) {
+            Write-Log 'servicing still pending after 3 normal restarts; giving up, staying in normal mode'
+            Remove-Item -LiteralPath (Join-Path $dir 'defender-off.cmd') -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path $workerSb -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path $workerSvc -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-StageArtifacts
+            exit 0
+        }
+        $attempt++
+        Set-Content -LiteralPath $countFile -Value $attempt -Encoding Ascii
+        Write-Log ("servicing still pending; normal restart " + $attempt + " of 3")
+        & shutdown.exe /r /t 10 /c "winforge: waiting for Windows servicing" | Out-Null
+        exit 0
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'defender-off.cmd'))) {
+        Write-Log 'safe-mode worker script is missing; giving up, staying in normal mode'
+        Remove-StageArtifacts
+        exit 0
+    }
+    Write-Log 'servicing complete; arming safe-mode worker'
+    if (-not (Test-Path -LiteralPath $workerSvc)) { New-Item -Path $workerSvc -Force | Out-Null }
+    Set-ItemProperty -Path $workerSvc -Name ImagePath -Value 'C:\Windows\System32\cmd.exe /c C:\ProgramData\winforge\defender-off.cmd' -Type ExpandString
+    Set-ItemProperty -Path $workerSvc -Name Type -Value 16 -Type DWord
+    Set-ItemProperty -Path $workerSvc -Name Start -Value 2 -Type DWord
+    Set-ItemProperty -Path $workerSvc -Name ErrorControl -Value 1 -Type DWord
+    Set-ItemProperty -Path $workerSvc -Name ObjectName -Value 'LocalSystem' -Type String
+    Set-ItemProperty -Path $workerSvc -Name DisplayName -Value 'winforge defender safe-mode worker' -Type String
+    if (-not (Test-Path -LiteralPath $workerSb)) { New-Item -Path $workerSb -Force | Out-Null }
+    Set-ItemProperty -Path $workerSb -Name '(Default)' -Value 'Service'
+    & bcdedit.exe /set '{current}' safeboot minimal | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Log 'could not set the safe-mode boot flag; staying in normal mode'
+        Remove-Item -Path $workerSb -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path $workerSvc -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-StageArtifacts
+        exit 0
+    }
+    Write-Log 'safe-mode worker armed; restarting into safe mode'
+    Remove-StageArtifacts
+    & shutdown.exe /r /t 10 /c "winforge: restarting into Safe Mode" | Out-Null
+    exit 0
+} catch {
+    Write-Log ("failed: " + $_.Exception.Message)
+    Remove-StageArtifacts
+    $boot = ''
+    try { $boot = (& bcdedit.exe /enum '{current}' 2>$null | Out-String) } catch {}
+    if ($boot -match '(?m)^\s*safeboot\s+') {
+        & shutdown.exe /r /t 10 /c "winforge: finishing Defender disable" | Out-Null
+    }
+    exit 0
+}
+'@
+    Set-Content -LiteralPath "$dir\defender-stage.ps1" -Value $stage -Encoding UTF8
+    $launcher = @(
+        '@echo off',
+        'start "" "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\ProgramData\winforge\defender-stage.ps1"'
+    )
+    Set-Content -LiteralPath "$dir\defender-stage.cmd" -Value $launcher -Encoding Ascii
+    Remove-Item -LiteralPath "$dir\defender-stage.count" -Force -ErrorAction SilentlyContinue
+    $svc = 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defstage'
+    if (-not (Test-Path -LiteralPath $svc)) { New-Item -Path $svc -Force | Out-Null }
+    Set-ItemProperty -Path $svc -Name ImagePath -Value 'C:\Windows\System32\cmd.exe /c C:\ProgramData\winforge\defender-stage.cmd' -Type ExpandString
+    Set-ItemProperty -Path $svc -Name Type -Value 16 -Type DWord
+    Set-ItemProperty -Path $svc -Name Start -Value 2 -Type DWord
+    Set-ItemProperty -Path $svc -Name ErrorControl -Value 1 -Type DWord
+    Set-ItemProperty -Path $svc -Name ObjectName -Value 'LocalSystem' -Type String
+    Set-ItemProperty -Path $svc -Name DisplayName -Value 'winforge defender boot stage' -Type String
+    Add-Content -LiteralPath "$dir\defender-off.log" -Value ("winforge defender-services waiting for pending servicing; normal-boot stage queued " + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) -Encoding Ascii
+    exit 0
+}
+Remove-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defstage' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$dir\defender-stage.ps1" -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$dir\defender-stage.cmd" -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$dir\defender-stage.count" -Force -ErrorAction SilentlyContinue
 $svc = 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defoff'
 if (-not (Test-Path $svc)) { New-Item -Path $svc -Force | Out-Null }
 Set-ItemProperty -Path $svc -Name ImagePath -Value 'C:\Windows\System32\cmd.exe /c C:\ProgramData\winforge\defender-off.cmd' -Type ExpandString
@@ -246,6 +382,7 @@ foreach ($s in $services) {
 }
 if ($present -gt 0 -and $hit -eq $present) { exit 0 }
 if ((Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defoff') -and (Test-Path 'C:\ProgramData\winforge\defender-off.cmd')) { exit 0 }
+if ((Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defstage') -and (Test-Path 'C:\ProgramData\winforge\defender-stage.cmd') -and (Test-Path 'C:\ProgramData\winforge\defender-stage.ps1')) { exit 0 }
 if ($present -gt 0 -and $stock -eq $present) { exit 1 }
 exit 2
 '''
@@ -253,8 +390,12 @@ reset = '''
 $dir = 'C:\ProgramData\winforge'
 Remove-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winforge-defoff' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defoff' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defstage' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$dir\defender-off.cmd" -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$dir\defender-off.log" -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$dir\defender-stage.ps1" -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$dir\defender-stage.cmd" -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$dir\defender-stage.count" -Force -ErrorAction SilentlyContinue
 & bcdedit.exe /deletevalue '{current}' safeboot 2>$null | Out-Null
 $services = @(
     @('WinDefend', 2),
