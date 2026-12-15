@@ -129,7 +129,7 @@ fn run() -> ExitCode {
         }
     };
     let packs = catalog::packs();
-    let selection = match resolve_selection(&packs, &cli) {
+    let selection = match resolve_selection(&packs, &catalog::all_packs(), &cli) {
         Ok(selection) => selection,
         Err(message) => {
             eprintln!("winforge: {message}");
@@ -264,7 +264,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     });
 }
 
-fn resolve_selection(packs: &[Pack], cli: &Cli) -> Result<Selection, String> {
+fn resolve_selection(packs: &[Pack], all: &[Pack], cli: &Cli) -> Result<Selection, String> {
     let mut selection = Selection::new();
     for spec in &cli.specs {
         if spec == "all" {
@@ -276,6 +276,10 @@ fn resolve_selection(packs: &[Pack], cli: &Cli) -> Result<Selection, String> {
                 selection.select_category(packs, category, true);
                 continue;
             }
+            if all.iter().any(|pack| pack.meta.id == category) {
+                eprintln!("winforge: skipping '{spec}': not available on this Windows version");
+                continue;
+            }
             return Err(format!("unknown tweak or pack '{spec}'"));
         }
         if packs
@@ -283,6 +287,13 @@ fn resolve_selection(packs: &[Pack], cli: &Cli) -> Result<Selection, String> {
             .any(|pack| pack.tweak.iter().any(|tweak| &tweak.id == spec))
         {
             selection.select_tweak(spec, true);
+            continue;
+        }
+        if all
+            .iter()
+            .any(|pack| pack.tweak.iter().any(|tweak| &tweak.id == spec))
+        {
+            eprintln!("winforge: skipping '{spec}': not available on this Windows version");
             continue;
         }
         return Err(format!("unknown tweak or pack '{spec}'"));
@@ -959,6 +970,26 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         return list.iter().map(|item| (*item).to_owned()).collect();
+    }
+
+    #[test]
+    fn os_filtered_ids_are_skipped_but_unknown_ids_fail() {
+        let all = catalog::all_packs();
+        let mut filtered = all.clone();
+        for pack in &mut filtered {
+            pack.tweak.retain(|tweak| tweak.id != "explorer-3d-objects");
+        }
+        let cli = parse_args(&args(&[
+            "--select",
+            "context-menu-new",
+            "explorer-3d-objects",
+            "--apply",
+        ]))
+        .unwrap();
+        let selection = resolve_selection(&filtered, &all, &cli).unwrap();
+        assert_eq!(selection.ids(), vec![String::from("context-menu-new")]);
+        let cli = parse_args(&args(&["--select", "context-menu-new", "no-such-tweak", "--apply"])).unwrap();
+        assert!(resolve_selection(&filtered, &all, &cli).is_err());
     }
 
     #[test]
