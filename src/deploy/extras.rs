@@ -627,7 +627,12 @@ pub fn preseed_plan(config: &DeployConfig) -> Result<PreseedPlan, String> {
         answer_components.push(pc_name_component(name)?);
     }
     if let Some(component) =
-        international_component(config.locale.as_deref(), config.keyboard.as_deref())?
+        international_component(config.locale.as_deref(), config.keyboard.as_deref(), "specialize")?
+    {
+        answer_components.push(component);
+    }
+    if let Some(component) =
+        international_component(config.locale.as_deref(), config.keyboard.as_deref(), "oobeSystem")?
     {
         answer_components.push(component);
     }
@@ -674,6 +679,7 @@ pub fn pc_name_component(name: &str) -> Result<AnswerComponent, String> {
 pub fn international_component(
     locale: Option<&str>,
     keyboard: Option<&str>,
+    pass: &'static str,
 ) -> Result<Option<AnswerComponent>, String> {
     let locale = locale.map(validate_locale).transpose()?;
     let keyboard = keyboard.map(validate_keyboard).transpose()?;
@@ -695,7 +701,7 @@ pub fn international_component(
     }
     let _ = writeln!(xml, "</component>");
     return Ok(Some(AnswerComponent {
-        pass: "specialize",
+        pass,
         name: "Microsoft-Windows-International-Core",
         xml,
     }));
@@ -1207,18 +1213,24 @@ password = "wifi-secret"
 "#,
         );
         let plan = preseed_plan(&config).unwrap();
-        assert_eq!(plan.answer_components.len(), 2);
+        assert_eq!(plan.answer_components.len(), 3);
         let shell = &plan.answer_components[0];
         assert_eq!(shell.pass, "specialize");
         assert_eq!(shell.name, "Microsoft-Windows-Shell-Setup");
         assert!(shell.xml.contains("<ComputerName>WINFORGE-PC</ComputerName>"));
         assert!(shell.xml.contains("Microsoft-Windows-Shell-Setup"));
         let intl = &plan.answer_components[1];
+        assert_eq!(intl.pass, "specialize");
         assert_eq!(intl.name, "Microsoft-Windows-International-Core");
         assert!(intl.xml.contains("<InputLocale>0409:00000409</InputLocale>"));
         assert!(intl.xml.contains("<SystemLocale>en-US</SystemLocale>"));
         assert!(intl.xml.contains("<UILanguage>en-US</UILanguage>"));
         assert!(intl.xml.contains("<UserLocale>en-US</UserLocale>"));
+        let oobe_intl = &plan.answer_components[2];
+        assert_eq!(oobe_intl.pass, "oobeSystem");
+        assert_eq!(oobe_intl.name, "Microsoft-Windows-International-Core");
+        assert!(oobe_intl.xml.contains("<InputLocale>0409:00000409</InputLocale>"));
+        assert!(oobe_intl.xml.contains("<UserLocale>en-US</UserLocale>"));
         assert_eq!(plan.files.len(), 1);
         assert_eq!(plan.files[0].relative_path, WIFI_PROFILE_RELATIVE);
         assert!(plan.files[0].contents.contains("<name>HomeNet</name>"));
@@ -1290,7 +1302,7 @@ ssid = "Guest&Net"
         assert!(plan.files.is_empty());
         assert!(plan.firstboot_commands.is_empty());
         assert!(plan.secrets.is_empty());
-        assert!(international_component(None, None).unwrap().is_none());
+        assert!(international_component(None, None, "oobeSystem").unwrap().is_none());
         return;
     }
 
@@ -1302,8 +1314,8 @@ ssid = "Guest&Net"
         assert!(pc_name_component("123456").is_err());
         assert!(pc_name_component("THIS-NAME-IS-TOO-LONG").is_err());
         assert!(pc_name_component("PC-01").is_ok());
-        assert!(international_component(Some("en US"), None).is_err());
-        assert!(international_component(None, Some("0409;bad!")).is_err());
+        assert!(international_component(Some("en US"), None, "oobeSystem").is_err());
+        assert!(international_component(None, Some("0409;bad!"), "oobeSystem").is_err());
         assert!(timezone_command("   ").is_err());
         assert!(timezone_command("UTC\"bad").is_err());
         assert!(wifi_profile_xml(&WifiConfig {

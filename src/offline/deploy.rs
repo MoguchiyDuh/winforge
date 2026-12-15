@@ -136,6 +136,45 @@ pub fn bcdboot_command(windows_root: &str, esp: &str) -> Result<CommandSpec, Str
     ));
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WinreSetup {
+    pub recovery_dir: String,
+    pub source_wim: String,
+    pub dest_wim: String,
+    pub reagentc_exe: String,
+    pub reagentc_args: Vec<String>,
+}
+
+pub fn winre_setup_plan(
+    recovery_letter: &str,
+    windows_root: &str,
+) -> Result<WinreSetup, String> {
+    let windows_volume = normalize_volume(windows_root, "Windows")?;
+    let recovery = recovery_letter.trim().trim_end_matches([':', '\\', '/']);
+    if recovery.len() != 1 || !recovery.as_bytes()[0].is_ascii_alphabetic() {
+        return Err(format!("invalid recovery letter: '{recovery_letter}'"));
+    }
+    let recovery = recovery.to_ascii_uppercase();
+    let recovery_dir = format!("{recovery}:\\Recovery\\WindowsRE");
+    let dest_wim = format!("{recovery_dir}\\Winre.wim");
+    let source_wim = format!("{windows_volume}\\Windows\\System32\\Recovery\\Winre.wim");
+    let reagentc_exe = format!("{windows_volume}\\Windows\\System32\\Reagentc.exe");
+    let reagentc_args = vec![
+        String::from("/setreimage"),
+        String::from("/path"),
+        recovery_dir.clone(),
+        String::from("/target"),
+        format!("{windows_volume}\\Windows"),
+    ];
+    return Ok(WinreSetup {
+        recovery_dir,
+        source_wim,
+        dest_wim,
+        reagentc_exe,
+        reagentc_args,
+    });
+}
+
 fn normalize_volume(volume: &str, label: &str) -> Result<String, String> {
     let trimmed = volume.trim().trim_end_matches(['\\', '/']);
     let bytes = trimmed.as_bytes();
@@ -284,5 +323,42 @@ exit\r\n";
         assert!(bcdboot_command("W:", "WW:").is_err());
         assert!(bcdboot_command("W:", "1:").is_err());
         assert!(bcdboot_command("W:", "").is_err());
+    }
+
+    #[test]
+    fn winre_setup_plan_uses_image_recovery_wim() {
+        let plan = winre_setup_plan("R", "W:").unwrap();
+        assert_eq!(plan.recovery_dir, r"R:\Recovery\WindowsRE");
+        assert_eq!(plan.dest_wim, r"R:\Recovery\WindowsRE\Winre.wim");
+        assert_eq!(
+            plan.source_wim,
+            r"W:\Windows\System32\Recovery\Winre.wim"
+        );
+        assert_eq!(plan.reagentc_exe, r"W:\Windows\System32\Reagentc.exe");
+        assert_eq!(
+            plan.reagentc_args,
+            vec![
+                "/setreimage".to_owned(),
+                "/path".to_owned(),
+                r"R:\Recovery\WindowsRE".to_owned(),
+                "/target".to_owned(),
+                r"W:\Windows".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn winre_setup_plan_normalizes_inputs() {
+        let plan = winre_setup_plan("r:", r"W:\").unwrap();
+        assert_eq!(plan.recovery_dir, r"R:\Recovery\WindowsRE");
+        assert_eq!(plan.reagentc_exe, r"W:\Windows\System32\Reagentc.exe");
+    }
+
+    #[test]
+    fn winre_setup_plan_rejects_bad_inputs() {
+        assert!(winre_setup_plan("", "W:").is_err());
+        assert!(winre_setup_plan("RR", "W:").is_err());
+        assert!(winre_setup_plan("1", "W:").is_err());
+        assert!(winre_setup_plan("R", "").is_err());
     }
 }

@@ -177,6 +177,11 @@ pub trait DeployBackend {
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<(), String>;
     fn copy_exe(&mut self, dest: &str) -> Result<(), String>;
     fn install_boot_files(&mut self, windows_root: &str, esp: &str) -> Result<(), String>;
+    fn setup_winre(
+        &mut self,
+        recovery_letter: &str,
+        windows_root: &str,
+    ) -> Result<bool, String>;
     fn scrub_file(&mut self, path: &Path) -> Result<bool, String>;
     fn reboot(&mut self) -> Result<(), String>;
     fn run_diskpart_script(&mut self, script: &str) -> Result<(), String>;
@@ -351,6 +356,34 @@ impl DeployBackend for RealBackend {
         return offline::install_boot_files(windows_root, esp, offline::TIMEOUT_BCDBOOT);
     }
 
+    fn setup_winre(
+        &mut self,
+        recovery_letter: &str,
+        windows_root: &str,
+    ) -> Result<bool, String> {
+        let plan = offline::winre_setup_plan(recovery_letter, windows_root)?;
+        let source = Path::new(&plan.source_wim);
+        if !source.is_file() {
+            return Ok(false);
+        }
+        let dest_dir = Path::new(&plan.recovery_dir);
+        fs::create_dir_all(dest_dir)
+            .map_err(|err| format!("cannot create {}: {err}", dest_dir.display()))?;
+        fs::copy(source, &plan.dest_wim).map_err(|err| {
+            format!("cannot copy {} to {}: {err}", plan.source_wim, plan.dest_wim)
+        })?;
+        let program = Path::new(&plan.reagentc_exe);
+        let args: Vec<&str> = plan.reagentc_args.iter().map(String::as_str).collect();
+        let output = crate::sys::run(program, &args, offline::TIMEOUT_BCDBOOT)?;
+        if !output.status.success() {
+            return Err(format!(
+                "reagentc /setreimage failed: {}",
+                crate::sys::output_text(&output)
+            ));
+        }
+        return Ok(true);
+    }
+
     fn scrub_file(&mut self, path: &Path) -> Result<bool, String> {
         return scrub_answer_file(path);
     }
@@ -457,6 +490,39 @@ pub fn redact_secrets(text: &str, secrets: &[String]) -> String {
         out = out.replace(secret, "<redacted>");
     }
     return out;
+}
+
+pub fn resolve_tweak_selection(
+    packs: &[Pack],
+    selection: &crate::deploy::config::TweakSelection,
+) -> Result<Vec<String>, String> {
+    let mut wanted: BTreeSet<String> = BTreeSet::new();
+    for pack_id in &selection.packs {
+        let pack = packs
+            .iter()
+            .find(|pack| &pack.meta.id == pack_id)
+            .ok_or_else(|| format!("unknown pack id '{pack_id}' in config tweaks.packs"))?;
+        for tweak in &pack.tweak {
+            wanted.insert(tweak.id.clone());
+        }
+    }
+    for id in &selection.ids {
+        let known = packs
+            .iter()
+            .flat_map(|pack| pack.tweak.iter())
+            .any(|tweak| &tweak.id == id);
+        if !known {
+            return Err(format!("unknown tweak id '{id}' in config tweaks.ids"));
+        }
+        wanted.insert(id.clone());
+    }
+    let mut ordered: Vec<String> = Vec::new();
+    for tweak in packs.iter().flat_map(|pack| pack.tweak.iter()) {
+        if wanted.remove(&tweak.id) {
+            ordered.push(tweak.id.clone());
+        }
+    }
+    return Ok(ordered);
 }
 
 pub fn route_tweaks(packs: &[Pack], ids: &[String]) -> Result<StagedTweaks, String> {
@@ -1002,6 +1068,35 @@ fn merge_specialize_components(
     }
     block.push_str("  </settings>\n");
     result.insert_str(oobe_pos, &block);
+    return Ok(result);
+}
+
+fn insert_oobe_components(
+    xml: &str,
+    components: &[AnswerComponent],
+) -> Result<String, String> {
+    let oobe: Vec<&AnswerComponent> = components
+        .iter()
+        .filter(|component| component.pass == "oobeSystem")
+        .collect();
+    if oobe.is_empty() {
+        return Ok(xml.to_owned());
+    }
+    let marker = "  <settings pass=\"oobeSystem\">";
+    let Some(start) = xml.find(marker) else {
+        return Err(String::from("unattend oobeSystem block is missing"));
+    };
+    let after_start = start + marker.len();
+    let Some(rel_end) = xml[after_start..].find("  </settings>") else {
+        return Err(String::from("unattend oobeSystem block is not closed"));
+    };
+    let end = after_start + rel_end;
+    let mut inserted = String::new();
+    for component in &oobe {
+        inserted.push_str(&indent_component(&component.xml, 4));
+    }
+    let mut result = xml.to_owned();
+    result.insert_str(end, &inserted);
     return Ok(result);
 }
 
@@ -1652,6 +1747,17 @@ pub fn execute_with_packs(
                 ));
             }
         }
+        match insert_oobe_components(&xml, &preseed.answer_components) {
+            Ok(merged) => xml = merged,
+            Err(err) => {
+                return Err(step_error(
+                    &mut log,
+                    backend,
+                    "merge oobe components failed",
+                    err,
+                ));
+            }
+        }
     }
     let unattend_path = format!("{apply_root}{UNATTEND_RELATIVE}");
     if let Err(err) = backend.write_file(&unattend_path, xml.as_bytes()) {
@@ -1723,6 +1829,18 @@ pub fn execute_with_packs(
     log.push(format!("step install boot files: {}", boot_command.render()));
     if let Err(err) = backend.install_boot_files(&windows_volume, &esp_volume) {
         return Err(step_error(&mut log, backend, "install boot files failed", err));
+    }
+    log.flush_best_effort(backend);
+    log.push(String::from("step register WinRE recovery"));
+    match backend.setup_winre(offline::RECOVERY_LETTER, &windows_volume) {
+        Ok(true) => log.push(format!(
+            "  WinRE registered to {}:\\Recovery\\WindowsRE",
+            offline::RECOVERY_LETTER
+        )),
+        Ok(false) => log.push(String::from(
+            "  winre.wim absent in image; WinRE setup skipped",
+        )),
+        Err(err) => return Err(step_error(&mut log, backend, "WinRE setup failed", err)),
     }
     log.flush_best_effort(backend);
     if let Some(bitlocker) = &bitlocker_plan_opt {
@@ -2214,6 +2332,7 @@ apply = 1
         carry_probe: Option<CarryProbe>,
         absent_sources: std::collections::BTreeSet<String>,
         robocopy_code: i32,
+        winre_absent: bool,
     }
 
     impl FakeBackend {
@@ -2376,6 +2495,15 @@ apply = 1
             return Ok(());
         }
 
+        fn setup_winre(
+            &mut self,
+            recovery_letter: &str,
+            windows_root: &str,
+        ) -> Result<bool, String> {
+            self.call(format!("setup_winre {recovery_letter} {windows_root}"));
+            return Ok(!self.winre_absent);
+        }
+
         fn scrub_file(&mut self, path: &Path) -> Result<bool, String> {
             self.call(format!("scrub {}", path.display()));
             if !self.scrubbed.iter().any(|existing| existing == path) {
@@ -2471,6 +2599,51 @@ password = "secret"
         assert_eq!(staged.user, vec!["user-one"]);
         let missing = route_tweaks(&packs(), &[String::from("nope")]).unwrap_err();
         assert!(missing.contains("nope"), "{missing}");
+        return;
+    }
+
+    #[test]
+    fn resolve_tweak_selection_expands_packs_and_ids_in_catalog_order() {
+        use crate::deploy::config::TweakSelection;
+        let selection = TweakSelection {
+            packs: vec![String::from("test")],
+            ids: Vec::new(),
+        };
+        let ids = resolve_tweak_selection(&packs(), &selection).unwrap();
+        assert_eq!(
+            ids,
+            vec!["off-reg", "off-svc", "off-feature", "boot-one", "user-one"]
+        );
+        let explicit = TweakSelection {
+            packs: Vec::new(),
+            ids: vec![String::from("user-one"), String::from("off-reg")],
+        };
+        let ids = resolve_tweak_selection(&packs(), &explicit).unwrap();
+        assert_eq!(ids, vec!["off-reg", "user-one"]);
+        let merged = TweakSelection {
+            packs: vec![String::from("test")],
+            ids: vec![String::from("off-reg")],
+        };
+        let ids = resolve_tweak_selection(&packs(), &merged).unwrap();
+        assert_eq!(ids.iter().filter(|id| *id == "off-reg").count(), 1);
+        let bad_pack = TweakSelection {
+            packs: vec![String::from("ghost")],
+            ids: Vec::new(),
+        };
+        assert!(
+            resolve_tweak_selection(&packs(), &bad_pack)
+                .unwrap_err()
+                .contains("ghost")
+        );
+        let bad_id = TweakSelection {
+            packs: Vec::new(),
+            ids: vec![String::from("nope")],
+        };
+        assert!(
+            resolve_tweak_selection(&packs(), &bad_id)
+                .unwrap_err()
+                .contains("nope")
+        );
         return;
     }
 
@@ -2614,7 +2787,12 @@ apply = 1
             .iter()
             .position(|call| call.starts_with("scrub"))
             .expect("scrub called");
-        assert!(partition < apply && apply < boot && boot < scrub);
+        let winre = backend
+            .calls
+            .iter()
+            .position(|call| call.starts_with("setup_winre R W:"))
+            .expect("winre called");
+        assert!(partition < apply && apply < boot && boot < winre && winre < scrub);
         assert!(backend.calls[0].starts_with("check_image"));
         assert!(backend.calls[1].starts_with("check_disk"));
         assert!(backend.calls[2].starts_with("check_uefi"));
@@ -2645,6 +2823,7 @@ apply = 1
         assert!(log.contains("dism /Apply-Image /ImageFile:D:\\sources\\install.wim /Index:3 /ApplyDir:W:\\"));
         assert!(log.contains("create partition efi size=300"));
         assert!(log.contains("bcdboot W:\\Windows /s S: /f UEFI"));
+        assert!(log.contains("WinRE registered to R:\\Recovery\\WindowsRE"));
         assert!(log.contains(r"reg add HKLM\WF-SYS\ControlSet001\Services\WinDefend /v Start /t REG_DWORD /d 4 /f"));
         assert!(log.contains(r"reg add HKLM\WF-SYS\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f"));
         assert!(log.contains("scrub E:\\autounattend.xml: removed"));
@@ -2652,6 +2831,21 @@ apply = 1
         assert!(!log.contains("hunter2-secret"));
         assert_eq!(backend.file_text(&report.log_path), log);
         assert!(!report.journal_path.is_empty());
+        return;
+    }
+
+    #[test]
+    fn winre_absent_image_skips_setup_without_aborting() {
+        let plan = plan();
+        let mut backend = FakeBackend {
+            winre_absent: true,
+            ..FakeBackend::default()
+        };
+        let report =
+            execute_with_packs(&plan, &packs(), &DriverOptions::default(), &mut backend).unwrap();
+        assert!(backend.was_called("setup_winre R W:"));
+        assert!(report.log.contains("winre.wim absent in image; WinRE setup skipped"));
+        assert!(backend.was_called("scrub"));
         return;
     }
 
@@ -3169,6 +3363,14 @@ password = "wifi-secret"
         assert!(specialize.contains("<component name=\"Microsoft-Windows-International-Core\""));
         assert!(specialize.contains("<InputLocale>0409:00000409</InputLocale>"));
         assert!(specialize.contains("<SystemLocale>en-US</SystemLocale>"));
+        let oobe_start = xml.find("<settings pass=\"oobeSystem\">").expect("oobeSystem pass");
+        let oobe_tail = &xml[oobe_start..];
+        let oobe_end = oobe_tail.find("  </settings>").expect("oobeSystem close");
+        let oobe = &oobe_tail[..oobe_end];
+        assert!(oobe.contains("<component name=\"Microsoft-Windows-International-Core\""));
+        assert!(oobe.contains("<InputLocale>0409:00000409</InputLocale>"));
+        assert!(oobe.contains("<UserLocale>en-US</UserLocale>"));
+        assert!(oobe.contains("<component name=\"Microsoft-Windows-Shell-Setup\""));
         assert_eq!(
             xml.matches("<ComputerName>WINFORGE-PC</ComputerName>").count(),
             1

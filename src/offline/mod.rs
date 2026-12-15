@@ -9,8 +9,8 @@ mod undo;
 pub use command::{CommandSpec, Tool};
 pub use deploy::{
     DATA_LETTER, DATA_MIN_MB, ESP_LETTER, ESP_SIZE_MB, GPT_RESERVED_MB, Layout, MSR_SIZE_MB,
-    PartitionPlan, RECOVERY_LETTER, RECOVERY_SIZE_MB, WINDOWS_LETTER, WINDOWS_MIN_MB,
-    bcdboot_command, disk_size_mb, diskpart_script, plan_partitions,
+    PartitionPlan, RECOVERY_LETTER, RECOVERY_SIZE_MB, WINDOWS_LETTER, WINDOWS_MIN_MB, WinreSetup,
+    bcdboot_command, disk_size_mb, diskpart_script, plan_partitions, winre_setup_plan,
 };
 pub use dism::{
     CapabilityOp, FeatureOp, ProvisionedAppx, appx_commands, appx_pattern_matches,

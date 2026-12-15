@@ -746,11 +746,24 @@ fn run_deploy_from_config(
             return ExitCode::FAILURE;
         }
     };
+    let tweak_ids = match &config.tweaks {
+        Some(selection) => match deploy::driver::resolve_tweak_selection(
+            &catalog::all_packs(),
+            selection,
+        ) {
+            Ok(ids) => ids,
+            Err(message) => {
+                eprintln!("winforge: {message}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => Vec::new(),
+    };
     let plan = match deploy::driver::plan_from_config(
         &config,
         &disks,
         Some(image_path),
-        Vec::new(),
+        tweak_ids,
     ) {
         Ok(plan) => plan,
         Err(message) => {
