@@ -7,6 +7,7 @@ group = "Defender"
 desc = "Turns Defender off through policy: the antivirus engine, real-time and behavior monitoring, network scanning, cloud lookup and sample submission. Requires Tamper Protection to be off first and fails with an instruction until it is. Leaves the PC without antivirus."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "command"
@@ -84,12 +85,109 @@ foreach ($sub in @("$base\Real-Time Protection", "$base\Spynet")) {
 }
 '''
 
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+name = "DisableAntiSpyware"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+name = "DisableAntiVirus"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+name = "DisableRoutinelyTakingAction"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+name = "DisableRealtimeMonitoring"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+name = "DisableBehaviorMonitoring"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+name = "DisableOnAccessProtection"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+name = "DisableScanOnRealtimeEnable"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+name = "DisableScanThroughNetwork"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+name = "DisableIOAVProtection"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Spynet'
+name = "SpynetReporting"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Spynet'
+name = "SubmitSamplesConsent"
+regtype = "dword"
+apply = 2
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Spynet'
+name = "DisableBlockAtFirstSeen"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
 [[tweak]]
 id = "defender-mppreference"
 name = "Defender: turn off real-time scanning preferences"
 group = "Defender"
 desc = "Switches off Defender's real-time, behavior, script, archive and downloaded-file scanning plus cloud lookup and sample submission, using Defender's own settings. Requires Tamper Protection to be off first. Leaves the PC without antivirus."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -156,6 +254,7 @@ group = "Defender"
 desc = "Stops the Defender services and drivers, the network inspection and Windows Security services from starting, so nothing scans files, checks downloads or shows alerts. Needs Tamper Protection off first; the PC restarts into Safe Mode once to finish. Leaves the PC without antivirus."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "command"
@@ -437,12 +536,67 @@ Remove-Item -LiteralPath "$dir\restore.done" -Force -ErrorAction SilentlyContinu
 if (-not $done) { Write-Output 'the restore task did not finish'; exit 5 }
 '''
 
+[[tweak.offline]]
+type = "service"
+name = "WinDefend"
+apply = "disabled"
+reset = "auto"
+
+[[tweak.offline]]
+type = "service"
+name = "WdNisSvc"
+apply = "disabled"
+reset = "manual"
+
+[[tweak.offline]]
+type = "service"
+name = "WdNisDrv"
+apply = "disabled"
+reset = "manual"
+
+[[tweak.offline]]
+type = "service"
+name = "WdFilter"
+apply = "disabled"
+reset = "boot"
+
+[[tweak.offline]]
+type = "service"
+name = "WdBoot"
+apply = "disabled"
+reset = "boot"
+
+[[tweak.offline]]
+type = "service"
+name = "Sense"
+apply = "disabled"
+reset = "manual"
+
+[[tweak.offline]]
+type = "service"
+name = "SecurityHealthService"
+apply = "disabled"
+reset = "manual"
+
+[[tweak.offline]]
+type = "service"
+name = "wscsvc"
+apply = "disabled"
+reset = "delayed"
+
+[[tweak.offline]]
+type = "service"
+name = "MDCoreSvc"
+apply = "disabled"
+reset = "auto"
+
 [[tweak]]
 id = "defender-tamperprotection"
 name = "Defender: require Tamper Protection off"
 group = "Defender"
 desc = "Checks that Tamper Protection is turned off in Windows Security. If it is still on, this row fails and asks you to turn it off; nothing can switch it off from the registry. Tamper Protection is the guard that stops other programs from changing Defender settings."
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "command"
@@ -462,12 +616,21 @@ reset = '''
 exit 0
 '''
 
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows Defender\Features'
+name = "TamperProtection"
+regtype = "dword"
+apply = 0
+reset = 1
+
 [[tweak]]
 id = "defender-realtime-suspend"
 name = "Defender: suspend real-time monitoring"
 group = "Defender"
 desc = "Pauses Defender real-time scanning, so files are no longer checked as they are opened or downloaded. Windows Security shows a red warning while it is off. Requires Tamper Protection to be off first. Leaves the PC without real-time antivirus."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -507,6 +670,7 @@ name = "Defender: disable scheduled scans"
 group = "Defender"
 desc = "Turns off Defender's maintenance tasks, including the weekly scheduled scan, so nothing scans unless you start a scan yourself. Requires Tamper Protection to be off first. Leaves the PC without scheduled antivirus scans."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -618,6 +782,7 @@ group = "Security Center"
 desc = "Removes the Windows Security shield from the notification area, so the tray no longer shows Defender and firewall state at a glance. The app still opens from the Start menu."
 needs = "logoff"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -633,6 +798,7 @@ name = "Security Center: clear Microsoft account nag"
 group = "Security Center"
 desc = "Clears the Windows Security flag that nags about linking a Microsoft account for extra account protection, so that warning disappears from the app. Nothing else about the account or Defender changes."
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -649,6 +815,7 @@ group = "Security Center"
 desc = "Hides Windows Security notifications and its tray control and stops Defender's error reports, so detections, failed scans and switched-off protections are no longer announced. Detection history stays in the Windows Security app."
 needs = "logoff"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -704,6 +871,7 @@ name = "SmartScreen: off in Windows, Edge and Store"
 group = "SmartScreen, UAC, Firewall"
 desc = "Turns off SmartScreen in Windows, Edge and Store apps, so downloaded files and apps are no longer checked against Microsoft's reputation data and unknown programs run without a warning. Leaves the PC with one less barrier against malware from the web."
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -759,6 +927,7 @@ name = "UAC: never notify"
 group = "SmartScreen, UAC, Firewall"
 desc = "Stops User Account Control prompting: programs started by an administrator get full rights without asking and the screen no longer dims. Standard users are still refused elevation. Leaves the PC open to malware that silently gains administrator rights."
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -790,6 +959,7 @@ name = "Firewall: all profiles off"
 group = "SmartScreen, UAC, Firewall"
 desc = "Turns off Windows Firewall on domain, private and public networks, so nothing filters incoming connections and services listening on this PC are reachable from the network. Leaves the PC without a firewall."
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -833,3 +1003,27 @@ if ($off -eq 3) { exit 0 }
 if ($on -eq 3) { exit 1 }
 exit 2
 '''
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile'
+name = "EnableFirewall"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile'
+name = "EnableFirewall"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile'
+name = "EnableFirewall"
+regtype = "dword"
+apply = 0
+reset = 1

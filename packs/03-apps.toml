@@ -6,6 +6,7 @@ name = "Edge: first-run, shopping and rewards prompts off"
 group = "Edge settings"
 desc = "Stops Edge's first-run wizard and default-browser prompt, its usage and personalisation reporting, Microsoft Rewards, the shopping assistant, feedback requests and the Bing error-page replacement. Do Not Track is always sent and Collections is off. Browsing and updates are unaffected."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -93,6 +94,7 @@ name = "Edge: new tab content and promo banners off"
 group = "Edge settings"
 desc = "Empties Edge's new tab page of Microsoft's feed and promoted sites and turns off recommendation nudges, the Acrobat subscription button, wallet donation prompts, promotional tabs and the default-browser nag on first launch. The new tab keeps your own shortcuts."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -164,6 +166,7 @@ name = "Edge: no desktop shortcut on install or update"
 group = "Edge settings"
 desc = "Stops Edge from placing a shortcut on the desktop when Edge Update installs or updates the browser. Shortcuts that are already on the desktop stay where they are."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -180,6 +183,7 @@ group = "Edge updates & removal"
 desc = "Stops Edge Update from installing or updating Microsoft Edge, so the browser stays at the version on disk and stops receiving security fixes. The installed Edge keeps working. The separate WebView2 runtime has its own update settings and is not affected."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -212,6 +216,7 @@ group = "Edge updates & removal"
 desc = "Disables the three background services Edge installs to keep the browser and its updater current, so nothing checks for Edge updates. Edge keeps working; updates have to be installed by hand after re-enabling them."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -237,6 +242,7 @@ name = "Edge: update scheduled tasks disabled"
 group = "Edge updates & removal"
 desc = "Disables the scheduled tasks Edge Update creates at boot to check for new Edge versions. The tasks stay in Task Scheduler, so resetting re-enables them instead of recreating them."
 preset = "std"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -271,6 +277,7 @@ name = "Edge: forced uninstall"
 group = "Edge updates & removal"
 desc = "Force-uninstalls Microsoft Edge, its shortcuts and its startup entries but keeps your profile, bookmarks and passwords. WebView2 and the apps that embed it keep working; PWAs and widgets hosted by the Edge browser stop working. Getting Edge back means downloading it again. Cannot be undone."
 preset = "std"
+stage = "firstboot"
 oneway = true
 
 [[tweak.action]]
@@ -349,6 +356,7 @@ group = "Edge updates & removal"
 desc = "Removes Edge from the Default apps list and from the Start menu internet clients, so Windows stops offering it as a browser. Only useful once Edge itself is uninstalled, a reinstall recreates both. Cannot be undone."
 needs = "explorer"
 preset = "std"
+stage = "firstboot"
 oneway = true
 
 [[tweak.action]]
@@ -379,6 +387,7 @@ name = "OneDrive: file sync blocked"
 group = "OneDrive"
 desc = "Blocks the OneDrive sync engine by policy, so OneDrive cannot sign in or sync files on this PC. The app, its settings and your local OneDrive folder stay untouched and nothing is deleted."
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -395,6 +404,7 @@ group = "OneDrive"
 desc = "Hides the OneDrive entry in File Explorer's navigation pane. OneDrive keeps running and syncing, and the folder is still reachable from your user folder."
 needs = "explorer"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -411,6 +421,7 @@ group = "OneDrive"
 desc = "Stops OneDrive from offering to move Desktop, Documents and Pictures into OneDrive, so those folders stay on the local disk and are never uploaded. OneDrive still syncs files you put in it yourself. Applies after the next sign-in."
 needs = "logoff"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -427,6 +438,7 @@ group = "OneDrive"
 desc = "Uninstalls the OneDrive client, removes its leftover folders, startup entry and environment variable and disables its sync service. It refuses to run while Desktop, Documents or Pictures are redirected into OneDrive or the OneDrive folder is not empty. Reinstall from onedrive.com. Cannot be undone."
 needs = "reboot"
 preset = "std"
+stage = "firstboot"
 oneway = true
 
 [[tweak.action]]
@@ -495,6 +507,7 @@ group = "Teams & Outlook"
 desc = "Removes the Chat icon from the taskbar and takes away the taskbar setting that brings it back, without uninstalling Teams. Teams itself keeps working, including work or school meetings; only the consumer chat entry point is gone."
 needs = "explorer"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -510,6 +523,7 @@ name = "Outlook: block the new Outlook auto-install"
 group = "Teams & Outlook"
 desc = "Stops Windows 10 update orchestration from installing the new Outlook app in the background. Outlook then only arrives if you install it yourself from the Store or Microsoft 365. Windows 11 has no such block and removes the app instead."
 preset = "min"
+stage = "offline"
 os = "10"
 
 [[tweak.action]]
@@ -527,6 +541,7 @@ group = "Teams & Outlook"
 desc = "Removes the Microsoft Teams client that serves both the personal Chat feature and work or school meetings, plus the older consumer Teams package. Every Teams sign-in, call and meeting on this PC stops working. Install it again from teams.microsoft.com. Cannot be undone."
 needs = "logoff"
 preset = "std"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -551,6 +566,7 @@ group = "Teams & Outlook"
 desc = "Removes the new Outlook app that Windows 11 installs for every user and stops it being provisioned for new accounts, so Windows updates do not bring it back. Classic Outlook from Microsoft 365 is a separate program and is untouched. Reinstall from the Store. Cannot be undone."
 needs = "logoff"
 preset = "std"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -565,6 +581,7 @@ group = "Store apps"
 desc = "Removes the MSN News and Weather apps and Bing Search, plus the retired Bing Finance, Sports, Translator, Food, Health, Travel and Wallpaper apps where they still exist. Local file search and the Start menu keep working. Cannot be undone."
 needs = "logoff"
 preset = "std"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -624,6 +641,7 @@ group = "Store apps"
 desc = "Removes Solitaire, Sticky Notes, the Microsoft 365 hub app, Feedback Hub, Tips, Maps, People, Mail and Calendar, and the retired 3D, Skype, Office Lens and Print 3D apps where they exist. Saved Sticky Notes and Mail accounts go with them. Cannot be undone."
 needs = "logoff"
 preset = "std"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -728,6 +746,7 @@ group = "Store apps"
 desc = "Removes Clipchamp, Microsoft To Do, Power Automate Desktop and Dev Home. Task lists, recorded flows and the dev-machine dashboard in those apps are gone with them. All four can be installed again from the Store. Cannot be undone."
 needs = "logoff"
 preset = "std"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -756,6 +775,7 @@ name = "Appx: Cortana"
 group = "Store apps"
 desc = "Removes the Cortana app on Windows 10, so it disappears from the Start menu and the search box. Cortana search and voice stop working while typed search still finds your files. Windows 11 no longer ships the app. Cannot be undone."
 preset = "std"
+stage = "offline"
 os = "10"
 oneway = true
 
@@ -771,6 +791,7 @@ group = "Store apps"
 desc = "Removes Phone Link and the CrossDevice service app that pairs your phone with the PC. Calls, messages, photos and app hand-off from the phone stop working, and the Mobile devices page in Settings loses its targets. Cannot be undone."
 needs = "logoff"
 preset = "std"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -790,6 +811,7 @@ group = "Store apps"
 desc = "Removes the Xbox PC app, Game Bar, its game and speech overlays and the older Xbox console app. Win+G recording, Game Bar clips and Game Pass installs through the Xbox app stop working. Games from other stores still run. Cannot be undone."
 needs = "logoff"
 preset = "std"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -824,6 +846,7 @@ group = "Store apps"
 desc = "Closes the Widgets processes and removes the Widgets host, its platform runtime and the Start experiences package that feeds it. The taskbar Widgets button and the lock-screen weather and news cards stop working. Cannot be undone."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -855,12 +878,28 @@ if ($pkg.Count -eq 0 -or $left.Count -eq 0) { exit 0 }
 exit 1
 '''
 
+[[tweak.offline]]
+type = "appx"
+pattern = "MicrosoftWindows.Client.WebExperience"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.WidgetsPlatformRuntime"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.StartExperiencesApp"
+apply = "both"
+
 [[tweak]]
 id = "appx-gethelp"
 name = "Appx: Get Help"
 group = "Store apps"
 desc = "Removes Get Help, the built-in support app that opens a chat with Microsoft support and runs some guided troubleshooters. Settings links that rely on it stop working. It can be installed again from the Store. Cannot be undone."
 preset = "std"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -875,6 +914,7 @@ group = "Store apps"
 desc = "Removes the Xbox identity provider and the Xbox user-interface broker. Xbox and Game Pass sign-in stops working and some Store games can no longer validate their licences, including games started through Steam. Cannot be undone."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -894,6 +934,7 @@ group = "Store apps"
 desc = "Removes Notepad, Photos, Media Player, Paint, Camera, Clock, Sound Recorder, Quick Assist, the Windows Security app and the app-compatibility helper. Add the legacy fallbacks first if text, image and media files should still open in the classic apps. Cannot be undone."
 needs = "logoff"
 preset = "max"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -1159,6 +1200,56 @@ type = "appx"
 pattern = 'Microsoft.ApplicationCompatibilityEnhancements'
 apply = "both"
 
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.WindowsNotepad"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.Windows.Photos"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.ZuneMusic"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.Paint"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.WindowsCamera"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.WindowsAlarms"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.WindowsSoundRecorder"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "MicrosoftCorporationII.QuickAssist"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.SecHealthUI"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.ApplicationCompatibilityEnhancements"
+apply = "both"
+
 [[tweak]]
 id = "legacy-notepad"
 name = "Notepad: classic Notepad for text files"
@@ -1166,6 +1257,7 @@ group = "Legacy fallbacks"
 desc = "Makes Windows' own classic Notepad the handler for text files and makes sure the Notepad system component is installed, so .txt files open without the Store Notepad app. If Windows still asks which app to use, pick Notepad once under Open with."
 needs = "logoff"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -1212,6 +1304,21 @@ if ([int]$cb -ge 22000) {
 exit 0
 '''
 
+[[tweak.offline]]
+type = "registry"
+os = "11"
+path = 'HKLM\SOFTWARE\Classes\txtfilelegacy\shell\open\command'
+name = ""
+regtype = "expandsz"
+apply = '%SystemRoot%\system32\NOTEPAD.EXE %1'
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "capability"
+name = "Microsoft.Windows.Notepad.System~~~~0.0.1.0"
+apply = "add"
+reset = "add"
+
 [[tweak]]
 id = "legacy-photo-viewer"
 name = "Photos: Windows Photo Viewer for images"
@@ -1219,6 +1326,7 @@ group = "Legacy fallbacks"
 desc = "Registers Windows Photo Viewer for bmp, gif, jpeg, jpg, png, jfif, jpe, dib and wdp files so it appears in the Open with list again. Windows does not let a tool change the per-user default, so pick Windows Photo Viewer once in Open with for each type you want it for."
 needs = "explorer"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -1298,6 +1406,7 @@ name = "Media: Windows Media Player"
 group = "Legacy fallbacks"
 desc = "Makes sure the legacy Windows Media Player component is installed, so audio and video files still have a player once the Media Player app is gone. Windows Media Player already handles most audio and video formats for every user by default."
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "command"
@@ -1323,6 +1432,12 @@ if ($cap -and $cap.State -eq 'Installed') { exit 0 }
 exit 1
 '''
 
+[[tweak.offline]]
+type = "capability"
+name = "Media.WindowsMediaPlayer~~~~0.0.12.0"
+apply = "add"
+reset = "add"
+
 [[tweak]]
 id = "widgets-off"
 name = "Widgets: board and feeds disabled"
@@ -1330,6 +1445,7 @@ group = "Widgets"
 desc = "Disables the Widgets board and its news and weather feeds by policy, so the taskbar button opens nothing and no feed content loads. Hiding the button itself is a separate taskbar setting. Applies after the next sign-in."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -1347,6 +1463,7 @@ group = "Internet Explorer"
 desc = "Stops Internet Explorer's first-run wizard and the Edge migration prompt from appearing on Windows 10 and keeps IE from being relaunched behind your back. Internet Explorer itself still starts if you open it."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 os = "10"
 
 [[tweak.action]]
@@ -1396,6 +1513,7 @@ group = "Internet Explorer"
 desc = "Removes the Internet Explorer optional feature on Windows 10 and the IE11 capability on Windows 11, so IE no longer starts and programs that embed the old IE engine can break. Cannot be undone."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -1431,12 +1549,25 @@ if ($c.State -eq 'UninstallPending') { Write-Output '---WF-STATUS---|removal pen
 exit 0
 '''
 
+[[tweak.offline]]
+type = "feature"
+os = "10"
+name = "Internet-Explorer-Optional-amd64"
+apply = "remove"
+
+[[tweak.offline]]
+type = "capability"
+os = "11"
+name = "Browser.InternetExplorer~~~~0.0.11.0"
+apply = "remove"
+
 [[tweak]]
 id = "ie-shortcuts"
 name = "IE: remove icon and internet client"
 group = "Internet Explorer"
 desc = "Removes the Internet Explorer icon from the desktop and Start menu and unregisters IE as a Start menu internet client. The IE program itself is untouched, so shortcuts can be made again. Cannot be undone."
 preset = "std"
+stage = "user"
 os = "10"
 oneway = true
 

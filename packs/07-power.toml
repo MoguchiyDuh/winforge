@@ -6,6 +6,7 @@ name = "High performance plan active"
 group = "Power plan"
 desc = "Switches the active plan from Balanced to High performance, which keeps the CPU clocked higher, stops parking idle cores and turns off disk and PCIe power saving. Uses more power and runs hotter; a laptop loses a lot of battery life, and no throughput gain is measured."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -52,6 +53,7 @@ name = "Processor boost policy 100 percent on AC"
 group = "Power plan"
 desc = "Lets the CPU boost closer to its maximum above the base clock while plugged in instead of backing off earlier for power or heat. Only affects short bursts of work, runs hotter, and battery settings are left alone."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -84,6 +86,7 @@ name = "PCIe link state power management off"
 group = "Power plan"
 desc = "Stops PCIe devices such as NVMe drives and graphics cards from dropping into low-power link states. Can remove stutter and wake-up hitches on some hardware; uses more idle power and runs hotter."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -146,6 +149,7 @@ group = "Power plan"
 desc = "Stops Windows turning network adapters off to save power, which fixes some dropped connections and wake-on-LAN failures. Costs a little idle power; adapters added later are not covered unless this is applied again."
 needs = "reboot"
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -213,6 +217,7 @@ name = "USB selective suspend off"
 group = "Power plan"
 desc = "Stops Windows suspending idle USB devices. Fixes USB audio, MIDI and dongle dropouts; uses more battery on a laptop."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -246,6 +251,7 @@ name = "USB 3 link power management off"
 group = "Power plan"
 desc = "Turns off USB 3 link power management so ports never enter their low-power states. Fixes some USB 3 hubs and enclosures that keep dropping out; runs hotter and uses more power."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -279,6 +285,7 @@ name = "Core parking off"
 group = "Power plan"
 desc = "Keeps every CPU core unparked on battery as well as on mains power, so all cores are ready the moment work arrives. Uses more battery and idle power; desktops already keep every core unparked."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -312,6 +319,7 @@ name = "Energy performance preference: performance"
 group = "Power plan"
 desc = "Biases the CPU energy-to-performance preference toward performance while plugged in. Moves the boost ramp and costs power; only CPUs with hardware power management react to it, and many desktop chips ignore it."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -373,6 +381,7 @@ name = "Timeouts: never on AC, sane on battery"
 group = "Power plan"
 desc = "Stops the screen, disks and PC from sleeping or hibernating while plugged in; on battery the screen still turns off after 10 minutes and the PC sleeps after 20. The machine stays awake and warm whenever it has power."
 preset = "manual"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -482,6 +491,7 @@ name = "Show hidden advanced power settings"
 group = "Power plan"
 desc = "Unhides power settings Windows keeps out of sight: processor boost mode and policy, energy preference, core parking, storage and USB link power management, unattended sleep and console lock timeouts. Only makes the controls visible; no value changes until you edit them."
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -562,6 +572,7 @@ group = "Power plan"
 desc = "Asks the firmware to use classic S3 sleep instead of modern standby on hardware that supports both. Undocumented by Microsoft; on some laptops it breaks lid and wake behaviour or leaves the PC unable to sleep at all."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -578,6 +589,7 @@ group = "Sleep & hibernation"
 desc = "Makes every shutdown a full cold boot instead of saving the kernel session to disk. Fixes skipped dual-boot menus and devices that wake in a stale state; boots take a few seconds longer."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -594,6 +606,7 @@ group = "Sleep & hibernation"
 desc = "Turns hibernation off and deletes the hibernation file, which takes about 40% of RAM on disk. Hibernate, hybrid sleep and Fast Startup are gone and booting takes longer; machines that have hibernation off are left alone."
 needs = "reboot"
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -647,6 +660,7 @@ group = "Sleep & hibernation"
 desc = "Adds Hibernate to the Start menu power button. Hidden by default, and it needs hibernation enabled, so it does nothing on a machine that turned hibernation off."
 needs = "logoff"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -662,6 +676,7 @@ name = "Automatic device encryption off"
 group = "Disk & cleanup"
 desc = "Stops Windows encrypting the system drive automatically during setup or after a reset. Drives that are already encrypted stay encrypted; future installs are left unencrypted, so a stolen device loses that protection."
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -678,6 +693,7 @@ group = "Disk & cleanup"
 desc = "Stops Storage Sense deleting temporary files and emptying the Recycle Bin on its own. Free space stays until you clean up yourself, and a full disk fills without warning."
 conflicts = ["storage-sense-tuning"]
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -693,6 +709,7 @@ name = "Disk Cleanup SilentCleanup task off"
 group = "Disk & cleanup"
 desc = "Disables the scheduled Disk Cleanup task that clears temporary files and old update leftovers in the background. Nothing is cleaned automatically any more, so free space stays where it is until you clean up yourself."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "task"
@@ -707,6 +724,7 @@ name = "Reserved storage off"
 group = "Disk & cleanup"
 desc = "Releases the disk space Windows keeps in reserve for updates, usually several GB. Feature updates can fail on a nearly full disk until it is turned back on, and Windows refuses the change while it is installing updates."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -736,6 +754,7 @@ group = "Disk & cleanup"
 desc = "Stops NTFS creating old-style 8.3 short names for new files, saving a little directory space. Very old installers, some backup and antivirus tools and short-path assumptions can break; existing short names stay."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -752,6 +771,7 @@ group = "Disk & cleanup"
 desc = "Keeps Storage Sense on but runs it daily to delete temporary files and empty the Recycle Bin after 30 days, instead of only when disk space runs low. The daily temporary-file option needs Windows 11 26H2 or newer."
 conflicts = ["storage-sense-off"]
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -793,6 +813,7 @@ group = "Disk & cleanup"
 desc = "Compresses Windows system files to save several GB on disk. Costs a little CPU to decompress files as they are used, and the change can be reversed at any time."
 needs = "reboot"
 preset = "manual"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -818,6 +839,7 @@ name = "Clear Delivery Optimization cache"
 group = "Disk & cleanup"
 desc = "Deletes the Delivery Optimization cache that update downloads are shared from. Reclaims typically half a gigabyte to several GB; the cache refills as updates download again, so run it when space is short."
 preset = "manual"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -834,6 +856,7 @@ name = "Run a TRIM pass now"
 group = "Disk & cleanup"
 desc = "Runs an SSD TRIM pass now instead of waiting for the weekly drive optimisation schedule. Does nothing on a hard disk, and repeating it is safe but rarely needed."
 preset = "manual"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -855,6 +878,7 @@ name = "Clean up the component store"
 group = "Disk & cleanup"
 desc = "Deletes superseded update components from the Windows component store while keeping the grace period that lets recent updates be uninstalled. Reclaims disk space; older updates become uninstallable after that period."
 preset = "manual"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -874,6 +898,7 @@ desc = "Returns the page file to Windows management, undoing a manual page file 
 needs = "reboot"
 conflicts = ["pagefile-off"]
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "command"
@@ -892,6 +917,14 @@ if ($cs.AutomaticManagedPagefile -eq $true) { exit 0 }
 exit 1
 '''
 
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management'
+name = "PagingFiles"
+regtype = "multisz"
+apply = ['?:\pagefile.sys']
+reset = ['?:\pagefile.sys']
+
 [[tweak]]
 id = "crashdump-small"
 name = "Small crash dumps only"
@@ -899,6 +932,7 @@ group = "Disk & cleanup"
 desc = "Switches crash dumps to a 256 KB minidump instead of the full kernel dump, so a blue screen writes far less to disk. Enough for most support cases; not enough for deep kernel debugging."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -924,6 +958,7 @@ name = "System Restore off"
 group = "System Restore"
 desc = "Turns System Restore off on the system drive and frees the space its restore points use. You lose rollback after a bad driver, update or app install; turning it back on later starts collecting points from scratch."
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -978,12 +1013,53 @@ regtype = "dword"
 apply = 0
 reset = 15
 
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore'
+name = "DisableSR"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore'
+name = "DisableConfig"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
+name = "RPSessionInterval"
+regtype = "dword"
+apply = 0
+reset = 0
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
+name = "SystemRestorePointCreationFrequency"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\cfg'
+name = "DiskPercent"
+regtype = "dword"
+apply = 0
+reset = 15
+
 [[tweak]]
 id = "task-systemrestore-sr"
 name = "System Restore checkpoint task off"
 group = "System Restore"
 desc = "Disables the scheduled task that creates a restore point before updates and other system changes. No checkpoints are made automatically, so a bad change leaves nothing to roll back to."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "task"

@@ -7,6 +7,7 @@ group = "CPU & scheduling"
 desc = "Windows stops quietly slowing background programs to save power, so downloads, builds and encodes keep full CPU speed while you use the PC. The CPU runs hotter and a laptop lasts less on battery; foreground programs gain little."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -23,6 +24,7 @@ group = "CPU & scheduling"
 desc = "Windows Search indexing and two background shell processes run at lower CPU and disk priority so foreground programs are served first. Applies when each process next starts; searching and folder windows can feel slower while indexing runs."
 needs = "logoff"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -79,6 +81,7 @@ group = "CPU & scheduling"
 desc = "Audio, video and game threads that register with the multimedia scheduler get the High priority band and High disk priority instead of Medium. Only those registered threads change, so expect no gain in programs that do not use the Games profile."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -112,6 +115,7 @@ desc = "Lets a program that asks for a 1 ms timer raise the timer resolution for
 needs = "reboot"
 os = "11"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -128,6 +132,7 @@ group = "Memory"
 desc = "Windows stops compressing idle memory pages, so the CPU does less compression work at the cost of using more RAM. Only runs on machines with 16 GB of RAM or more; smaller machines skip it without changing anything."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "command"
@@ -149,6 +154,22 @@ if ($mm.MemoryCompression -eq $true) { exit 1 }
 exit 2
 '''
 
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Superfetch'
+name = "AdminEnable"
+regtype = "dword"
+apply = 0
+reset = 512
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Superfetch'
+name = "AdminDisable"
+regtype = "dword"
+apply = 512
+reset = 0
+
 [[tweak]]
 id = "sysmain-off"
 name = "SysMain and prefetch off"
@@ -156,6 +177,7 @@ group = "Memory"
 desc = "Stops the SysMain service that preloads programs you are likely to open and disables prefetching with it. Frees memory and background disk work on an SSD, but programs start colder; keep it on a machine with a hard disk."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -178,6 +200,7 @@ group = "Memory"
 desc = "Sets the service-splitting threshold to the installed RAM so Windows stops giving every service its own process and collapses dozens of background hosts into a few. Saves memory, but one crashed service can take the others in its process down."
 needs = "reboot"
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -209,6 +232,7 @@ desc = "Deletes the page file on machines with 16 GB of RAM or more, freeing dis
 needs = "reboot"
 conflicts = ["pagefile-system-managed"]
 preset = "manual"
+stage = "offline"
 danger = true
 
 [[tweak.action]]
@@ -240,6 +264,14 @@ if ($cs.AutomaticManagedPagefile -eq $false) {
 exit 1
 '''
 
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management'
+name = "PagingFiles"
+regtype = "multisz"
+apply = []
+reset = ['?:\pagefile.sys']
+
 [[tweak]]
 id = "hags"
 name = "Hardware accelerated GPU scheduling on"
@@ -247,6 +279,7 @@ group = "GPU & display"
 desc = "Hands GPU scheduling to the graphics driver instead of the Windows scheduler, which can cut frame latency on supported cards. Needs a WDDM 2.7 or newer driver and GPU; most systems see little change and a few cards get worse frame pacing."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -263,6 +296,7 @@ group = "GPU & display"
 desc = "Turns off Game Bar capture and background recording, so nothing records gameplay or keeps the capture process running. Instant replay and saving the last minutes are gone; Game Mode and the overlay itself still work."
 needs = "logoff"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -315,6 +349,7 @@ desc = "Turns off most animations and visual effects, roughly the Adjust for bes
 needs = "logoff"
 conflicts = ["animations-off"]
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -395,6 +430,7 @@ group = "GPU & display"
 desc = "Turns off multi-plane overlays, the GPU compositing shortcut some drivers handle badly. Can stop flicker and black-screen flashes on affected cards; raises idle GPU power and can break screen recording and capture tools."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -418,6 +454,7 @@ name = "Fullscreen optimizations off"
 group = "GPU & display"
 desc = "Makes games use classic exclusive fullscreen instead of Windows fullscreen optimisations when they ask for it. Can remove stutter or input lag in older titles; some games lose fast alt-tab and HDR stays tied to the desktop."
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -442,6 +479,7 @@ group = "Network"
 desc = "Lifts the limit Windows puts on ordinary network traffic while audio or video plays. Microsoft no longer documents the setting and no measurement shows a benefit; nothing changes on an idle network."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -458,6 +496,7 @@ group = "Network"
 desc = "Makes Windows acknowledge every network packet immediately instead of batching acknowledgements, cutting round-trip latency in games and small requests. Sends more packets and uses more CPU, Microsoft advises against it, and adapters added later keep the default."
 needs = "reboot"
 preset = "manual"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -511,6 +550,7 @@ group = "Network"
 desc = "Makes Windows prefer IPv4 addresses where a name has both, without turning IPv6 off. Can fix slow connects on mixed networks; hides real IPv6 problems rather than solving them."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -527,6 +567,7 @@ group = "Search"
 desc = "Stops the Windows Search indexer so Windows no longer crawls file contents in the background. File Explorer, Start menu and Outlook searches become much slower and find little beyond file names."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -540,6 +581,7 @@ name = "Automatic maintenance off"
 group = "Background work"
 desc = "Stops Windows running its idle-time maintenance: defrag and TRIM, scheduled antivirus scans, update installation windows and disk checks. Those jobs no longer run on their own, so run them by hand."
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -556,6 +598,7 @@ group = "Background work"
 desc = "Stops Store apps running in the background. Notifications, alarms, background mail sync and live tiles stop updating until you open the app, and Windows cannot re-enable it per app while this policy is set."
 needs = "logoff"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -572,6 +615,7 @@ group = "Background work"
 desc = "Blocks cloud push notifications, the channel apps and management tools use for server-sent alerts. Local notifications keep working; Store apps stop receiving pushes and management push stops."
 needs = "logoff"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -588,6 +632,7 @@ group = "Mitigations"
 desc = "Turns off virtualization-based security, Memory Integrity and the hypervisor at boot. Frees a few percent of CPU in some games but breaks WSL2, Hyper-V, Windows Sandbox and Credential Guard, and removes the protection that keeps malicious drivers out of the kernel. Some anti-cheat needs it on."
 needs = "reboot"
 preset = "manual"
+stage = "firstboot"
 danger = true
 
 [[tweak.action]]
@@ -636,6 +681,7 @@ group = "Mitigations"
 desc = "Removes the Spectre and Meltdown kernel mitigations. Gains a few percent on some older CPUs and loses on others; leaves the PC open to these CPU attacks, so only for a machine that never runs untrusted code."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 danger = true
 
 [[tweak.action]]
