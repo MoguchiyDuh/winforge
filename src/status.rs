@@ -518,12 +518,14 @@ mod tests {
                 desc: String::from("desc"),
                 needs: None,
                 preset: crate::schema::Preset::Std,
+                stage: None,
                 os: None,
                 build: None,
                 oneway: None,
                 danger: None,
                 conflicts: Vec::new(),
                 action: Vec::new(),
+                offline: Vec::new(),
             });
         }
         return Pack {
@@ -832,6 +834,7 @@ mod tests {
                 desc: String::from("d"),
                 needs: None,
                 preset: crate::schema::Preset::Std,
+                stage: None,
                 os: None,
                 build: None,
                 oneway: None,
@@ -847,6 +850,7 @@ mod tests {
                     reset: Some(Value::Val(RegistryValue::U32(1))),
                     elevation: None,
                 })],
+                offline: Vec::new(),
             }],
         }]);
         let evaluator = RealEvaluator::new(Arc::clone(&packs));
@@ -889,12 +893,14 @@ mod tests {
                 desc: String::from("desc"),
                 needs: None,
                 preset: crate::schema::Preset::Std,
+                stage: None,
                 os: None,
                 build: None,
                 oneway: None,
                 danger: None,
                 conflicts: Vec::new(),
                 action: scripts.into_iter().map(command_action).collect(),
+                offline: Vec::new(),
             })
             .collect();
         return Pack {

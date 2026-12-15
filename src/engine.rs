@@ -67,12 +67,14 @@ mod tests {
                 desc: String::from("d"),
                 needs: None,
                 preset: Preset::Std,
+                stage: None,
                 os: None,
                 build: None,
                 oneway: None,
                 danger: None,
                 conflicts: Vec::new(),
                 action: actions,
+                offline: Vec::new(),
             }],
         };
     }

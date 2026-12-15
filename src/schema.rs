@@ -51,6 +51,8 @@ pub struct Tweak {
     pub needs: Option<Needs>,
     pub preset: Preset,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Stage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
     #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
@@ -62,6 +64,8 @@ pub struct Tweak {
     pub conflicts: Vec<String>,
     #[serde(default)]
     pub action: Vec<Action>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offline: Vec<OfflineAction>,
 }
 
 impl Tweak {
@@ -113,6 +117,14 @@ pub enum Preset {
     Std,
     Max,
     Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stage {
+    Offline,
+    Firstboot,
+    User,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -344,6 +356,75 @@ pub struct CommandAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<String>,
     pub check: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FeatureOp {
+    Enable,
+    Disable,
+    Remove,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureAction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<Os>,
+    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    pub name: String,
+    pub apply: FeatureOp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<FeatureOp>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CapabilityOp {
+    Add,
+    Remove,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityAction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<Os>,
+    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    pub name: String,
+    pub apply: CapabilityOp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<CapabilityOp>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfflineCommandAction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<Os>,
+    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    pub apply: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<String>,
+    pub check: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offline_safe: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum OfflineAction {
+    Registry(RegistryAction),
+    Service(ServiceAction),
+    Appx(AppxAction),
+    Feature(FeatureAction),
+    Capability(CapabilityAction),
+    Command(OfflineCommandAction),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -824,5 +905,165 @@ check = "exit 1"
         assert_eq!(tweak.danger, Some(true));
         assert_eq!(tweak.conflicts, vec!["edge-registration"]);
         assert_eq!(tweak.min_build(), None);
+    }
+
+    #[test]
+    fn stage_parses_and_defaults_to_untagged() {
+        let text = r#"
+meta = { id = "privacy", title = "Privacy", description = "privacy" }
+
+[[tweak]]
+id = "plain"
+name = "Plain"
+group = "g"
+desc = "d"
+preset = "min"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "A"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak]]
+id = "offline"
+name = "Offline"
+group = "g"
+desc = "d"
+preset = "min"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "B"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak]]
+id = "firstboot"
+name = "Firstboot"
+group = "g"
+desc = "d"
+preset = "min"
+stage = "firstboot"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "C"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak]]
+id = "user"
+name = "User"
+group = "g"
+desc = "d"
+preset = "min"
+stage = "user"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Test'
+name = "D"
+regtype = "dword"
+apply = 1
+reset = 0
+"#;
+        let pack = toml::from_str::<Pack>(text).unwrap();
+        assert_eq!(pack.tweak[0].stage, None);
+        assert_eq!(pack.tweak[1].stage, Some(Stage::Offline));
+        assert_eq!(pack.tweak[2].stage, Some(Stage::Firstboot));
+        assert_eq!(pack.tweak[3].stage, Some(Stage::User));
+        let json = serde_json::to_value(&pack.tweak[0]).unwrap();
+        assert!(json.get("stage").is_none());
+        let json = serde_json::to_value(&pack.tweak[1]).unwrap();
+        assert_eq!(json["stage"], "offline");
+        let bad = text.replace("stage = \"user\"", "stage = \"boot\"");
+        assert!(toml::from_str::<Pack>(&bad).is_err());
+        return;
+    }
+
+    #[test]
+    fn offline_actions_parse() {
+        let text = r#"
+meta = { id = "dev", title = "Dev", description = "dev" }
+
+[[tweak]]
+id = "mixed"
+name = "Mixed"
+group = "g"
+desc = "d"
+preset = "manual"
+stage = "offline"
+
+[[tweak.action]]
+type = "command"
+apply = "Set-MpPreference -DisableRealtimeMonitoring $true"
+check = "Get-MpPreference"
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+name = "DisableAntiSpyware"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "feature"
+name = "Microsoft-Windows-Subsystem-Linux"
+apply = "enable"
+reset = "disable"
+all = true
+
+[[tweak.offline]]
+type = "capability"
+name = "OpenSSH.Server~~~~0.0.1.0"
+apply = "add"
+reset = "remove"
+
+[[tweak.offline]]
+type = "command"
+apply = "reg add HKLM\\SOFTWARE\\Test /v X /t REG_DWORD /d 1 /f"
+reset = "reg delete HKLM\\SOFTWARE\\Test /v X /f"
+check = "reg query HKLM\\SOFTWARE\\Test /v X"
+offline_safe = true
+"#;
+        let pack = toml::from_str::<Pack>(text).unwrap();
+        let tweak = &pack.tweak[0];
+        assert_eq!(tweak.stage, Some(Stage::Offline));
+        assert_eq!(tweak.offline.len(), 4);
+        match &tweak.offline[1] {
+            OfflineAction::Feature(act) => {
+                assert_eq!(act.name, "Microsoft-Windows-Subsystem-Linux");
+                assert_eq!(act.apply, FeatureOp::Enable);
+                assert_eq!(act.reset, Some(FeatureOp::Disable));
+                assert!(act.all);
+            }
+            _ => panic!("expected feature action"),
+        }
+        match &tweak.offline[2] {
+            OfflineAction::Capability(act) => {
+                assert_eq!(act.apply, CapabilityOp::Add);
+                assert_eq!(act.reset, Some(CapabilityOp::Remove));
+            }
+            _ => panic!("expected capability action"),
+        }
+        match &tweak.offline[3] {
+            OfflineAction::Command(act) => assert!(act.offline_safe),
+            _ => panic!("expected command action"),
+        }
+        let json = serde_json::to_value(&pack.tweak[0]).unwrap();
+        assert_eq!(json["offline"][1]["type"], "feature");
+        assert_eq!(json["offline"][1]["apply"], "enable");
+        assert_eq!(json["offline"][2]["type"], "capability");
+        assert_eq!(json["offline"][3]["offline_safe"], true);
+        return;
     }
 }

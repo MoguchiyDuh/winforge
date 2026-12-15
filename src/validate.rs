@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use crate::schema::{Action, Build, Os, Pack, RegType, RegistryValue, Tweak, Value};
+use crate::schema::{
+    Action, Build, OfflineAction, Os, Pack, RegType, RegistryValue, Stage, Tweak, Value,
+};
 
 pub struct PackFile<'a> {
     pub name: &'a str,
@@ -142,6 +144,229 @@ fn validate_tweak(
         }
         validate_action(action, tweak.oneway(), asset_exists, &mut fail);
     }
+    if let Some(stage) = tweak.stage
+        && stage != Stage::Offline
+        && !tweak.offline.is_empty()
+    {
+        fail(String::from("offline actions require stage = \"offline\""));
+    }
+    if tweak.stage == Some(Stage::Offline) {
+        if tweak.action.iter().any(|action| matches!(action, Action::Task(_))) {
+            fail(String::from("offline tweak must not use task actions"));
+        }
+        if tweak.offline.is_empty() {
+            for action in &tweak.action {
+                validate_offline_capable(action, &mut fail);
+            }
+        }
+    }
+    for action in &tweak.offline {
+        if let (Some(tweak_os), Some(action_os)) = (tweak.os, offline_action_os(action))
+            && tweak_os != action_os
+        {
+            fail(String::from("action os contradicts tweak os"));
+        }
+        if let Some(raw) = offline_action_build_raw(action)
+            && Build::parse(raw).is_none()
+        {
+            fail(format!(
+                "action build must look like \"26100\" or \"26100.3915\", got \"{raw}\""
+            ));
+        }
+        validate_offline_action(action, tweak.oneway(), &mut fail);
+    }
+}
+
+fn offline_action_os(action: &OfflineAction) -> Option<Os> {
+    return match action {
+        OfflineAction::Registry(act) => act.os,
+        OfflineAction::Service(act) => act.os,
+        OfflineAction::Appx(act) => act.os,
+        OfflineAction::Feature(act) => act.os,
+        OfflineAction::Capability(act) => act.os,
+        OfflineAction::Command(act) => act.os,
+    };
+}
+
+fn offline_action_build_raw(action: &OfflineAction) -> Option<&str> {
+    return match action {
+        OfflineAction::Registry(act) => act.build.as_deref(),
+        OfflineAction::Service(act) => act.build.as_deref(),
+        OfflineAction::Appx(act) => act.build.as_deref(),
+        OfflineAction::Feature(act) => act.build.as_deref(),
+        OfflineAction::Capability(act) => act.build.as_deref(),
+        OfflineAction::Command(act) => act.build.as_deref(),
+    };
+}
+
+fn powershell_dependent(script: &str) -> bool {
+    let lowered = script.to_lowercase();
+    return [
+        "powershell",
+        "pwsh",
+        "set-mppreference",
+        "get-mp",
+        "add-mppreference",
+        "remove-mppreference",
+        "get-scheduledtask",
+        "register-scheduledtask",
+        "unregister-scheduledtask",
+        "disable-scheduledtask",
+        "enable-scheduledtask",
+        "get-windowsoptionalfeature",
+        "enable-windowsoptionalfeature",
+        "disable-windowsoptionalfeature",
+        "get-windowscapability",
+        "add-windowscapability",
+        "remove-windowscapability",
+        "new-netfirewallrule",
+        "set-netfirewallprofile",
+        "disable-netfirewallrule",
+        "enable-netfirewallrule",
+        "remove-item",
+        "new-item",
+        "set-itemproperty",
+        "get-itemproperty",
+    ]
+    .iter()
+    .any(|marker| lowered.contains(marker));
+}
+
+fn offline_command_ok(script: &str) -> bool {
+    if powershell_dependent(script) {
+        return false;
+    }
+    let lowered = script.to_ascii_lowercase();
+    if lowered.contains('|')
+        || lowered.contains(';')
+        || lowered.contains('`')
+        || lowered.contains("$(")
+        || lowered.contains("&&")
+        || lowered.contains("||")
+    {
+        return false;
+    }
+    let mut saw = false;
+    for line in script.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let word = trimmed
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_matches('"')
+            .to_ascii_lowercase();
+        if !matches!(word.as_str(), "reg" | "reg.exe" | "dism" | "dism.exe") {
+            return false;
+        }
+        saw = true;
+    }
+    return saw;
+}
+
+fn validate_offline_capable(action: &Action, fail: &mut dyn FnMut(String)) {
+    match action {
+        Action::Registry(_) | Action::Service(_) | Action::Appx(_) => {}
+        Action::Task(_) => fail(String::from("offline tweak must not use task actions")),
+        Action::File(_) => fail(String::from("offline tweak must not use file actions")),
+        Action::Command(act) => {
+            let scripts = [
+                Some(act.apply.as_str()),
+                act.reset.as_deref(),
+                Some(act.check.as_str()),
+            ];
+            if scripts
+                .iter()
+                .flatten()
+                .any(|script| powershell_dependent(script))
+            {
+                fail(String::from(
+                    "offline tweak uses a PowerShell-dependent command; use a reg/dism offline action",
+                ));
+            } else {
+                fail(String::from(
+                    "offline tweak command action needs an offline-safe reg/dism form in [[tweak.offline]]",
+                ));
+            }
+        }
+    }
+}
+
+fn validate_offline_action(
+    action: &OfflineAction,
+    oneway: bool,
+    fail: &mut dyn FnMut(String),
+) {
+    let (kind, has_reset) = match action {
+        OfflineAction::Registry(act) => {
+            for (field, payload) in [("apply", Some(&act.apply)), ("reset", act.reset.as_ref())] {
+                let Some(Value::Val(value)) = payload else {
+                    continue;
+                };
+                if !reg_ok(act.regtype, value) {
+                    fail(format!(
+                        "registry {field} value does not match regtype {:?}",
+                        act.regtype
+                    ));
+                }
+            }
+            ("registry", act.reset.is_some())
+        }
+        OfflineAction::Service(act) => ("service", act.reset.is_some()),
+        OfflineAction::Appx(act) => {
+            if !oneway {
+                fail(String::from("appx action requires oneway = true"));
+            }
+            if act.apply != crate::schema::AppxMode::Both {
+                fail(String::from("appx apply must be \"both\""));
+            }
+            return;
+        }
+        OfflineAction::Feature(act) => {
+            if act.name.trim().is_empty() {
+                fail(String::from("feature action needs a name"));
+            }
+            ("feature", act.reset.is_some())
+        }
+        OfflineAction::Capability(act) => {
+            if act.name.trim().is_empty() {
+                fail(String::from("capability action needs a name"));
+            }
+            ("capability", act.reset.is_some())
+        }
+        OfflineAction::Command(act) => {
+            if !act.offline_safe {
+                fail(String::from(
+                    "offline command action must set offline_safe = true",
+                ));
+            }
+            for (field, script) in [
+                ("apply", Some(&act.apply)),
+                ("reset", act.reset.as_ref()),
+                ("check", Some(&act.check)),
+            ] {
+                let Some(script) = script else {
+                    continue;
+                };
+                if !offline_command_ok(script) {
+                    fail(format!(
+                        "offline command {field} must be a reg or dism invocation without PowerShell"
+                    ));
+                }
+            }
+            ("command", act.reset.is_some())
+        }
+    };
+    if oneway && has_reset {
+        fail(format!(
+            "{kind} action must not have reset (tweak is oneway)"
+        ));
+    }
+    if !oneway && !has_reset {
+        fail(format!("{kind} action needs reset (tweak is not oneway)"));
+    }
 }
 
 fn action_build_raw(action: &Action) -> Option<&str> {
@@ -242,10 +467,12 @@ fn validate_refs(
                 }
             }
         }
-        for action in &tweak.action {
-            let Some(key) = owner_key(action) else {
-                continue;
-            };
+        let keys = tweak
+            .action
+            .iter()
+            .filter_map(owner_key)
+            .chain(tweak.offline.iter().filter_map(owner_key_offline));
+        for key in keys {
             match owners.get(&key) {
                 Some(owner) if *owner != id => {
                     let mutual = tweaks
@@ -266,25 +493,39 @@ fn validate_refs(
     }
 }
 
-fn owner_key(action: &Action) -> Option<String> {
-    let (key, os) = match action {
-        Action::Registry(act) => (
-            format!("reg:{}\\{}", act.path, act.name).to_lowercase(),
-            act.os,
-        ),
-        Action::Service(act) => (format!("svc:{}", act.name).to_lowercase(), act.os),
-        Action::Task(act) => (
-            format!("task:{}{}", act.path, act.name).to_lowercase(),
-            act.os,
-        ),
-        _ => return None,
-    };
-    let os = match os {
+fn os_key(os: Option<Os>) -> &'static str {
+    return match os {
         Some(Os::Win10) => "10",
         Some(Os::Win11) => "11",
         None => "*",
     };
-    return Some(format!("{key}|{os}"));
+}
+
+fn registry_key(path: &str, name: &str, os: Option<Os>) -> String {
+    return format!("reg:{path}\\{name}|{}", os_key(os)).to_lowercase();
+}
+
+fn service_key(name: &str, os: Option<Os>) -> String {
+    return format!("svc:{name}|{}", os_key(os)).to_lowercase();
+}
+
+fn owner_key(action: &Action) -> Option<String> {
+    return match action {
+        Action::Registry(act) => Some(registry_key(&act.path, &act.name, act.os)),
+        Action::Service(act) => Some(service_key(&act.name, act.os)),
+        Action::Task(act) => Some(
+            format!("task:{}{}|{}", act.path, act.name, os_key(act.os)).to_lowercase(),
+        ),
+        _ => None,
+    };
+}
+
+fn owner_key_offline(action: &OfflineAction) -> Option<String> {
+    return match action {
+        OfflineAction::Registry(act) => Some(registry_key(&act.path, &act.name, act.os)),
+        OfflineAction::Service(act) => Some(service_key(&act.name, act.os)),
+        _ => None,
+    };
 }
 
 #[cfg(test)]
@@ -814,5 +1055,195 @@ reset = 2
         let text = "meta = { id = \"privacy\", title = \"Privacy\", description = \"none\" }\n";
         let errors = check("01-privacy.toml", text);
         assert!(joined(&errors).contains("pack has no tweaks"), "{errors:?}");
+    }
+
+    fn offline_tweak(extra: &str, action: &str, offline: &str) -> String {
+        return format!(
+            r#"
+meta = {{ id = "privacy", title = "Privacy", description = "privacy" }}
+
+[[tweak]]
+id = "offline-row"
+name = "Offline row"
+group = "g"
+desc = "d"
+preset = "manual"
+{extra}
+
+[[tweak.action]]
+{action}
+{offline}
+"#
+        );
+    }
+
+    #[test]
+    fn offline_stage_accepts_registry_service_appx() {
+        let text = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
+            "",
+        );
+        assert_eq!(check("01-privacy.toml", &text), Vec::<String>::new());
+        let text = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"service\"\nname = \"Svc\"\napply = \"disabled\"\nreset = \"auto\"",
+            "",
+        );
+        assert_eq!(check("01-privacy.toml", &text), Vec::<String>::new());
+        let text = offline_tweak(
+            "stage = \"offline\"\noneway = true",
+            "type = \"appx\"\npattern = \"Microsoft.BingNews\"\napply = \"both\"",
+            "",
+        );
+        assert_eq!(check("03-apps.toml", &text), Vec::<String>::new());
+        return;
+    }
+
+    #[test]
+    fn offline_stage_rejects_powershell_commands() {
+        for script in [
+            "apply = \"Set-MpPreference -DisableRealtimeMonitoring $true\"\nreset = \"Set-MpPreference -DisableRealtimeMonitoring $false\"\ncheck = \"Get-MpPreference\"",
+            "apply = \"Get-MpComputerStatus\"\nreset = \"exit 0\"\ncheck = \"Get-MpComputerStatus\"",
+            "apply = \"Get-ScheduledTask -TaskName X\"\nreset = \"exit 0\"\ncheck = \"Get-ScheduledTask -TaskName X\"",
+            "apply = \"Register-ScheduledTask -TaskName X\"\nreset = \"exit 0\"\ncheck = \"Get-ScheduledTask -TaskName X\"",
+            "apply = \"powershell.exe -NoProfile -Command 'exit 0'\"\nreset = \"exit 0\"\ncheck = \"exit 0\"",
+        ] {
+            let action = format!("type = \"command\"\n{script}");
+            let text = offline_tweak("stage = \"offline\"", &action, "");
+            let errors = check("01-privacy.toml", &text);
+            assert!(
+                joined(&errors).contains("PowerShell-dependent"),
+                "{script}: {errors:?}"
+            );
+        }
+        return;
+    }
+
+    #[test]
+    fn offline_stage_rejects_task_file_and_bad_override() {
+        let task = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"task\"\npath = '\\X\\'\nname = \"T\"\napply = \"disabled\"\nreset = \"enabled\"",
+            "",
+        );
+        assert!(joined(&check("01-privacy.toml", &task)).contains("task"));
+        let task_override = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"task\"\npath = '\\X\\'\nname = \"T\"\napply = \"disabled\"\nreset = \"enabled\"",
+            "[[tweak.offline]]\ntype = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
+        );
+        assert!(
+            joined(&check("01-privacy.toml", &task_override)).contains("task")
+        );
+        let file = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"file\"\nfrom = \"a.bmp\"\nto = 'C:\\a.bmp'",
+            "",
+        );
+        assert!(joined(&check("01-privacy.toml", &file)).contains("file"));
+        let no_stage = offline_tweak(
+            "stage = \"firstboot\"",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
+            "[[tweak.offline]]\ntype = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"B\"\nregtype = \"dword\"\napply = 1\nreset = 0",
+        );
+        assert!(
+            joined(&check("01-privacy.toml", &no_stage))
+                .contains("offline actions require stage")
+        );
+        return;
+    }
+
+    #[test]
+    fn offline_live_ps_with_offline_override_passes() {
+        let text = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"command\"\napply = \"Set-MpPreference -DisableRealtimeMonitoring $true\"\nreset = \"Set-MpPreference -DisableRealtimeMonitoring $false\"\ncheck = \"Get-MpPreference\"",
+            "[[tweak.offline]]\ntype = \"registry\"\npath = 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender'\nname = \"DisableAntiSpyware\"\nregtype = \"dword\"\napply = 1\nreset = { delete = true }",
+        );
+        assert_eq!(check("01-privacy.toml", &text), Vec::<String>::new());
+        return;
+    }
+
+    #[test]
+    fn offline_feature_and_capability_actions() {
+        let feature = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
+            "[[tweak.offline]]\ntype = \"feature\"\nname = \"Microsoft-Windows-Subsystem-Linux\"\napply = \"enable\"\nreset = \"disable\"\nall = true",
+        );
+        assert_eq!(check("01-privacy.toml", &feature), Vec::<String>::new());
+        let capability_oneway = offline_tweak(
+            "stage = \"offline\"\noneway = true",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1",
+            "[[tweak.offline]]\ntype = \"capability\"\nname = \"Browser.InternetExplorer~~~~0.0.11.0\"\napply = \"remove\"",
+        );
+        assert_eq!(
+            check("01-privacy.toml", &capability_oneway),
+            Vec::<String>::new()
+        );
+        let missing_reset = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
+            "[[tweak.offline]]\ntype = \"feature\"\nname = \"X\"\napply = \"enable\"",
+        );
+        assert!(
+            joined(&check("01-privacy.toml", &missing_reset))
+                .contains("feature action needs reset")
+        );
+        let reset_on_oneway = offline_tweak(
+            "stage = \"offline\"\noneway = true",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1",
+            "[[tweak.offline]]\ntype = \"capability\"\nname = \"X\"\napply = \"remove\"\nreset = \"add\"",
+        );
+        assert!(
+            joined(&check("01-privacy.toml", &reset_on_oneway))
+                .contains("must not have reset")
+        );
+        return;
+    }
+
+    #[test]
+    fn offline_reg_dism_command_rules() {
+        let good = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"command\"\napply = \"Set-MpPreference -DisableRealtimeMonitoring $true\"\nreset = \"Set-MpPreference -DisableRealtimeMonitoring $false\"\ncheck = \"Get-MpPreference\"",
+            "[[tweak.offline]]\ntype = \"command\"\napply = \"reg add HKLM\\\\SOFTWARE\\\\Test /v X /t REG_DWORD /d 1 /f\"\nreset = \"reg delete HKLM\\\\SOFTWARE\\\\Test /v X /f\"\ncheck = \"reg query HKLM\\\\SOFTWARE\\\\Test /v X\"\noffline_safe = true",
+        );
+        assert_eq!(check("01-privacy.toml", &good), Vec::<String>::new());
+        let dism = offline_tweak(
+            "stage = \"offline\"\noneway = true",
+            "type = \"command\"\napply = \"exit 0\"\ncheck = \"exit 0\"",
+            "[[tweak.offline]]\ntype = \"command\"\napply = \"dism.exe /Enable-Feature /FeatureName:X /All /NoRestart\"\ncheck = \"dism.exe /Get-FeatureInfo /FeatureName:X\"\noffline_safe = true",
+        );
+        assert_eq!(check("01-privacy.toml", &dism), Vec::<String>::new());
+        let unmarked = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
+            "[[tweak.offline]]\ntype = \"command\"\napply = \"reg add HKLM\\\\SOFTWARE\\\\Test /v X /t REG_DWORD /d 1 /f\"\nreset = \"reg delete HKLM\\\\SOFTWARE\\\\Test /v X /f\"\ncheck = \"reg query HKLM\\\\SOFTWARE\\\\Test /v X\"",
+        );
+        assert!(
+            joined(&check("01-privacy.toml", &unmarked))
+                .contains("offline_safe = true")
+        );
+        let ps_in_offline = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
+            "[[tweak.offline]]\ntype = \"command\"\napply = \"powershell.exe -Command exit 0\"\nreset = \"exit 0\"\ncheck = \"exit 0\"\noffline_safe = true",
+        );
+        assert!(
+            joined(&check("01-privacy.toml", &ps_in_offline))
+                .contains("reg or dism invocation")
+        );
+        let not_offline = offline_tweak(
+            "stage = \"offline\"",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
+            "[[tweak.offline]]\ntype = \"command\"\napply = \"cmd.exe /c echo hi\"\nreset = \"exit 0\"\ncheck = \"exit 0\"\noffline_safe = true",
+        );
+        assert!(
+            joined(&check("01-privacy.toml", &not_offline))
+                .contains("reg or dism invocation")
+        );
+        return;
     }
 }
