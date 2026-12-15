@@ -480,20 +480,84 @@ fn deploy_dispatch(args: &[String]) -> Option<ExitCode> {
         rest.remove(0);
     }
     let mut from_config: Option<PathBuf> = None;
+    let mut overrides = DeployOverrides::default();
     let mut filtered: Vec<String> = Vec::with_capacity(rest.len());
     let mut index = 0usize;
     while index < rest.len() {
-        if rest[index] == "--from-config" {
-            let Some(value) = rest.get(index + 1) else {
-                eprintln!("winforge: --from-config requires a TOML file path");
-                return Some(ExitCode::from(2));
-            };
-            from_config = Some(PathBuf::from(value));
-            index += 2;
-            continue;
+        match rest[index].as_str() {
+            "--from-config" => {
+                let Some(value) = rest.get(index + 1) else {
+                    eprintln!("winforge: --from-config requires a TOML file path");
+                    return Some(ExitCode::from(2));
+                };
+                from_config = Some(PathBuf::from(value));
+                index += 2;
+            }
+            "--drivers" => {
+                let Some(value) = rest.get(index + 1) else {
+                    eprintln!("winforge: --drivers requires a directory or .inf path");
+                    return Some(ExitCode::from(2));
+                };
+                overrides.drivers.push(value.clone());
+                index += 2;
+            }
+            "--bitlocker-export" => {
+                let Some(value) = rest.get(index + 1) else {
+                    eprintln!("winforge: --bitlocker-export requires a file path on the USB");
+                    return Some(ExitCode::from(2));
+                };
+                overrides.bitlocker_export = Some(value.clone());
+                index += 2;
+            }
+            "--bitlocker-screen" => {
+                overrides.bitlocker_screen = true;
+                index += 1;
+            }
+            "--bitlocker-pin" => {
+                let Some(value) = rest.get(index + 1) else {
+                    eprintln!("winforge: --bitlocker-pin requires a numeric PIN");
+                    return Some(ExitCode::from(2));
+                };
+                overrides.bitlocker_pin = Some(value.clone());
+                index += 2;
+            }
+            "--throwaway-recovery-password" => {
+                let Some(value) = rest.get(index + 1) else {
+                    eprintln!(
+                        "winforge: --throwaway-recovery-password requires a 48-digit recovery password"
+                    );
+                    return Some(ExitCode::from(2));
+                };
+                overrides.throwaway_recovery_password = Some(value.clone());
+                index += 2;
+            }
+            "--carry-reown" => {
+                overrides.carry_reown = true;
+                index += 1;
+            }
+            "--carry-recovery-password" => {
+                let Some(value) = rest.get(index + 1) else {
+                    eprintln!(
+                        "winforge: --carry-recovery-password requires a 48-digit recovery password"
+                    );
+                    return Some(ExitCode::from(2));
+                };
+                overrides.carry_recovery_password = Some(value.clone());
+                index += 2;
+            }
+            "--carry-recovery-key" => {
+                let Some(value) = rest.get(index + 1) else {
+                    eprintln!("winforge: --carry-recovery-key requires a .bek file path");
+                    return Some(ExitCode::from(2));
+                };
+                overrides.carry_recovery_key = Some(value.clone());
+                index += 2;
+            }
+            _ => {
+                filtered.push(rest[index].clone());
+                index += 1;
+            }
         }
-        filtered.push(rest[index].clone());
-        index += 1;
     }
     let flags = match tui::deploy::parse_flags(&filtered) {
         Ok(flags) => flags,
@@ -511,12 +575,57 @@ fn deploy_dispatch(args: &[String]) -> Option<ExitCode> {
         if !tui::deploy::should_enter_deploy(None, detection) {
             return None;
         }
-        return Some(run_deploy_tui(&tui::deploy::Flags::default()));
+        return Some(run_deploy_tui(&tui::deploy::Flags::default(), &overrides));
     }
     if let Some(path) = from_config {
-        return Some(run_deploy_from_config(&path, flags.as_ref()));
+        return Some(run_deploy_from_config(&path, flags.as_ref(), &overrides));
     }
-    return Some(run_deploy_tui(&flags.unwrap_or_default()));
+    return Some(run_deploy_tui(&flags.unwrap_or_default(), &overrides));
+}
+
+#[derive(Default)]
+struct DeployOverrides {
+    drivers: Vec<String>,
+    bitlocker_export: Option<String>,
+    bitlocker_screen: bool,
+    bitlocker_pin: Option<String>,
+    throwaway_recovery_password: Option<String>,
+    carry_reown: bool,
+    carry_recovery_password: Option<String>,
+    carry_recovery_key: Option<String>,
+}
+
+fn apply_deploy_overrides(
+    options: &mut deploy::driver::DriverOptions,
+    overrides: &DeployOverrides,
+) {
+    options.reboot = true;
+    options.driver_paths.extend(overrides.drivers.iter().cloned());
+    if let Some(path) = &overrides.bitlocker_export {
+        options.bitlocker_export.file_path = Some(path.clone());
+    }
+    if overrides.bitlocker_screen {
+        options.bitlocker_export.show_on_screen = true;
+    }
+    if let Some(pin) = &overrides.bitlocker_pin {
+        options.bitlocker_pin = Some(pin.clone());
+    }
+    if let Some(password) = &overrides.throwaway_recovery_password {
+        options.throwaway_recovery_password = Some(password.clone());
+    }
+    if overrides.carry_reown {
+        options.carry_reown = true;
+    }
+    if let Some(password) = &overrides.carry_recovery_password {
+        options.carry_unlock = Some(deploy::carry::BitLockerKey::RecoveryPassword(
+            password.clone(),
+        ));
+    }
+    if let Some(path) = &overrides.carry_recovery_key {
+        options.carry_unlock = Some(deploy::carry::BitLockerKey::RecoveryKeyFile(
+            path.clone(),
+        ));
+    }
 }
 
 fn run_prepare_usb(args: &[String]) -> ExitCode {
@@ -541,9 +650,24 @@ fn run_prepare_usb(args: &[String]) -> ExitCode {
     };
 }
 
-fn run_deploy_tui(flags: &tui::deploy::Flags) -> ExitCode {
+fn run_deploy_tui(flags: &tui::deploy::Flags, overrides: &DeployOverrides) -> ExitCode {
     return match tui::deploy::run(flags) {
-        Ok(tui::deploy::Outcome::Plan(plan)) => run_deploy_driver(&plan),
+        Ok(tui::deploy::Outcome::Plan(plan)) => {
+            let mut options = deploy::driver::DriverOptions {
+                reboot: true,
+                ..deploy::driver::DriverOptions::default()
+            };
+            options.disk_bus = tui::deploy::DiskSource::list(&tui::deploy::SystemDisks)
+                .ok()
+                .and_then(|disks| {
+                    disks
+                        .into_iter()
+                        .find(|disk| disk.number == plan.disk_number)
+                        .map(|disk| disk.bus)
+                });
+            apply_deploy_overrides(&mut options, overrides);
+            run_deploy_driver(&plan, &options)
+        }
         Ok(tui::deploy::Outcome::Shell) => ExitCode::FAILURE,
         Ok(tui::deploy::Outcome::Cancelled) => ExitCode::SUCCESS,
         Err(message) => {
@@ -553,12 +677,11 @@ fn run_deploy_tui(flags: &tui::deploy::Flags) -> ExitCode {
     };
 }
 
-fn run_deploy_driver(plan: &tui::deploy::DeployPlan) -> ExitCode {
-    let options = deploy::driver::DriverOptions {
-        reboot: true,
-        ..deploy::driver::DriverOptions::default()
-    };
-    return match deploy::driver::execute(plan, &options, &mut deploy::driver::RealBackend) {
+fn run_deploy_driver(
+    plan: &tui::deploy::DeployPlan,
+    options: &deploy::driver::DriverOptions,
+) -> ExitCode {
+    return match deploy::driver::execute(plan, options, &mut deploy::driver::RealBackend) {
         Ok(report) => {
             println!(
                 "winforge: deploy complete: {} offline, {} firstboot, {} user; log {}",
@@ -579,6 +702,7 @@ fn run_deploy_driver(plan: &tui::deploy::DeployPlan) -> ExitCode {
 fn run_deploy_from_config(
     path: &Path,
     flags: Option<&tui::deploy::Flags>,
+    overrides: &DeployOverrides,
 ) -> ExitCode {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -623,7 +747,15 @@ fn run_deploy_from_config(
             return ExitCode::FAILURE;
         }
     };
-    return run_deploy_driver(&plan);
+    let mut options = match deploy::driver::options_from_config(&config, &disks) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("winforge: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    apply_deploy_overrides(&mut options, overrides);
+    return run_deploy_driver(&plan, &options);
 }
 
 fn resolve_config_edition(
