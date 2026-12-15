@@ -1,5 +1,6 @@
 mod about;
 mod apps;
+pub mod deploy;
 mod draw;
 mod jobs;
 mod keys;
@@ -1315,6 +1316,23 @@ fn unicode_console() -> bool {
 }
 
 pub fn run() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match deploy::parse_flags(&args) {
+        Ok(flags) => {
+            let detection = deploy::detect_environment();
+            if deploy::should_enter_deploy(flags.as_ref(), detection) {
+                let fallback = deploy::Flags::default();
+                if let Err(message) = deploy::run(flags.as_ref().unwrap_or(&fallback)) {
+                    eprintln!("winforge: {message}");
+                }
+                return;
+            }
+        }
+        Err(message) => {
+            eprintln!("winforge: {message}");
+            return;
+        }
+    }
     sys::enable_vt();
     theme::init(unicode_console());
     let packs = catalog::all_packs();
