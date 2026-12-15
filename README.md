@@ -96,6 +96,44 @@ winforge --winget-repair
 
 Conflicting tweaks in one selection are refused with exit 2. Tweaks run in parallel but output is printed per category in catalog order, so the log is stable. Exit codes: `0` ok, `1` failure (or build too old), `2` bad arguments. The exe re-launches itself elevated and keeps the original user's SID, so a warning is printed when HKCU tweaks would land in a different profile than the one that launched it — for those, run winforge inside the target user's session (scheduled task with `-LogonType Interactive -RunLevel Highest`).
 
+## Deploy (Ventoy + WinPE)
+
+Clean, pre-tweaked install from a Ventoy stick: boot the Windows ISO, winforge runs in WinPE, wipes and partitions the target disk (UEFI/GPT: EFI, MSR, Windows, Recovery), applies the image, applies offline tweaks to the image, registers WinRE, writes `bcdboot` and reboots into an unattended OOBE.
+
+```
+winforge --prepare-usb E: [--iso <path-or-dir>] [--drivers <dir>] [--capture] [--scrub]
+```
+
+- `--prepare-usb` writes `ventoy\winforge\` (exe, launcher, answer file) and `ventoy\ventoy.json` onto the stick; `--iso` limits it to one ISO or folder, `--drivers` packs `.inf` drivers that WinPE loads before setup, `--capture` writes a `deploy-config.toml` from this PC (name, locale, keyboard, timezone, Wi-Fi), `--scrub` removes the answer file from the stick again.
+- With `ventoy\winforge\deploy-config.toml` present the launcher runs `winforge --from-config <toml> --image <install.wim>` with no prompts; without it, `winforge --winpe` opens the guided deploy UI.
+- Tweaks are routed by stage: offline ones go into the image before first boot, firstboot ones run as SYSTEM from `SetupComplete.cmd`, per-user ones run at the first logon. Log: `C:\ProgramData\winforge\deploy.log`.
+
+```toml
+pc_name = "WINFORGE-PC"
+locale = "en-US"
+keyboard = "0409:00000409"
+timezone = "UTC"
+wipe = "quick"            # quick | zero-fill | crypto-erase
+encryption = "none"       # none | bitlocker
+
+[disk]
+number = 0                # or model = "..." / serial = "..."
+
+[layout]
+mode = "whole"            # whole | split | keep-other-disks | advanced
+
+[credentials]
+username = "user"
+password = "secret"
+
+[edition]                 # optional; defaults to Pro
+name = "Windows 11 Pro"   # image name, display name or edition id; or index = 6
+
+[tweaks]                  # optional
+packs = ["privacy"]
+ids = ["context-menu-new", "wallpaper-black"]
+```
+
 ## Build
 
 Cross-compiles on Linux (mingw-w64 + the `x86_64-pc-windows-gnu` target; `.cargo/config.toml` sets the target and the static CRT):
@@ -117,6 +155,8 @@ Existing clone: `git submodule update --init --recursive`. `cargo test` uses win
 - **HKCU applies to the elevated user.** With over-the-shoulder UAC the tweaks land in the admin profile, not yours; the TUI warns when it detects the mismatch.
 - **GitHub apps** use the unauthenticated API (60 requests/hour per IP); after that, or offline, they show as unknown and installs fail. Offline winget and Store installs fail too.
 - Removals are one-way; winforge does not take a restore point or a snapshot first.
+- **Deploy wipes the selected disk** and supports UEFI/GPT only. `deploy-config.toml` holds the account password in plain text on the stick; delete it after the install.
+- Tweak ids that do not exist on the installed Windows version (e.g. Win10-only rows on Windows 11) are skipped with a warning; unknown ids stop the run.
 
 ## Repository layout
 
