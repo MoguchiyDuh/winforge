@@ -48,6 +48,46 @@ pub fn cmd_exe() -> PathBuf {
     return system32("cmd.exe");
 }
 
+pub fn reg_exe() -> PathBuf {
+    return system32("reg.exe");
+}
+
+pub fn dism_exe() -> PathBuf {
+    return system32("dism.exe");
+}
+
+pub fn diskpart_exe() -> PathBuf {
+    return system32("diskpart.exe");
+}
+
+pub fn bcdboot_exe() -> PathBuf {
+    return system32("bcdboot.exe");
+}
+
+pub fn run_reg(args: &[&str], timeout: Duration) -> Result<Output, String> {
+    return run(&reg_exe(), args, timeout);
+}
+
+pub fn run_dism(args: &[&str], timeout: Duration) -> Result<Output, String> {
+    return run(&dism_exe(), args, timeout);
+}
+
+pub fn run_diskpart(args: &[&str], timeout: Duration) -> Result<Output, String> {
+    return run(&diskpart_exe(), args, timeout);
+}
+
+pub fn run_bcdboot(args: &[&str], timeout: Duration) -> Result<Output, String> {
+    return run(&bcdboot_exe(), args, timeout);
+}
+
+pub fn run_diskpart_script(script: &str, timeout: Duration) -> Result<Output, String> {
+    let path = write_temp("winforge-diskpart", "txt", script.as_bytes())?;
+    let path_text = path.to_string_lossy().into_owned();
+    let result = run(&diskpart_exe(), &["/s", &path_text], timeout);
+    let _ = fs::remove_file(&path);
+    return result;
+}
+
 pub fn rand_suffix() -> String {
     return format!("{}-{}", std::process::id(), nanos());
 }
