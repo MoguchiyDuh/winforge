@@ -14,7 +14,7 @@ use crate::winget::{self, AppTask, OpResult};
 
 pub const DEFAULT_JOBS: usize = 4;
 
-const SERVICING_MARKERS: [&str; 7] = [
+const SERVICING_MARKERS: [&str; 8] = [
     "dism",
     "enable-windowsoptionalfeature",
     "disable-windowsoptionalfeature",
@@ -22,6 +22,7 @@ const SERVICING_MARKERS: [&str; 7] = [
     "remove-windowscapability",
     "winget",
     "msiexec",
+    "get-mpcomputerstatus",
 ];
 
 const HIVES: [&[u8]; 4] = [b"hklm", b"hkcu", b"hku", b"hkcr"];
@@ -2270,6 +2271,39 @@ mod tests {
             )],
         );
         assert_eq!(lane_of(&shell), Lane::Pool);
+        let defender = tweak(
+            "defender",
+            vec![command(
+                "$tp = $null\ntry { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch {}\nexit 0",
+            )],
+        );
+        assert_eq!(lane_of(&defender), Lane::Servicing);
+    }
+
+    #[test]
+    fn defender_tweaks_are_serialized_on_the_servicing_lane() {
+        let backend = Arc::new(Fake::new(Duration::from_millis(20)));
+        let script = "$tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected";
+        let packs = vec![pack(
+            "p",
+            vec![
+                tweak("d0", vec![command(script)]),
+                tweak("d1", vec![command(script)]),
+                tweak("d2", vec![command(script)]),
+            ],
+        )];
+        let targets = targets_of(&packs);
+        let run = run_job(
+            "defender-serial",
+            &packs,
+            &targets,
+            Mode::Apply,
+            4,
+            backend.clone(),
+            Arc::new(NoPost),
+        );
+        assert_eq!(run.summary.report().done, 3);
+        assert_eq!(backend.peak(), 1);
     }
 
     #[test]

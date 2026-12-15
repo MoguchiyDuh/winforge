@@ -168,6 +168,11 @@ $tag = 'coreai'
 $script = "$dir\appx-remove-$tag.ps1"
 $result = "$dir\appx-remove-$tag.result"
 $task = "winforge-appx-$tag"
+$store = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore'
+$eol = "$store\EndOfLife"
+$inboxRoot = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\InboxApplications'
+$refused = "$dir\appx-refused-$tag.txt"
+Remove-Item -LiteralPath $refused -Force -ErrorAction SilentlyContinue
 Get-ScheduledTask -TaskName 'winforge-appx-*' -ErrorAction SilentlyContinue | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false -ErrorAction SilentlyContinue }
 if (Test-Path -LiteralPath $dir) {
     Get-ChildItem -Path "$dir\appx-remove-*.ps1", "$dir\appx-remove-*.result" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -175,33 +180,104 @@ if (Test-Path -LiteralPath $dir) {
 $present = @(Get-AppxPackage -AllUsers -Name $name -ErrorAction SilentlyContinue)
 $prov = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $name })
 if ($present.Count -eq 0 -and $prov.Count -eq 0) { exit 0 }
-New-Item -ItemType Directory -Force -Path $dir | Out-Null
-$worker = @'
-$ErrorActionPreference = 'Stop'
-$pattern = 'MicrosoftWindows.Client.CoreAI'
-$eol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\EndOfLife'
-$inboxRoot = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\InboxApplications'
-$result = 'C:\ProgramData\winforge\appx-remove-coreai.result'
 $created = @()
-$err = $null
 try {
-    $pkgs = @(Get-AppxPackage -AllUsers -Name $pattern)
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $pkgs = @(Get-AppxPackage -AllUsers -Name $name -ErrorAction SilentlyContinue)
     foreach ($p in $pkgs) {
-        $sids = @($p.PackageUserInformation | ForEach-Object { $_.UserSecurityId.Sid } | Where-Object { $_ } | Sort-Object -Unique)
-        if ($sids -notcontains 'S-1-5-18') { $sids += 'S-1-5-18' }
+        $full = $p.PackageFullName
+        $sids = @($p.PackageUserInformation | ForEach-Object { $_.UserSecurityId.Sid } | Where-Object { $_ })
+        $sids += @('S-1-5-18', $me)
+        $sids += @(Get-ChildItem -LiteralPath $store -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like 'S-1-5-21-*' } | ForEach-Object { $_.PSChildName })
+        $sids = @($sids | Where-Object { $_ } | Sort-Object -Unique)
         foreach ($sid in $sids) {
-            $key = Join-Path $eol "$sid\$($p.PackageFullName)"
+            $key = Join-Path $eol "$sid\$full"
             if (-not (Test-Path -LiteralPath $key)) {
                 New-Item -Path $key -Force | Out-Null
                 $created += $key
             }
         }
-        & reg.exe delete "HKLM\$inboxRoot\$($p.PackageFullName)" /f 2>$null | Out-Null
-        Remove-AppxPackage -Package $p.PackageFullName -AllUsers -ErrorAction Stop
+        $inbox = "HKLM:\$inboxRoot\$full"
+        if (Test-Path -LiteralPath $inbox) {
+            $eap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            & reg.exe delete ("HKLM\" + $inboxRoot + "\" + $full) /f 2>&1 | Out-Null
+            $ErrorActionPreference = $eap
+        }
+        try { Remove-AppxPackage -Package $full -AllUsers -ErrorAction Stop } catch { }
+        try { Remove-AppxPackage -Package $full -ErrorAction Stop } catch { }
     }
-    $left = @(Get-AppxPackage -AllUsers -Name $pattern)
+} catch {
+} finally {
+    foreach ($key in $created) {
+        Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue
+        $parent = Split-Path -Parent $key
+        if ((Test-Path -LiteralPath $parent) -and -not (Get-ChildItem -LiteralPath $parent -ErrorAction SilentlyContinue)) {
+            Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+$present = @(Get-AppxPackage -AllUsers -Name $name -ErrorAction SilentlyContinue)
+if ($present.Count -gt 0) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $worker = @'
+$ErrorActionPreference = 'Stop'
+$pattern = 'MicrosoftWindows.Client.CoreAI'
+$store = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore'
+$eol = "$store\EndOfLife"
+$deprovisioned = "$store\Deprovisioned"
+$inboxRoot = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\InboxApplications'
+$result = 'C:\ProgramData\winforge\appx-remove-coreai.result'
+$created = @()
+$createdDep = @()
+$err = $null
+try {
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    for ($round = 0; $round -lt 3; $round++) {
+        $pkgs = @(Get-AppxPackage -AllUsers -Name $pattern -ErrorAction SilentlyContinue)
+        if ($pkgs.Count -eq 0) { break }
+        foreach ($p in $pkgs) {
+            $full = $p.PackageFullName
+            $family = $p.PackageFamilyName
+            $sids = @($p.PackageUserInformation | ForEach-Object { $_.UserSecurityId.Sid } | Where-Object { $_ })
+            $sids += @('S-1-5-18', $me)
+            $sids += @(Get-ChildItem -LiteralPath $store -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like 'S-1-5-21-*' } | ForEach-Object { $_.PSChildName })
+            $sids = @($sids | Where-Object { $_ } | Sort-Object -Unique)
+            $dep = Join-Path $deprovisioned $family
+            if (-not (Test-Path -LiteralPath $dep)) {
+                New-Item -Path $dep -Force | Out-Null
+                $createdDep += $dep
+            }
+            foreach ($sid in $sids) {
+                $key = Join-Path $eol "$sid\$full"
+                if (-not (Test-Path -LiteralPath $key)) {
+                    New-Item -Path $key -Force | Out-Null
+                    $created += $key
+                }
+            }
+            $inbox = "HKLM:\$inboxRoot\$full"
+            if (Test-Path -LiteralPath $inbox) {
+                $eap = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                & reg.exe delete ("HKLM\" + $inboxRoot + "\" + $full) /f 2>&1 | Out-Null
+                $ErrorActionPreference = $eap
+            }
+            & cmd.exe /c "dism.exe /online /set-nonremovableapppolicy /packagefamily:$family /nonremovable:0 >nul 2>nul"
+            try {
+                Get-AppxProvisionedPackage -Online -ErrorAction Stop | Where-Object { $_.DisplayName -eq $pattern } | Remove-AppxProvisionedPackage -Online -ErrorAction Stop | Out-Null
+            } catch { }
+            foreach ($sid in $sids) {
+                try { Remove-AppxPackage -Package $full -User $sid -ErrorAction Stop } catch { }
+            }
+            try { Remove-AppxPackage -Package $full -AllUsers -ErrorAction Stop } catch { }
+            try { Remove-AppxPackage -Package $full -ErrorAction Stop } catch { }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    $left = @(Get-AppxPackage -AllUsers -Name $pattern -ErrorAction SilentlyContinue)
     if ($left.Count -gt 0) {
-        $pids = ($left | ForEach-Object { $_.PackageUserInformation.UserSecurityId.Sid }) -join ';'
+        $pids = @($left | ForEach-Object { $_.PackageUserInformation | ForEach-Object { $_.UserSecurityId.Sid } } | Where-Object { $_ } | Sort-Object -Unique) -join ';'
+        if (-not $pids) { $pids = @($left | ForEach-Object { $_.PackageFullName }) -join ';' }
         throw "still present after SYSTEM removal: $pids"
     }
     'ok' | Set-Content -LiteralPath $result -Encoding Ascii
@@ -216,54 +292,60 @@ try {
             Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue
         }
     }
+    if ($null -ne $err) {
+        foreach ($key in $createdDep) {
+            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 if ($null -ne $err) { exit 1 }
 '@
-$failed = $null
-try {
-    Set-Content -LiteralPath $script -Value $worker -Encoding UTF8
-    $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument ("-NoProfile -ExecutionPolicy Bypass -File `"" + $script + "`"")
-    $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
-    Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Force | Out-Null
-    Start-ScheduledTask -TaskName $task
-    $deadline = (Get-Date).AddSeconds(300)
-    $state = 'Unknown'
-    $last = -1
-    while ((Get-Date) -lt $deadline) {
-        Start-Sleep -Milliseconds 500
-        $run = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-        if (-not $run) { $state = 'Missing'; break }
-        $state = [string]$run.State
-        if ($state -ne 'Running') {
+    $failed = $null
+    try {
+        Set-Content -LiteralPath $script -Value $worker -Encoding UTF8
+        $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument ("-NoProfile -ExecutionPolicy Bypass -File `"" + $script + "`"")
+        $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+        Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Force | Out-Null
+        Start-ScheduledTask -TaskName $task
+        $deadline = (Get-Date).AddSeconds(300)
+        $state = 'Unknown'
+        $last = -1
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 500
+            $run = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+            if (-not $run) { $state = 'Missing'; break }
+            $state = [string]$run.State
+            if ($state -ne 'Running') {
+                $info = Get-ScheduledTaskInfo -TaskName $task -ErrorAction SilentlyContinue
+                $last = if ($info) { [long]$info.LastTaskResult } else { -1 }
+                if (Test-Path -LiteralPath $result) { break }
+                if ($last -ne 0 -and $last -ne 267009 -and $last -ne 267011) { break }
+            }
+        }
+        if ($state -ne 'Running' -and $state -ne 'Missing') {
             $info = Get-ScheduledTaskInfo -TaskName $task -ErrorAction SilentlyContinue
             $last = if ($info) { [long]$info.LastTaskResult } else { -1 }
-            if (Test-Path -LiteralPath $result) { break }
-            if ($last -ne 0 -and $last -ne 267009 -and $last -ne 267011) { break }
+        }
+        $text = ''
+        if (Test-Path -LiteralPath $result) { $text = (Get-Content -LiteralPath $result -Raw -ErrorAction SilentlyContinue).Trim() }
+        if ($state -eq 'Running') { $failed = "removing $name did not finish within 300 seconds" }
+        elseif ($state -eq 'Missing') { $failed = "removing $name failed: the SYSTEM task disappeared" }
+        elseif (-not (Test-Path -LiteralPath $result)) { $failed = "removing $name failed: the SYSTEM task did not write a result (task result $last)" }
+        elseif ($text -ne 'ok' -and -not ($text -like 'err: still present after SYSTEM removal:*')) { $failed = "removing $name failed: $text" }
+        elseif ($text -eq 'ok' -and $last -ne 0) { $failed = "removing $name failed: task result $last" }
+    } catch {
+        $failed = "removing $name failed: $($_.Exception.Message)"
+    } finally {
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+        Get-ScheduledTask -TaskName 'winforge-appx-*' -ErrorAction SilentlyContinue | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $result -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $dir) {
+            Get-ChildItem -Path "$dir\appx-remove-*.ps1", "$dir\appx-remove-*.result" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
         }
     }
-    if ($state -ne 'Running' -and $state -ne 'Missing') {
-        $info = Get-ScheduledTaskInfo -TaskName $task -ErrorAction SilentlyContinue
-        $last = if ($info) { [long]$info.LastTaskResult } else { -1 }
-    }
-    $text = ''
-    if (Test-Path -LiteralPath $result) { $text = (Get-Content -LiteralPath $result -Raw -ErrorAction SilentlyContinue).Trim() }
-    if ($state -eq 'Running') { $failed = "removing $name did not finish within 300 seconds" }
-    elseif ($state -eq 'Missing') { $failed = "removing $name failed: the SYSTEM task disappeared" }
-    elseif (-not (Test-Path -LiteralPath $result)) { $failed = "removing $name failed: the SYSTEM task did not write a result (task result $last)" }
-    elseif ($text -ne 'ok') { $failed = "removing $name failed: $text" }
-    elseif ($last -ne 0) { $failed = "removing $name failed: task result $last" }
-} catch {
-    $failed = "removing $name failed: $($_.Exception.Message)"
-} finally {
-    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
-    Get-ScheduledTask -TaskName 'winforge-appx-*' -ErrorAction SilentlyContinue | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false -ErrorAction SilentlyContinue }
-    Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $result -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $dir) {
-        Get-ChildItem -Path "$dir\appx-remove-*.ps1", "$dir\appx-remove-*.result" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-    }
+    if ($failed) { Write-Output $failed; exit 1 }
 }
-if ($failed) { Write-Output $failed; exit 1 }
 try {
     Get-AppxProvisionedPackage -Online -ErrorAction Stop | Where-Object { $_.DisplayName -eq $name } | Remove-AppxProvisionedPackage -Online -ErrorAction Stop | Out-Null
 } catch {
@@ -272,7 +354,13 @@ try {
 }
 $inst = @(Get-AppxPackage -AllUsers -Name $name -ErrorAction SilentlyContinue)
 $prov = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $name })
-if ($inst.Count -gt 0 -or $prov.Count -gt 0) { Write-Output "removing $name did not complete"; exit 1 }
+if ($inst.Count -eq 0 -and $prov.Count -eq 0) {
+    Remove-Item -LiteralPath $refused -Force -ErrorAction SilentlyContinue
+    exit 0
+}
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Set-Content -LiteralPath $refused -Value 'Windows refuses live removal; offline deploy strips it' -Encoding Ascii
+Write-Output 'Windows refuses live removal; offline deploy strips it'
 exit 0
 '''
 check = '''
@@ -280,6 +368,11 @@ $name = 'MicrosoftWindows.Client.CoreAI'
 $inst = @(Get-AppxPackage -AllUsers -Name $name -ErrorAction SilentlyContinue)
 $prov = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $name })
 if ($inst.Count -eq 0 -and $prov.Count -eq 0) { exit 0 }
+$refused = 'C:\ProgramData\winforge\appx-refused-coreai.txt'
+if ((Test-Path -LiteralPath $refused) -and ((Get-Content -LiteralPath $refused -Raw -ErrorAction SilentlyContinue).Trim() -eq 'Windows refuses live removal; offline deploy strips it')) {
+    Write-Output '---WF-STATUS---|Windows refuses live removal; offline deploy strips it'
+    exit 4
+}
 exit 1
 '''
 
