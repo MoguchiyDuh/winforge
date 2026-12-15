@@ -1325,6 +1325,8 @@ type = "command"
 os = "11"
 apply = '''
 $ErrorActionPreference = 'Continue'
+$c = Get-WindowsCapability -Online -Name 'Browser.InternetExplorer~~~~0.0.11.0' -ErrorAction SilentlyContinue
+if ($null -ne $c -and $c.State -eq 'NotPresent') { exit 0 }
 try { Remove-WindowsCapability -Online -Name 'Browser.InternetExplorer~~~~0.0.11.0' -ErrorAction Stop | Out-Null } catch { Write-Host "cannot remove Internet Explorer: $($_.Exception.Message)"; exit 1 }
 exit 0
 '''
@@ -1332,6 +1334,7 @@ check = '''
 $c = Get-WindowsCapability -Online -Name 'Browser.InternetExplorer~~~~0.0.11.0' -ErrorAction SilentlyContinue
 if (-not $c) { exit 0 }
 if ($c.State -eq 'Installed') { exit 1 }
+if ($c.State -eq 'UninstallPending') { Write-Output '---WF-STATUS---|removal pending reboot'; exit 0 }
 exit 0
 '''
 

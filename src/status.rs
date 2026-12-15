@@ -149,10 +149,16 @@ fn valid(packs: &[Pack], target: Target) -> bool {
         .is_some_and(|pack| target.tweak < pack.tweak.len());
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CheckResult {
+    status: Status,
+    value: String,
+}
+
 enum SlotState {
     Pending,
     Running,
-    Ready(Option<i32>),
+    Ready(CheckResult),
 }
 
 struct CheckSlot {
@@ -204,20 +210,21 @@ fn build_check_plan(packs: &[Pack], targets: &[Target]) -> CheckPlan {
     return CheckPlan { slots };
 }
 
-fn slot_code(slot: &CheckSlot, run: &dyn Fn(&str) -> Option<i32>) -> Option<i32> {
+fn slot_code(slot: &CheckSlot, run: &dyn Fn(&str) -> (Status, String)) -> CheckResult {
     let mut state = lock(&slot.state);
     loop {
         match &*state {
             SlotState::Pending => {
                 *state = SlotState::Running;
                 drop(state);
-                let code = run(&slot.script);
+                let (status, value) = run(&slot.script);
+                let result = CheckResult { status, value };
                 let mut ready = lock(&slot.state);
-                *ready = SlotState::Ready(code);
+                *ready = SlotState::Ready(result.clone());
                 slot.ready.notify_all();
-                return code;
+                return result;
             }
-            SlotState::Ready(code) => return *code,
+            SlotState::Ready(result) => return result.clone(),
             SlotState::Running => {
                 state = slot
                     .ready
@@ -318,12 +325,16 @@ impl Evaluator for RealEvaluator {
                 Action::Command(act) => {
                     let (status, value) = match plan.lookup(&act.check) {
                         Some(slot) => {
-                            let code = slot_code(&slot, &|script| {
-                                sys::run_script_scan(script, sys::TIMEOUT_SCRIPT)
-                                    .ok()
-                                    .and_then(|out| out.status.code())
+                            let result = slot_code(&slot, &|script| {
+                                match sys::run_script_scan(script, sys::TIMEOUT_SCRIPT) {
+                                    Ok(out) => {
+                                        let text = sys::output_text(&out);
+                                        command::status_from_code(out.status.code(), &text)
+                                    }
+                                    Err(_) => command::status_for_code(None),
+                                }
                             });
-                            command::status_for_code(code)
+                            (result.status, result.value)
                         }
                         None => command::current(act),
                     };
@@ -941,14 +952,21 @@ mod tests {
                     assert_eq!(script, "a");
                     calls.fetch_add(1, Ordering::SeqCst);
                     thread::sleep(Duration::from_millis(20));
-                    Some(7)
+                    (Status::Applied, String::from("rc 7"))
                 };
                 barrier.wait();
                 slot_code(&slot, &run)
             }));
         }
         for handle in handles {
-            assert_eq!(handle.join().unwrap(), Some(7));
+            let result = handle.join().unwrap();
+            assert_eq!(
+                result,
+                CheckResult {
+                    status: Status::Applied,
+                    value: String::from("rc 7"),
+                }
+            );
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
@@ -963,18 +981,26 @@ mod tests {
         let calls = std::cell::Cell::new(0);
         let run = |_script: &str| {
             calls.set(calls.get() + 1);
-            Some(3)
+            (Status::Applied, String::from("rc 3"))
         };
-        assert_eq!(slot_code(&slot, &run), Some(3));
-        assert_eq!(slot_code(&slot, &run), Some(3));
+        let expected = CheckResult {
+            status: Status::Applied,
+            value: String::from("rc 3"),
+        };
+        assert_eq!(slot_code(&slot, &run), expected);
+        assert_eq!(slot_code(&slot, &run), expected);
         assert_eq!(calls.get(), 1);
         let missing = CheckSlot {
             script: String::from("b"),
             state: Mutex::new(SlotState::Pending),
             ready: Condvar::new(),
         };
-        assert_eq!(slot_code(&missing, &|_| None), None);
-        assert_eq!(slot_code(&missing, &|_| Some(9)), None);
+        let unknown = CheckResult {
+            status: Status::Unknown,
+            value: String::from("unknown"),
+        };
+        assert_eq!(slot_code(&missing, &|_| (Status::Unknown, String::from("unknown"))), unknown);
+        assert_eq!(slot_code(&missing, &|_| (Status::Applied, String::from("rc 9"))), unknown);
     }
 
     struct HostGate {
@@ -1036,15 +1062,16 @@ mod tests {
                     thread::sleep(Duration::from_millis(60));
                     active.fetch_sub(1, Ordering::SeqCst);
                     gate.release();
-                    Some(index as i32)
+                    (Status::Applied, format!("rc {index}"))
                 };
                 start.wait();
                 (index, slot_code(&slot, &run))
             }));
         }
         for handle in handles {
-            let (index, code) = handle.join().unwrap();
-            assert_eq!(code, Some(index as i32));
+            let (index, result) = handle.join().unwrap();
+            assert_eq!(result.status, Status::Applied);
+            assert_eq!(result.value, format!("rc {index}"));
         }
         assert_eq!(calls.load(Ordering::SeqCst), scripts.len());
         assert_eq!(peak.load(Ordering::SeqCst), HOSTS);
@@ -1070,17 +1097,17 @@ mod tests {
                 assert_eq!(script, "slow");
                 entered_tx.send(()).unwrap();
                 release_rx.recv().unwrap();
-                Some(1)
+                (Status::Applied, String::from("rc 1"))
             })
         });
         entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
         let fast = slot_code(&fast_slot, &|script| {
             assert_eq!(script, "fast");
-            Some(0)
+            (Status::Applied, String::from("rc 0"))
         });
-        assert_eq!(fast, Some(0));
+        assert_eq!(fast.value, "rc 0");
         release_tx.send(()).unwrap();
-        assert_eq!(handle.join().unwrap(), Some(1));
+        assert_eq!(handle.join().unwrap().value, "rc 1");
     }
 
     #[test]

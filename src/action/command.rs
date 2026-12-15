@@ -4,12 +4,15 @@ use super::{Outcome, Status};
 use crate::schema::CommandAction;
 use crate::sys;
 
+const STATUS_MARK: &str = "---WF-STATUS---|";
+
 pub fn current(act: &CommandAction) -> (Status, String) {
     let out = match sys::run_script_scan(&act.check, sys::TIMEOUT_SCRIPT) {
         Ok(out) => out,
         Err(_) => return status_for_code(None),
     };
-    return status_for_code(Some(out.status.code().unwrap_or(-1)));
+    let text = sys::output_text(&out);
+    return status_from_code(out.status.code(), &text);
 }
 
 pub fn status_for_code(code: Option<i32>) -> (Status, String) {
@@ -22,6 +25,19 @@ pub fn status_for_code(code: Option<i32>) -> (Status, String) {
         _ => Status::Unknown,
     };
     return (status, format!("rc {code}"));
+}
+
+pub fn status_from_code(code: Option<i32>, text: &str) -> (Status, String) {
+    let (status, value) = status_for_code(code);
+    for line in text.lines() {
+        if let Some(note) = line.trim().strip_prefix(STATUS_MARK) {
+            let note = note.trim();
+            if !note.is_empty() {
+                return (status, note.to_owned());
+            }
+        }
+    }
+    return (status, value);
 }
 
 const CMD_MARK: &str = "---WF-CMD---|";
@@ -371,6 +387,30 @@ mod tests {
             }
             other => panic!("unexpected outcome: {other:?}"),
         }
+    }
+
+    #[test]
+    fn status_marker_overrides_value_and_keeps_code_status() {
+        assert_eq!(
+            status_from_code(Some(0), "note\r\n---WF-STATUS---|removal pending reboot\r\n"),
+            (Status::Applied, String::from("removal pending reboot"))
+        );
+        assert_eq!(
+            status_from_code(Some(1), "---WF-STATUS---|not installed yet"),
+            (Status::Default, String::from("not installed yet"))
+        );
+        assert_eq!(
+            status_from_code(Some(0), "no marker\r\n"),
+            (Status::Applied, String::from("rc 0"))
+        );
+        assert_eq!(
+            status_from_code(Some(0), "---WF-STATUS---|\r\n"),
+            (Status::Applied, String::from("rc 0"))
+        );
+        assert_eq!(
+            status_from_code(None, "---WF-STATUS---|x"),
+            (Status::Unknown, String::from("x"))
+        );
     }
 
     #[test]
