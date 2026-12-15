@@ -278,90 +278,6 @@ fn is_switch(arg: &str) -> bool {
     return !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric());
 }
 
-const BATCH_CHECK_MARK: &str = "---WF-CHECK---|";
-
-fn ps_literal(text: &str) -> String {
-    return format!("'{}'", text.replace('\'', "''"));
-}
-
-pub fn scripts_batch_wrapper(paths: &[PathBuf]) -> String {
-    let mut script = String::from("$__wf_paths = @(");
-    for (index, path) in paths.iter().enumerate() {
-        if index > 0 {
-            script.push(',');
-        }
-        script.push_str(&ps_literal(&path.to_string_lossy()));
-    }
-    script.push_str(")\n");
-    script.push_str("for ($__wf_i = 0; $__wf_i -lt $__wf_paths.Count; $__wf_i++) {\n");
-    script.push_str("  $__wf_p = $__wf_paths[$__wf_i]\n");
-    script.push_str("  $global:LASTEXITCODE = 0\n");
-    script.push_str("  try { $__wf_out = & $__wf_p 2>&1 } catch { $global:LASTEXITCODE = 1 }\n");
-    script.push_str(&format!(
-        "  Write-Output (\"{BATCH_CHECK_MARK}\" + $__wf_i + \"|\" + $global:LASTEXITCODE)\n"
-    ));
-    script.push_str("}\n");
-    script.push_str("exit 0\n");
-    return script;
-}
-
-pub fn parse_script_marks(text: &str, count: usize) -> Vec<Option<i32>> {
-    let mut out = vec![None; count];
-    for line in text.lines() {
-        let Some(rest) = line.trim().strip_prefix(BATCH_CHECK_MARK) else {
-            continue;
-        };
-        let Some((index, code)) = rest.split_once('|') else {
-            continue;
-        };
-        let (Ok(index), Ok(code)) = (index.trim().parse::<usize>(), code.trim().parse::<i32>())
-        else {
-            continue;
-        };
-        if index < count {
-            out[index] = Some(code);
-        }
-    }
-    return out;
-}
-
-fn run_scripts_batch_on(
-    lane: Lane,
-    scripts: &[String],
-    timeout: Duration,
-) -> Result<Vec<Option<i32>>, String> {
-    if scripts.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut paths = Vec::with_capacity(scripts.len());
-    for script in scripts {
-        match write_temp("winforge-ps", "ps1", script.as_bytes()) {
-            Ok(path) => paths.push(path),
-            Err(err) => {
-                for path in &paths {
-                    let _ = fs::remove_file(path);
-                }
-                return Err(err);
-            }
-        }
-    }
-    let wrapper = scripts_batch_wrapper(&paths);
-    let result = run_script_on(lane, &wrapper, &[], timeout);
-    for path in &paths {
-        let _ = fs::remove_file(path);
-    }
-    let out = result?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    return Ok(parse_script_marks(&text, scripts.len()));
-}
-
-pub fn run_scripts_batch_scan(
-    scripts: &[String],
-    timeout: Duration,
-) -> Result<Vec<Option<i32>>, String> {
-    return run_scripts_batch_on(Lane::Scan, scripts, timeout);
-}
-
 const PS_MARKER: &str = "__WF_RC__";
 const PS_EOF: &str = "__WF_EOF__";
 const PS_BOOTSTRAP: &str = "while ($true) { $p = [Console]::In.ReadLine(); if ($null -eq $p) { break }; $global:LASTEXITCODE = 0; try { Invoke-Expression $p 2>&1 | ForEach-Object { \"$_\" } } catch { $_ | Out-String; $global:LASTEXITCODE = 1 }; \"__WF_RC__$($global:LASTEXITCODE)\" }";
@@ -1227,25 +1143,6 @@ mod tests {
         drop(borrow1);
         job_handle.join().unwrap();
         scan_handle.join().unwrap();
-    }
-
-    #[test]
-    fn batch_wrapper_and_mark_parsing() {
-        let paths = vec![
-            PathBuf::from(r"C:\Temp\a'b.ps1"),
-            PathBuf::from(r"C:\Temp\c.ps1"),
-        ];
-        let wrapper = scripts_batch_wrapper(&paths);
-        assert!(wrapper.contains("'C:\\Temp\\a''b.ps1'"), "{wrapper}");
-        assert!(wrapper.contains("& $__wf_p 2>&1"), "{wrapper}");
-        assert!(wrapper.contains("---WF-CHECK---|"), "{wrapper}");
-        let output = "noise\r\n---WF-CHECK---|0|0\r\n---WF-CHECK---|1|5\r\n";
-        assert_eq!(parse_script_marks(output, 2), vec![Some(0), Some(5)]);
-        assert_eq!(parse_script_marks("", 2), vec![None, None]);
-        assert_eq!(
-            parse_script_marks("---WF-CHECK---|9|1\n---WF-CHECK---|x|1", 2),
-            vec![None, None]
-        );
     }
 
     #[test]

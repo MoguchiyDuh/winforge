@@ -149,41 +149,36 @@ fn valid(packs: &[Pack], target: Target) -> bool {
         .is_some_and(|pack| target.tweak < pack.tweak.len());
 }
 
-const CHECK_BATCH: usize = 8;
-
-enum ChunkState {
+enum SlotState {
     Pending,
     Running,
-    Ready(Vec<Option<i32>>),
+    Ready(Option<i32>),
 }
 
-struct CheckChunk {
-    scripts: Vec<String>,
-    state: Mutex<ChunkState>,
+struct CheckSlot {
+    script: String,
+    state: Mutex<SlotState>,
     ready: Condvar,
 }
 
 struct CheckPlan {
-    chunks: Vec<Arc<CheckChunk>>,
-    index: HashMap<String, (usize, usize)>,
+    slots: HashMap<String, Arc<CheckSlot>>,
 }
 
 impl CheckPlan {
     fn empty() -> CheckPlan {
         return CheckPlan {
-            chunks: Vec::new(),
-            index: HashMap::new(),
+            slots: HashMap::new(),
         };
     }
 
-    fn lookup(&self, script: &str) -> Option<(usize, usize)> {
-        return self.index.get(script).copied();
+    fn lookup(&self, script: &str) -> Option<Arc<CheckSlot>> {
+        return self.slots.get(script).cloned();
     }
 }
 
 fn build_check_plan(packs: &[Pack], targets: &[Target]) -> CheckPlan {
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut scripts: Vec<String> = Vec::new();
+    let mut slots: HashMap<String, Arc<CheckSlot>> = HashMap::new();
     for target in targets {
         let Some(tweak) = packs
             .get(target.pack)
@@ -193,52 +188,43 @@ fn build_check_plan(packs: &[Pack], targets: &[Target]) -> CheckPlan {
         };
         for action in &tweak.action {
             if let Action::Command(act) = action
-                && seen.insert(act.check.clone())
+                && !slots.contains_key(&act.check)
             {
-                scripts.push(act.check.clone());
+                slots.insert(
+                    act.check.clone(),
+                    Arc::new(CheckSlot {
+                        script: act.check.clone(),
+                        state: Mutex::new(SlotState::Pending),
+                        ready: Condvar::new(),
+                    }),
+                );
             }
         }
     }
-    let mut chunks: Vec<Arc<CheckChunk>> = Vec::new();
-    let mut index = HashMap::new();
-    for chunk_scripts in scripts.chunks(CHECK_BATCH) {
-        let chunk_index = chunks.len();
-        for (position, script) in chunk_scripts.iter().enumerate() {
-            index.insert(script.clone(), (chunk_index, position));
-        }
-        chunks.push(Arc::new(CheckChunk {
-            scripts: chunk_scripts.to_vec(),
-            state: Mutex::new(ChunkState::Pending),
-            ready: Condvar::new(),
-        }));
-    }
-    return CheckPlan { chunks, index };
+    return CheckPlan { slots };
 }
 
-fn chunk_code(
-    chunk: &CheckChunk,
-    position: usize,
-    run: &dyn Fn(&[String]) -> Vec<Option<i32>>,
-) -> Option<i32> {
-    let mut state = lock(&chunk.state);
+fn slot_code(slot: &CheckSlot, run: &dyn Fn(&str) -> Option<i32>) -> Option<i32> {
+    let mut state = lock(&slot.state);
     loop {
-        if matches!(&*state, ChunkState::Pending) {
-            *state = ChunkState::Running;
-            drop(state);
-            let results = run(&chunk.scripts);
-            let mut ready = lock(&chunk.state);
-            *ready = ChunkState::Ready(results);
-            chunk.ready.notify_all();
-            state = ready;
-            continue;
+        match &*state {
+            SlotState::Pending => {
+                *state = SlotState::Running;
+                drop(state);
+                let code = run(&slot.script);
+                let mut ready = lock(&slot.state);
+                *ready = SlotState::Ready(code);
+                slot.ready.notify_all();
+                return code;
+            }
+            SlotState::Ready(code) => return *code,
+            SlotState::Running => {
+                state = slot
+                    .ready
+                    .wait(state)
+                    .unwrap_or_else(|err| err.into_inner());
+            }
         }
-        if let ChunkState::Ready(results) = &*state {
-            return results.get(position).copied().flatten();
-        }
-        state = chunk
-            .ready
-            .wait(state)
-            .unwrap_or_else(|err| err.into_inner());
     }
 }
 
@@ -331,11 +317,11 @@ impl Evaluator for RealEvaluator {
                 }
                 Action::Command(act) => {
                     let (status, value) = match plan.lookup(&act.check) {
-                        Some((chunk_index, position)) => {
-                            let chunk = Arc::clone(&plan.chunks[chunk_index]);
-                            let code = chunk_code(&chunk, position, &|scripts| {
-                                sys::run_scripts_batch_scan(scripts, sys::TIMEOUT_SCRIPT)
-                                    .unwrap_or_else(|_| vec![None; scripts.len()])
+                        Some(slot) => {
+                            let code = slot_code(&slot, &|script| {
+                                sys::run_script_scan(script, sys::TIMEOUT_SCRIPT)
+                                    .ok()
+                                    .and_then(|out| out.status.code())
                             });
                             command::status_for_code(code)
                         }
@@ -911,74 +897,190 @@ mod tests {
     }
 
     #[test]
-    fn check_plan_dedupes_scripts_and_chunks_them() {
+    fn check_plan_dedupes_scripts() {
         let packs = vec![command_pack(vec![
-            vec!["s0", "s1", "s0", "s2", "s3", "s4", "s5", "s6", "s7"],
-            vec!["s1", "s8", "s9"],
+            vec!["s0", "s1", "s0", "s2"],
+            vec!["s1", "s3"],
         ])];
         let plan = build_check_plan(&packs, &[target(0, 0), target(0, 1)]);
-        assert_eq!(plan.index.len(), 10);
-        assert_eq!(plan.chunks.len(), 2);
-        assert_eq!(plan.chunks[0].scripts.len(), CHECK_BATCH);
-        assert_eq!(plan.chunks[1].scripts.len(), 10 - CHECK_BATCH);
-        assert_eq!(plan.lookup("s0"), Some((0, 0)));
-        assert_eq!(plan.lookup("s1"), Some((0, 1)));
-        assert_eq!(plan.lookup("s8"), Some((1, 0)));
-        assert_eq!(plan.lookup("missing"), None);
+        assert_eq!(plan.slots.len(), 4);
+        assert!(plan.lookup("s0").is_some());
+        assert!(plan.lookup("s1").is_some());
+        assert!(plan.lookup("s2").is_some());
+        assert!(plan.lookup("s3").is_some());
+        assert!(plan.lookup("missing").is_none());
     }
 
     #[test]
     fn check_plan_only_uses_selected_targets() {
         let packs = vec![command_pack(vec![vec!["a"], vec!["b"]])];
         let plan = build_check_plan(&packs, &[target(0, 1)]);
-        assert_eq!(plan.index.len(), 1);
-        assert_eq!(plan.lookup("b"), Some((0, 0)));
-        assert_eq!(plan.lookup("a"), None);
+        assert_eq!(plan.slots.len(), 1);
+        assert!(plan.lookup("b").is_some());
+        assert!(plan.lookup("a").is_none());
     }
 
     #[test]
-    fn chunk_code_runs_a_shared_batch_once() {
+    fn slot_code_runs_a_shared_script_once() {
         use std::sync::Barrier;
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let chunk = Arc::new(CheckChunk {
-            scripts: vec![String::from("a")],
-            state: Mutex::new(ChunkState::Pending),
+        let slot = Arc::new(CheckSlot {
+            script: String::from("a"),
+            state: Mutex::new(SlotState::Pending),
             ready: Condvar::new(),
         });
         let calls = Arc::new(AtomicUsize::new(0));
         let barrier = Arc::new(Barrier::new(2));
         let mut handles = Vec::new();
         for _ in 0..2 {
-            let chunk = Arc::clone(&chunk);
+            let slot = Arc::clone(&slot);
             let calls = Arc::clone(&calls);
             let barrier = Arc::clone(&barrier);
             handles.push(thread::spawn(move || {
-                let run = |scripts: &[String]| {
+                let run = |script: &str| {
+                    assert_eq!(script, "a");
                     calls.fetch_add(1, Ordering::SeqCst);
                     thread::sleep(Duration::from_millis(20));
-                    vec![Some(7 + scripts.len() as i32)]
+                    Some(7)
                 };
                 barrier.wait();
-                chunk_code(&chunk, 0, &run)
+                slot_code(&slot, &run)
             }));
         }
         for handle in handles {
-            assert_eq!(handle.join().unwrap(), Some(8));
+            assert_eq!(handle.join().unwrap(), Some(7));
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
-    fn chunk_code_maps_missing_results_to_none() {
-        let chunk = CheckChunk {
-            scripts: vec![String::from("a"), String::from("b")],
-            state: Mutex::new(ChunkState::Pending),
+    fn slot_code_caches_the_runner_result() {
+        let slot = CheckSlot {
+            script: String::from("a"),
+            state: Mutex::new(SlotState::Pending),
             ready: Condvar::new(),
         };
-        let run = |_scripts: &[String]| vec![None, Some(3)];
-        assert_eq!(chunk_code(&chunk, 0, &run), None);
-        assert_eq!(chunk_code(&chunk, 1, &run), Some(3));
-        assert_eq!(chunk_code(&chunk, 5, &run), None);
+        let calls = std::cell::Cell::new(0);
+        let run = |_script: &str| {
+            calls.set(calls.get() + 1);
+            Some(3)
+        };
+        assert_eq!(slot_code(&slot, &run), Some(3));
+        assert_eq!(slot_code(&slot, &run), Some(3));
+        assert_eq!(calls.get(), 1);
+        let missing = CheckSlot {
+            script: String::from("b"),
+            state: Mutex::new(SlotState::Pending),
+            ready: Condvar::new(),
+        };
+        assert_eq!(slot_code(&missing, &|_| None), None);
+        assert_eq!(slot_code(&missing, &|_| Some(9)), None);
+    }
+
+    struct HostGate {
+        free: Mutex<usize>,
+        released: Condvar,
+    }
+
+    impl HostGate {
+        fn acquire(&self) {
+            let mut free = lock(&self.free);
+            while *free == 0 {
+                free = self
+                    .released
+                    .wait(free)
+                    .unwrap_or_else(|err| err.into_inner());
+            }
+            *free -= 1;
+        }
+
+        fn release(&self) {
+            *lock(&self.free) += 1;
+            self.released.notify_one();
+        }
+    }
+
+    #[test]
+    fn independent_slots_use_the_parallel_host_bound() {
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const HOSTS: usize = 4;
+        let scripts = vec!["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7"];
+        let packs = vec![command_pack(vec![scripts.clone()])];
+        let plan = Arc::new(build_check_plan(&packs, &[target(0, 0)]));
+        let gate = Arc::new(HostGate {
+            free: Mutex::new(HOSTS),
+            released: Condvar::new(),
+        });
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let start = Arc::new(Barrier::new(scripts.len()));
+        let mut handles = Vec::new();
+        for (index, script) in scripts.iter().enumerate() {
+            let plan = Arc::clone(&plan);
+            let gate = Arc::clone(&gate);
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            let calls = Arc::clone(&calls);
+            let start = Arc::clone(&start);
+            let script = (*script).to_owned();
+            handles.push(thread::spawn(move || {
+                let slot = plan.lookup(&script).unwrap();
+                let run = |seen: &str| {
+                    assert_eq!(seen, script.as_str());
+                    gate.acquire();
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    thread::sleep(Duration::from_millis(60));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    gate.release();
+                    Some(index as i32)
+                };
+                start.wait();
+                (index, slot_code(&slot, &run))
+            }));
+        }
+        for handle in handles {
+            let (index, code) = handle.join().unwrap();
+            assert_eq!(code, Some(index as i32));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), scripts.len());
+        assert_eq!(peak.load(Ordering::SeqCst), HOSTS);
+    }
+
+    #[test]
+    fn slow_slot_does_not_block_other_slots() {
+        let slow_slot = Arc::new(CheckSlot {
+            script: String::from("slow"),
+            state: Mutex::new(SlotState::Pending),
+            ready: Condvar::new(),
+        });
+        let fast_slot = CheckSlot {
+            script: String::from("fast"),
+            state: Mutex::new(SlotState::Pending),
+            ready: Condvar::new(),
+        };
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let slow = Arc::clone(&slow_slot);
+        let handle = thread::spawn(move || {
+            slot_code(&slow, &|script| {
+                assert_eq!(script, "slow");
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                Some(1)
+            })
+        });
+        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let fast = slot_code(&fast_slot, &|script| {
+            assert_eq!(script, "fast");
+            Some(0)
+        });
+        assert_eq!(fast, Some(0));
+        release_tx.send(()).unwrap();
+        assert_eq!(handle.join().unwrap(), Some(1));
     }
 
     #[test]
