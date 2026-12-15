@@ -163,16 +163,19 @@ type = "command"
 apply = '''
 $ErrorActionPreference = 'Stop'
 $name = 'MicrosoftWindows.Client.CoreAI'
-$present = @(Get-AppxPackage -AllUsers -Name $name -ErrorAction SilentlyContinue)
-$prov = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $name })
-if ($present.Count -eq 0 -and $prov.Count -eq 0) { exit 0 }
 $dir = 'C:\ProgramData\winforge'
-New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $tag = 'coreai'
 $script = "$dir\appx-remove-$tag.ps1"
 $result = "$dir\appx-remove-$tag.result"
 $task = "winforge-appx-$tag"
-Remove-Item -LiteralPath $result -Force -ErrorAction SilentlyContinue
+Get-ScheduledTask -TaskName 'winforge-appx-*' -ErrorAction SilentlyContinue | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false -ErrorAction SilentlyContinue }
+if (Test-Path -LiteralPath $dir) {
+    Get-ChildItem -Path "$dir\appx-remove-*.ps1", "$dir\appx-remove-*.result" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+}
+$present = @(Get-AppxPackage -AllUsers -Name $name -ErrorAction SilentlyContinue)
+$prov = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $name })
+if ($present.Count -eq 0 -and $prov.Count -eq 0) { exit 0 }
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $worker = @'
 $ErrorActionPreference = 'Stop'
 $pattern = 'MicrosoftWindows.Client.CoreAI'
@@ -216,21 +219,51 @@ try {
 }
 if ($null -ne $err) { exit 1 }
 '@
-Set-Content -LiteralPath $script -Value $worker -Encoding UTF8
-& schtasks.exe /create /tn $task /tr 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\winforge\appx-remove-coreai.ps1' /sc once /st 00:00 /ru SYSTEM /rl HIGHEST /f 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue; Write-Output 'could not create the SYSTEM removal task'; exit 1 }
-& schtasks.exe /run /tn $task 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { & schtasks.exe /delete /tn $task /f 2>&1 | Out-Null; Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue; Write-Output 'could not start the SYSTEM removal task'; exit 1 }
-$deadline = (Get-Date).AddSeconds(120)
-while (-not (Test-Path -LiteralPath $result) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
-$done = Test-Path -LiteralPath $result
-$text = ''
-if ($done) { $text = (Get-Content -LiteralPath $result -Raw -ErrorAction SilentlyContinue).Trim() }
-& schtasks.exe /delete /tn $task /f 2>&1 | Out-Null
-Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $result -Force -ErrorAction SilentlyContinue
-if (-not $done) { Write-Output "removing $name did not finish"; exit 1 }
-if ($text -ne 'ok') { Write-Output "removing $name failed: $text"; exit 1 }
+$failed = $null
+try {
+    Set-Content -LiteralPath $script -Value $worker -Encoding UTF8
+    $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument ("-NoProfile -ExecutionPolicy Bypass -File `"" + $script + "`"")
+    $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Force | Out-Null
+    Start-ScheduledTask -TaskName $task
+    $deadline = (Get-Date).AddSeconds(300)
+    $state = 'Unknown'
+    $last = -1
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        $run = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+        if (-not $run) { $state = 'Missing'; break }
+        $state = [string]$run.State
+        if ($state -ne 'Running') {
+            $info = Get-ScheduledTaskInfo -TaskName $task -ErrorAction SilentlyContinue
+            $last = if ($info) { [long]$info.LastTaskResult } else { -1 }
+            if (Test-Path -LiteralPath $result) { break }
+            if ($last -ne 0 -and $last -ne 267009 -and $last -ne 267011) { break }
+        }
+    }
+    if ($state -ne 'Running' -and $state -ne 'Missing') {
+        $info = Get-ScheduledTaskInfo -TaskName $task -ErrorAction SilentlyContinue
+        $last = if ($info) { [long]$info.LastTaskResult } else { -1 }
+    }
+    $text = ''
+    if (Test-Path -LiteralPath $result) { $text = (Get-Content -LiteralPath $result -Raw -ErrorAction SilentlyContinue).Trim() }
+    if ($state -eq 'Running') { $failed = "removing $name did not finish within 300 seconds" }
+    elseif ($state -eq 'Missing') { $failed = "removing $name failed: the SYSTEM task disappeared" }
+    elseif (-not (Test-Path -LiteralPath $result)) { $failed = "removing $name failed: the SYSTEM task did not write a result (task result $last)" }
+    elseif ($text -ne 'ok') { $failed = "removing $name failed: $text" }
+    elseif ($last -ne 0) { $failed = "removing $name failed: task result $last" }
+} catch {
+    $failed = "removing $name failed: $($_.Exception.Message)"
+} finally {
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+    Get-ScheduledTask -TaskName 'winforge-appx-*' -ErrorAction SilentlyContinue | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -Confirm:$false -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $result -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $dir) {
+        Get-ChildItem -Path "$dir\appx-remove-*.ps1", "$dir\appx-remove-*.result" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+}
+if ($failed) { Write-Output $failed; exit 1 }
 try {
     Get-AppxProvisionedPackage -Online -ErrorAction Stop | Where-Object { $_.DisplayName -eq $name } | Remove-AppxProvisionedPackage -Online -ErrorAction Stop | Out-Null
 } catch {
