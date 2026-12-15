@@ -7,6 +7,7 @@ desc = "File Explorer opens at This PC instead of Home or Quick access, so drive
 needs = "explorer"
 group = "File Explorer"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -23,6 +24,7 @@ desc = "Known file types show their extension, such as .exe, .pdf or .txt, in ev
 needs = "explorer"
 group = "File Explorer"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -39,6 +41,7 @@ desc = "File Explorer stops tracking recently and frequently used files, so Home
 needs = "explorer"
 group = "File Explorer"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -79,6 +82,7 @@ desc = "New folder views stop grouping files by date, type or size, so each fold
 needs = "explorer"
 group = "File Explorer"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -167,6 +171,7 @@ desc = "Home is removed from the File Explorer navigation pane, so recent files 
 needs = "explorer"
 group = "File Explorer"
 preset = "std"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -192,6 +197,7 @@ desc = "Gallery is removed from the File Explorer navigation pane, so the pane k
 needs = "explorer"
 group = "File Explorer"
 preset = "std"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -217,6 +223,7 @@ desc = "Removes the 3D Objects folder from This PC on Windows 10. Apps that save
 needs = "explorer"
 group = "File Explorer"
 preset = "std"
+stage = "firstboot"
 os = "10"
 
 [[tweak.action]]
@@ -248,6 +255,7 @@ desc = "Stops File Explorer from guessing a folder's type from its contents, so 
 needs = "explorer"
 group = "File Explorer"
 preset = "std"
+stage = "user"
 oneway = true
 
 [[tweak.action]]
@@ -273,6 +281,7 @@ name = "Disk Cleanup: thumbnail cache kept"
 desc = "Disk Cleanup stops clearing the thumbnail cache, so picture and folder previews survive a cleanup. The cache is no longer cleaned there and can grow on its own."
 group = "File Explorer"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -317,6 +326,7 @@ desc = "Right-click menus open the full classic menu directly instead of the sho
 needs = "explorer"
 group = "Context menu"
 preset = "std"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -348,6 +358,38 @@ if ($on -eq 0) { exit 1 }
 exit 2
 '''
 
+[[tweak.offline]]
+type = "registry"
+path = 'HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32'
+name = ""
+regtype = "sz"
+apply = ''
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}'
+name = "WinforgeClassicMenu"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKCU\Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}\InprocServer32'
+name = ""
+regtype = "sz"
+apply = ''
+reset = { delete = true }
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKCU\Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}'
+name = "WinforgeClassicMenu"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
 [[tweak]]
 id = "context-menu-blocked"
 name = "Context menu: block shell extension handlers"
@@ -355,6 +397,7 @@ desc = "Removes Give access to, Send to, Restore previous versions, Scan with Mi
 needs = "explorer"
 group = "Context menu"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -451,6 +494,7 @@ desc = "The New submenu keeps only Folder, Text Document and Shortcut. Bitmap, R
 needs = "explorer"
 group = "Context menu"
 preset = "std"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -529,6 +573,7 @@ name = "Context menu: Send to without fax and mail"
 desc = "Fax and Mail recipient disappear from the Send to menu. Sending a file by email straight from the right-click menu stops working; the other Send to targets are unchanged."
 group = "Context menu"
 preset = "std"
+stage = "user"
 
 [[tweak.action]]
 type = "command"
@@ -562,6 +607,7 @@ desc = "Removes the Git GUI, Git Bash and ShareX entries from folder right-click
 needs = "explorer"
 group = "Context menu"
 preset = "manual"
+stage = "user"
 oneway = true
 
 [[tweak.action]]
@@ -600,6 +646,7 @@ desc = "Removes the Meet Now and Cortana buttons from the Windows 10 taskbar, le
 needs = "explorer"
 group = "Taskbar"
 preset = "std"
+stage = "offline"
 os = "10"
 
 [[tweak.action]]
@@ -625,6 +672,7 @@ desc = "Removes the Task View button and, on Windows 10, the People and Ink work
 needs = "explorer"
 group = "Taskbar"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -659,6 +707,7 @@ desc = "Removes the Chat button from the Windows 11 taskbar. Only builds that st
 needs = "explorer"
 group = "Taskbar"
 preset = "std"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -676,6 +725,7 @@ desc = "Shrinks taskbar search to a single magnifier icon so app buttons get the
 needs = "explorer"
 group = "Taskbar"
 preset = "std"
+stage = "offline"
 conflicts = ["taskbar-search-box"]
 
 [[tweak.action]]
@@ -703,6 +753,7 @@ desc = "Adds End task to the right-click menu of a taskbar button, so a frozen p
 needs = "explorer"
 group = "Taskbar"
 preset = "std"
+stage = "offline"
 os = "11"
 build = "22631"
 
@@ -721,6 +772,7 @@ desc = "The Recommended section below the pinned tiles disappears from Start, al
 needs = "explorer"
 group = "Start menu"
 preset = "std"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -746,6 +798,7 @@ desc = "Hides the Recently added list in the Start menu, so apps you just instal
 needs = "explorer"
 group = "Start menu"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -762,6 +815,7 @@ desc = "The notification area stops collapsing, so every tray icon stays visible
 needs = "explorer"
 group = "Notifications & nags"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -777,6 +831,7 @@ name = "Notifications: Windows Backup reminder off"
 desc = "Stops the Windows Backup notification that keeps asking you to set up backup or OneDrive. It only silences that reminder; backups you set up yourself are unaffected. Windows 11 only."
 group = "Notifications & nags"
 preset = "std"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -793,6 +848,7 @@ name = "Windows Update: upgrade and restart notices off"
 desc = "Hides the upgrade-available notice, the old Windows 10 upgrade app link and the restart reminders in Windows Update. With restart reminders gone, update restarts happen with less warning."
 group = "Notifications & nags"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -824,6 +880,7 @@ name = "Lock screen: app notifications hidden"
 desc = "App notifications no longer appear on the lock screen; they are still delivered and wait for you after sign-in. The per-app lock screen option in Settings turns grey while this is on."
 group = "Notifications & nags"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -840,6 +897,7 @@ desc = "Pressing Shift five times no longer opens the Sticky Keys prompt. Sticky
 needs = "logoff"
 group = "Popups & hotkeys"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -856,6 +914,7 @@ desc = "Holding the right Shift key for eight seconds no longer turns on Filter 
 needs = "logoff"
 group = "Popups & hotkeys"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -872,6 +931,7 @@ desc = "Holding Num Lock for five seconds no longer turns on Toggle Keys, so the
 needs = "logoff"
 group = "Popups & hotkeys"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -887,6 +947,7 @@ name = "AutoPlay: no prompt on media insert"
 desc = "Inserting a disc, USB drive or memory card no longer opens the AutoPlay prompt or starts a program for its contents. The drive still appears in File Explorer and opens when you double-click it."
 group = "Popups & hotkeys"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -902,6 +963,7 @@ name = "AutoPlay: autorun.inf ignored on all drives"
 desc = "Windows ignores autorun.inf on every type of drive, so a USB stick, disc or network drive cannot start a program or open the AutoPlay prompt by itself. You can still open files from the drive yourself."
 group = "Popups & hotkeys"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -918,6 +980,7 @@ desc = "Shaking a window with the mouse no longer minimizes all the other open w
 needs = "explorer"
 group = "Windows & Alt+Tab"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -934,6 +997,7 @@ desc = "After a window snaps to a screen edge, Windows no longer offers the rema
 needs = "explorer"
 group = "Windows & Alt+Tab"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -966,6 +1030,7 @@ desc = "Alt+Tab shows windows only and stops listing browser tabs and recent doc
 needs = "explorer"
 group = "Windows & Alt+Tab"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -982,6 +1047,7 @@ desc = "The welcome animation shown on the first sign-in after a feature update 
 needs = "logoff"
 group = "Sign-in & startup"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -998,6 +1064,7 @@ desc = "Stops Windows reopening the apps you had open before an update restart. 
 needs = "logoff"
 group = "Sign-in & startup"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -1014,6 +1081,7 @@ desc = "Removes the artificial pause Explorer adds before it starts your startup
 needs = "logoff"
 group = "Sign-in & startup"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -1030,6 +1098,7 @@ desc = "Blue-screen crashes show the four technical parameter values under the s
 needs = "reboot"
 group = "Crash info"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"

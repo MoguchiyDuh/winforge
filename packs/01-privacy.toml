@@ -7,6 +7,7 @@ group = "Diagnostic data"
 desc = "Turns off the advertising ID, diagnostic-data-driven tips and offers, online speech recognition, inking and typing personalisation, Start app-launch tracking and feedback prompts, and opts PowerShell and .NET tools out of telemetry. Suggestions and dictation stop improving from your usage."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -136,6 +137,7 @@ name = "Telemetry: diagnostic data level and upload policy"
 group = "Diagnostic data"
 desc = "Caps Windows diagnostic data at the lowest level the edition allows, blocks the telemetry service from using an authenticated proxy to upload, and turns off feedback requests. On Home and Pro the lowest level still sends Required data; only Enterprise and IoT editions send none."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -167,6 +169,7 @@ name = "Telemetry: Customer Experience Improvement Program off"
 group = "Diagnostic data"
 desc = "Opts the PC out of the Customer Experience Improvement Program, so Windows stops sending usage statistics and periodic software inventory to Microsoft. Nothing visible changes."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -190,6 +193,7 @@ name = "Telemetry: diagnostic settings UI locked and change notifications off"
 group = "Diagnostic data"
 desc = "Greys out the diagnostic-data choice in Settings so neither you nor an app can raise the level, and stops the notification Windows shows when the diagnostic setting changes. Changing the level afterwards means undoing this tweak first."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -213,6 +217,7 @@ name = "Telemetry: optional diagnostic logs and crash dumps limited"
 group = "Diagnostic data"
 desc = "Stops Windows attaching extra diagnostic log files and crash dumps to the optional diagnostic data it sends. Microsoft receives less detail about problems; the diagnostic level itself is unchanged."
 preset = "min"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -237,6 +242,7 @@ name = "Telemetry: OneSettings configuration downloads off"
 group = "Diagnostic data"
 desc = "Stops Windows periodically downloading Microsoft's OneSettings configuration files, which switch features and experiments on and off remotely. Feature rollouts driven by those settings may not arrive."
 preset = "min"
+stage = "offline"
 os = "11"
 
 [[tweak.action]]
@@ -253,6 +259,7 @@ name = "Privacy: first-sign-in privacy screens skipped"
 group = "Diagnostic data"
 desc = "Skips the privacy-settings screens Windows shows a new user at first sign-in. Only affects accounts created afterwards; existing accounts keep the privacy choices they already made."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -277,6 +284,7 @@ group = "Error reporting"
 desc = "Turns off Windows Error Reporting, so crashes are not logged, queued or sent to Microsoft and the check-for-a-solution dialog stops appearing. Crash details are no longer available for support or for fixing your own apps."
 needs = "reboot"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -352,6 +360,7 @@ name = "Error reporting: MRT infection reporting off"
 group = "Error reporting"
 desc = "Stops the monthly Malicious Software Removal Tool from reporting what it found to Microsoft. The tool itself still scans for and removes malware."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -367,6 +376,7 @@ name = "App compatibility: usage and inventory reporting off"
 group = "App compatibility"
 desc = "Stops Windows collecting application usage and installed-software inventory data for compatibility statistics. The compatibility engine itself keeps working; only the reporting stops."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -391,6 +401,7 @@ group = "App compatibility"
 desc = "Turns off the application compatibility engine, the Program Compatibility Assistant, compatibility troubleshooting and the Compatibility tab in file properties. Many older installers and some antivirus installers stop working, and Windows no longer offers compatibility fixes."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -431,6 +442,7 @@ group = "Activity & location"
 desc = "Turns off the Windows activity timeline: apps no longer publish what you open and your activity history is not uploaded to your Microsoft account. Windows 11 has no timeline, so nothing changes there."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -463,6 +475,7 @@ group = "Activity & location"
 desc = "Turns off the location service and denies location access to apps, scripts and sensors for this PC and your account. Maps, weather, Find My Device and automatic time zone stop working or become inaccurate."
 needs = "reboot"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -552,6 +565,7 @@ name = "Location: Find My Device registration off"
 group = "Activity & location"
 desc = "Stops Windows registering this PC with your Microsoft account for Find My Device, so the device can no longer be located or locked from the account website. Other location uses are unaffected."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -568,6 +582,7 @@ group = "Ads & suggestions"
 desc = "Stops Windows suggesting and auto-installing promoted Store apps and showing Microsoft account tips, third-party suggestions and Spotlight panels in Settings and Action Center. Documented for Enterprise, Education and IoT editions only, so on Home and Pro it may do little."
 needs = "reboot"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -632,6 +647,7 @@ group = "Ads & suggestions"
 desc = "Turns off Start menu and lock screen suggestions, the rotating Spotlight lock screen, the finish-setting-up tips and automatic installs of promoted Store apps for this account. The lock screen falls back to a single picture you choose."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -760,6 +776,7 @@ group = "Ads & suggestions"
 desc = "Turns off Windows Spotlight suggestions and promotional content for this account, including the Spotlight panes in Settings and on the lock screen. Spotlight pictures already downloaded stay until the lock screen background is changed."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -776,6 +793,7 @@ group = "Ads & suggestions"
 desc = "Turns off search highlights, the daily picture and trending suggestions in the Start menu search box, and stops search from using your location. Local search results are unchanged."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -800,6 +818,7 @@ group = "Ads & suggestions"
 desc = "Stops the File Explorer search box from showing your recent searches and suggestions. Web results in the Start menu search box are controlled separately."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -816,6 +835,7 @@ group = "Ads & suggestions"
 desc = "Stops the Microsoft account, sync and backup reminders that Windows shows on the Start menu user tile. The account itself and its sync settings are unchanged."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -832,6 +852,7 @@ group = "Search & typing"
 desc = "Stops the Start menu search box from sending your queries to Bing for web answers, and on Windows 10 withdraws the Cortana consent flag. Files, apps and settings still search locally."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -865,6 +886,7 @@ group = "Search & typing"
 desc = "Blocks Cortana and cloud search by policy, including the above-lock-screen prompt on Windows 10, so search cannot query OneDrive, SharePoint or Microsoft's servers. Windows 11 has no Cortana app, so only cloud search is affected there."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -899,6 +921,7 @@ group = "Search & typing"
 desc = "Turns off online speech recognition and stops Windows learning your typing and handwriting patterns from implicit collection. Dictation and voice typing stop working, and text suggestions stop improving."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -931,6 +954,7 @@ group = "Cross-device"
 desc = "Stops the clipboard from syncing between this PC and other devices signed in to the same Microsoft account. Clipboard history and Win+V keep working on this PC."
 needs = "logoff"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -947,6 +971,7 @@ group = "Cross-device"
 desc = "Blocks linking a phone to this PC, so Settings can no longer add a phone and Continue-on-PC features stop working. The Phone Link app stays installed."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -963,6 +988,7 @@ group = "Background telemetry"
 desc = "Disables the Windows telemetry service and stops the diagnostic trace sessions Windows starts at boot, so telemetry staging and diagnostic event trace files stop being written. Nothing visible changes and no feature is lost."
 needs = "reboot"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -992,6 +1018,7 @@ name = "Background: telemetry, CEIP, diagnostic and feedback tasks off"
 group = "Background telemetry"
 desc = "Turns off the scheduled tasks behind customer experience feedback, error-report queuing, disk diagnostic reporting, the program inventory collector and the feedback app's downloads. Updates re-register some of them, so re-apply after a feature update."
 preset = "min"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "task"
@@ -1078,6 +1105,7 @@ name = "Background: telemetry and promo binaries blocked"
 group = "Background telemetry"
 desc = "Makes the background programs that collect app-compatibility and device-inventory data, and that download promotional Microsoft apps, exit as soon as they start. Compatibility data collection and those promotional installs stop happening."
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -1142,6 +1170,7 @@ group = "Background telemetry"
 desc = "Stops Windows running firmware-supplied programs that the motherboard injects at every boot. Vendor recovery and anti-theft tools that rely on that mechanism stop working, and so does firmware that quietly reinstalls software."
 needs = "reboot"
 preset = "min"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"

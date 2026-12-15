@@ -7,6 +7,7 @@ group = "Bloat services"
 desc = "Stops the Xbox Live sign-in service, so the Xbox app, Game Pass and games that sign in with a Microsoft or Xbox account cannot start. Store games that use Xbox services are affected too."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -21,6 +22,7 @@ group = "Bloat services"
 desc = "Stops Xbox cloud saves, so game progress no longer syncs between this PC and other PCs or consoles. Saves already stored on this PC are kept."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -35,6 +37,7 @@ group = "Bloat services"
 desc = "Stops the Xbox Live networking service used for multiplayer, matchmaking and friends lists in Xbox and Game Pass titles. Games that use only their own online services keep working."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -49,6 +52,7 @@ group = "Bloat services"
 desc = "Turns off the in-store demonstration mode that resets the PC when a shopper walks away. Home and work PCs never use it, so nothing changes."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -63,6 +67,7 @@ group = "Bloat services"
 desc = "Stops Windows Media Player media sharing, so this PC no longer publishes its music and video library to TVs and other devices on the network. Local playback is unchanged."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -77,6 +82,7 @@ group = "Bloat services"
 desc = "Stops the old Microsoft Wallet service that held saved payment and loyalty cards. Wallet is no longer part of Windows, so expect no visible change."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -91,6 +97,7 @@ group = "Bloat services"
 desc = "Stops the secure-element service behind tap-to-pay, so paying by tapping the PC or using a security key that needs the secure element stops working."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -105,6 +112,7 @@ group = "Bloat services"
 desc = "Stops the phone service behind Phone Link, so your phone no longer pairs with this PC for calls, texts and notifications. Cellular modems and some voice apps need it too."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -119,6 +127,7 @@ group = "Bloat services"
 desc = "Stops the Windows Insider service, so the PC can no longer enroll in or receive Insider Preview builds. Normal Windows updates are unaffected."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -133,6 +142,7 @@ group = "Bloat services"
 desc = "Stops the map data service, so the Maps app cannot download or update offline maps. Apps that only show maps from the internet are unaffected."
 needs = "reboot"
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -147,6 +157,7 @@ group = "Running by default"
 desc = "Disables the Print Spooler, so nothing prints, including PDF printers, and installed printers disappear until it is turned back on. Also removes the component abused by printer-worm attacks such as PrintNightmare."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -161,6 +172,7 @@ group = "Running by default"
 desc = "Stops SSDP discovery, so Windows stops finding UPnP devices and media servers on the local network, such as smart TVs, NAS drives and routers. Connecting to them by address still works."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -175,6 +187,7 @@ group = "Running by default"
 desc = "Disables the Program Compatibility Assistant, which watches for programs that failed or need older-Windows settings and then shows fix-it prompts. Compatibility settings you apply by hand still work."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -189,6 +202,7 @@ group = "Running by default"
 desc = "Stops the Distributed Link Tracking service that repairs shortcuts when the file they point to is moved or renamed on this PC. Shortcuts to files moved on another PC stop resolving."
 needs = "reboot"
 preset = "max"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -203,6 +217,7 @@ group = "Running by default"
 desc = "Makes the Storage Service start on demand instead of automatically, so Storage settings and Storage Sense open a moment later the first time. Nothing else changes."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -217,6 +232,7 @@ group = "Network & legacy"
 desc = "Stops the UPnP device host, so this PC can no longer serve or stream media to other devices as a DLNA server and Play To stops working. Playing media hosted elsewhere is also affected."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -231,6 +247,7 @@ group = "Network & legacy"
 desc = "Stops Link-Layer Topology Discovery, so the Network map and the device list in File Explorer can no longer show what is connected to the network. Opening shares by name or address still works."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -245,6 +262,7 @@ group = "Network & legacy"
 desc = "Stops the Telephony service, so older programs that place calls or send faxes over a modem or phone line stop working. Internet access and normal voice apps are unaffected."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -259,6 +277,7 @@ group = "Network & legacy"
 desc = "Stops the Mobile Hotspot service, so the Wi-Fi hotspot that shares this PC's connection with phones and tablets can no longer be switched on."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -274,6 +293,7 @@ desc = "Stops Peer Name Resolution Protocol, which older peer-to-peer apps use t
 needs = "reboot"
 os = "10"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -288,6 +308,7 @@ group = "Network & legacy"
 desc = "Stops Internet Connection Sharing, so this PC can no longer act as a router for other devices on a small network. Normal Wi-Fi and Ethernet use is unaffected."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -302,6 +323,7 @@ group = "Network & legacy"
 desc = "Stops the Offline Files service, so network folders are no longer cached for use without a connection and their sync stops. Normal access to network shares is unchanged."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -316,6 +338,7 @@ group = "Network & legacy"
 desc = "Stops the location service, so apps can no longer get this PC's position and features such as Find my device and automatic time zone stop working."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "service"
@@ -329,6 +352,7 @@ name = "Incoming Remote Assistance off"
 group = "Remote access"
 desc = "Refuses incoming Windows Remote Assistance invitations, so nobody can connect to watch or control this PC through a help invitation you accept. Remote Desktop and third-party remote tools are unaffected."
 preset = "std"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -352,6 +376,7 @@ name = "Vendor maintenance tasks off"
 group = "Scheduled tasks"
 desc = "Turns off the scheduled tasks behind offline map updates, family safety reports, Office actions, startup app logging and the backup migration helper. Feature updates bring them back, so re-apply afterwards."
 preset = "std"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "task"
@@ -394,6 +419,7 @@ name = "Energy trace task off"
 group = "Scheduled tasks"
 desc = "Turns off the scheduled energy trace that feeds the battery and power efficiency reports. The PC runs exactly the same; only that diagnostic data stops being collected."
 preset = "max"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "task"

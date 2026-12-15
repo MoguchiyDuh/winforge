@@ -7,6 +7,7 @@ group = "WSL 2"
 desc = "Turns on the Windows Subsystem for Linux and Virtual Machine Platform features that WSL 2 needs, downloading them from Windows Update. Requires internet and a reboot; the virtual machine layer conflicts with some anti-cheat and other hypervisors."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "command"
@@ -42,12 +43,27 @@ if ($off -contains $a -and $off -contains $b) { exit 1 }
 exit 2
 '''
 
+[[tweak.offline]]
+type = "feature"
+name = "Microsoft-Windows-Subsystem-Linux"
+apply = "enable"
+reset = "disable"
+all = true
+
+[[tweak.offline]]
+type = "feature"
+name = "VirtualMachinePlatform"
+apply = "enable"
+reset = "disable"
+all = true
+
 [[tweak]]
 id = "wsl2-default-version"
 name = "WSL 2 kernel updated, version 2 default"
 group = "WSL 2"
 desc = "Downloads the current WSL 2 kernel and makes version 2 the default for new Linux distributions. Fails when WSL is not enabled yet or the download fails; existing distributions keep the version they were created with."
 preset = "manual"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -78,6 +94,7 @@ name = "OpenSSH server installed"
 group = "OpenSSH"
 desc = "Installs the OpenSSH server so this PC can accept incoming SSH connections. Needs internet to fetch the package from Windows Update; it does not start the service, open the firewall or change the login shell."
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "command"
@@ -103,6 +120,12 @@ if ($c.State -eq 'NotPresent') { exit 1 }
 exit 2
 '''
 
+[[tweak.offline]]
+type = "capability"
+name = "OpenSSH.Server~~~~0.0.1.0"
+apply = "add"
+reset = "remove"
+
 [[tweak]]
 id = "ssh-server-config"
 name = "OpenSSH server auto-start, port 22, PowerShell shell"
@@ -110,6 +133,7 @@ group = "OpenSSH"
 desc = "Makes the OpenSSH server start automatically, opens TCP port 22 in the firewall and sets PowerShell as the login shell. Once it runs, SSH is reachable from the network, so use key authentication and strong passwords."
 needs = "reboot"
 preset = "manual"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "service"
@@ -157,6 +181,7 @@ group = "Filesystem"
 desc = "Lifts the old 260-character path limit for programs built to support long paths. Needs a reboot; apps that were not built for long paths still fail on very deep folders, and some older tools mishandle them."
 needs = "reboot"
 preset = "manual"
+stage = "offline"
 
 [[tweak.action]]
 type = "registry"
