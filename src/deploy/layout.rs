@@ -35,16 +35,16 @@ impl LayoutKind {
     pub fn description(self) -> &'static str {
         return match self {
             LayoutKind::WholeDisk => {
-                "UEFI/GPT: ESP 300 MB, MSR 16 MB, Windows C: uses the rest, WinRE 1 GB"
+                "UEFI/GPT: ESP 300 MB, MSR 16 MB, Windows C: rest, WinRE 1 GB"
             }
             LayoutKind::WithData => {
-                "UEFI/GPT: ESP + MSR + Windows C: of the chosen size + data D: + WinRE"
+                "UEFI/GPT: ESP + MSR + Windows C: chosen size + data D: + WinRE"
             }
             LayoutKind::KeepOtherDisks => {
-                "Partition only the target disk; every other disk stays untouched"
+                "Partition target disk only; other disks stay untouched"
             }
             LayoutKind::Advanced => {
-                "Manual C: size; optionally add D: or leave the remainder unallocated"
+                "Manual C: size; optional D: or leave remainder unallocated"
             }
         };
     }
@@ -152,7 +152,7 @@ pub fn plan(disk_bytes: u64, layout: &Layout) -> Result<PartitionPlan, String> {
     let minimum = fixed + MIN_WINDOWS_BYTES;
     if usable < minimum {
         return Err(format!(
-            "disk is too small: need at least {} before partitioning",
+            "This disk is too small. At least {} is needed for Windows.",
             format_size(minimum + GPT_OVERHEAD_BYTES)
         ));
     }
@@ -160,19 +160,19 @@ pub fn plan(disk_bytes: u64, layout: &Layout) -> Result<PartitionPlan, String> {
         Layout::WholeDisk | Layout::KeepOtherDisks => {
             let windows = usable - fixed;
             if windows < MIN_WINDOWS_BYTES {
-                return Err(String::from("not enough room for the Windows partition"));
+                return Err(String::from("There isn't enough space for Windows C:."));
             }
             (windows, None, 0)
         }
         Layout::WithData { c_bytes } => {
             validate_c_size(c_bytes)?;
             if fixed + c_bytes > usable {
-                return Err(String::from("C: size does not fit on this disk"));
+                return Err(String::from("The C: size doesn't fit on this disk."));
             }
             let remainder = usable - fixed - c_bytes;
             if remainder < MIN_DATA_BYTES {
                 return Err(format!(
-                    "not enough room for D: after C: (need at least {})",
+                    "There isn't enough space for D: after C: (need {}).",
                     format_size(MIN_DATA_BYTES)
                 ));
             }
@@ -181,13 +181,13 @@ pub fn plan(disk_bytes: u64, layout: &Layout) -> Result<PartitionPlan, String> {
         Layout::Advanced { c_bytes, data } => {
             validate_c_size(c_bytes)?;
             if fixed + c_bytes > usable {
-                return Err(String::from("C: size does not fit on this disk"));
+                return Err(String::from("The C: size doesn't fit on this disk."));
             }
             let remainder = usable - fixed - c_bytes;
             if data {
                 if remainder < MIN_DATA_BYTES {
                     return Err(format!(
-                        "not enough room for D: after C: (need at least {})",
+                        "There isn't enough space for D: after C: (need {}).",
                         format_size(MIN_DATA_BYTES)
                     ));
                 }
@@ -223,7 +223,7 @@ pub fn plan(disk_bytes: u64, layout: &Layout) -> Result<PartitionPlan, String> {
     });
     let allocated: u64 = partitions.iter().map(|part| part.size_bytes).sum();
     if allocated + unallocated > usable {
-        return Err(String::from("internal partition plan overflow"));
+        return Err(String::from("Couldn't build the partition layout."));
     }
     return Ok(PartitionPlan {
         disk_bytes,
@@ -235,12 +235,12 @@ pub fn plan(disk_bytes: u64, layout: &Layout) -> Result<PartitionPlan, String> {
 fn validate_c_size(c_bytes: u64) -> Result<(), String> {
     if c_bytes < MIN_WINDOWS_BYTES {
         return Err(format!(
-            "C: must be at least {}",
+            "C: must be at least {}.",
             format_size(MIN_WINDOWS_BYTES)
         ));
     }
     if !c_bytes.is_multiple_of(MIB) {
-        return Err(String::from("C: size must be a multiple of 1 MiB"));
+        return Err(String::from("The C: size must be a whole number of MiB."));
     }
     return Ok(());
 }
@@ -272,7 +272,7 @@ pub fn format_size(bytes: u64) -> String {
 pub fn parse_size(text: &str) -> Result<u64, String> {
     let lower = text.trim().to_ascii_lowercase();
     if lower.is_empty() {
-        return Err(String::from("size is empty"));
+        return Err(String::from("Enter a size."));
     }
     let split = lower
         .find(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
@@ -280,24 +280,24 @@ pub fn parse_size(text: &str) -> Result<u64, String> {
     let number_text = &lower[..split];
     let unit = lower[split..].trim();
     if number_text.is_empty() {
-        return Err(format!("invalid size '{text}'"));
+        return Err(format!("Can't read the size '{text}'. Use a number such as 64 or 64 GB."));
     }
     let value = number_text
         .parse::<f64>()
-        .map_err(|_| format!("invalid size '{text}'"))?;
+        .map_err(|_| format!("Can't read the size '{text}'. Use a number such as 64 or 64 GB."))?;
     if !value.is_finite() || value <= 0.0 {
-        return Err(format!("invalid size '{text}'"));
+        return Err(format!("Can't read the size '{text}'. Use a number such as 64 or 64 GB."));
     }
     let multiplier = match unit {
         "" | "g" | "gb" | "gib" => GIB,
         "m" | "mb" | "mib" => MIB,
         "t" | "tb" | "tib" => GIB * 1024,
-        _ => return Err(format!("unknown size unit '{unit}'; use GB or MB")),
+        _ => return Err(format!("Unknown size unit '{unit}'. Use GB, MB or TB.")),
     };
     let bytes = (value * multiplier as f64) as u64;
     let aligned = align_down(bytes);
     if aligned == 0 {
-        return Err(String::from("size is too small"));
+        return Err(String::from("The size is too small."));
     }
     return Ok(aligned);
 }

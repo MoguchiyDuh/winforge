@@ -192,6 +192,32 @@ impl Journal {
         return true;
     }
 
+    pub fn insert_entry(&mut self, key: String, entry: Entry) -> bool {
+        if self.data.entries.contains_key(&key) {
+            return false;
+        }
+        self.data.entries.insert(key, entry);
+        return true;
+    }
+
+    pub fn adopt_default_user(&mut self, sid: &str) -> bool {
+        let prefix = "reg:hkcu\\";
+        let seeded: Vec<String> = self
+            .data
+            .entries
+            .keys()
+            .filter(|key| key.starts_with(prefix))
+            .cloned()
+            .collect();
+        for key in &seeded {
+            if let Some(entry) = self.data.entries.remove(key) {
+                let owned = format!("reg:hku\\{}\\{}", sid.to_lowercase(), &key[prefix.len()..]);
+                self.data.entries.entry(owned).or_insert(entry);
+            }
+        }
+        return !seeded.is_empty();
+    }
+
     pub fn take(&mut self, key: &str) -> Option<Entry> {
         return self.data.entries.remove(key);
     }
@@ -284,7 +310,7 @@ pub fn run(mut journal: Journal, rx: Receiver<Msg>) {
             journal.apply(&next);
         }
         if let Err(err) = journal.save() {
-            crate::sys::log(&format!("journal save failed: {err}"));
+            crate::sys::error("journal", &format!("journal save failed: {err}"));
         }
     }
 }
@@ -294,6 +320,42 @@ pub fn default_path() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
     return base.join("winforge").join(FILE_NAME);
+}
+
+pub fn user_path() -> PathBuf {
+    let base = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            env::var_os("USERPROFILE")
+                .map(|profile| PathBuf::from(profile).join("AppData").join("Local"))
+                .unwrap_or_else(|| PathBuf::from(r"C:\Users\Default\AppData\Local"))
+        });
+    return base.join("winforge").join(FILE_NAME);
+}
+
+pub fn user_path_for_sid(sid: &str) -> Option<PathBuf> {
+    if let Some(current) = crate::sys::current_user_sid()
+        && sid.eq_ignore_ascii_case(&current)
+    {
+        return Some(user_path());
+    }
+    use winreg::RegKey;
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE};
+    let subkey = format!(
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}"
+    );
+    let key = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(subkey, KEY_QUERY_VALUE)
+        .ok()?;
+    let raw: String = key.get_value("ProfileImagePath").ok()?;
+    let profile = PathBuf::from(crate::winget::expand_percent(&raw, &|name| env::var(name).ok()));
+    return Some(
+        profile
+            .join("AppData")
+            .join("Local")
+            .join("winforge")
+            .join(FILE_NAME),
+    );
 }
 
 fn temp_path(path: &Path) -> PathBuf {

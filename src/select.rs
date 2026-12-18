@@ -102,13 +102,16 @@ pub fn find_tweak<'a>(packs: &'a [Pack], id: &str) -> Option<&'a Tweak> {
         .find(|tweak| tweak.id == id);
 }
 
-pub fn first_conflict(packs: &[Pack], selection: &Selection, id: &str) -> Option<String> {
-    let tweak = find_tweak(packs, id)?;
+pub fn conflicts_with(packs: &[Pack], selection: &Selection, id: &str) -> Vec<String> {
+    let Some(tweak) = find_tweak(packs, id) else {
+        return Vec::new();
+    };
     return tweak
         .conflicts
         .iter()
-        .find(|other| selection.contains(other))
-        .cloned();
+        .filter(|other| selection.contains(other))
+        .cloned()
+        .collect();
 }
 
 pub fn selected_conflicts(packs: &[Pack], selection: &Selection) -> Vec<(String, String)> {
@@ -353,16 +356,16 @@ reset = 2
     }
 
     #[test]
-    fn single_conflict_lookup() {
+    fn conflict_lookup_lists_selected_conflicts() {
         let packs = packs();
         let mut selection = Selection::new();
         selection.select_tweak("taskbar-search-icon", true);
         assert_eq!(
-            first_conflict(&packs, &selection, "taskbar-search-box"),
-            Some(String::from("taskbar-search-icon"))
+            conflicts_with(&packs, &selection, "taskbar-search-box"),
+            vec![String::from("taskbar-search-icon")]
         );
-        assert_eq!(first_conflict(&packs, &selection, "edge-uninstall"), None);
-        assert_eq!(first_conflict(&packs, &selection, "missing-id"), None);
+        assert!(conflicts_with(&packs, &selection, "edge-uninstall").is_empty());
+        assert!(conflicts_with(&packs, &selection, "missing-id").is_empty());
     }
 
     #[test]

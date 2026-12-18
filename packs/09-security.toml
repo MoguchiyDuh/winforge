@@ -282,13 +282,15 @@ foreach ($s in $services) {
 if (@($present | Where-Object { $_.Start -ne 4 }).Count -eq 0) { exit 0 }
 $dir = 'C:\ProgramData\winforge'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$logs = Join-Path $dir 'logs'
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $lines = @(
     '@echo off',
     'setlocal enabledelayedexpansion',
-    'set LOG=C:\ProgramData\winforge\defender-off.log',
+    'set LOG=C:\ProgramData\winforge\logs\winforge.log',
     'set FAILED=',
     '(',
-    'echo winforge defender-off %DATE% %TIME%',
+    'echo [!date! !time!] INFO  defender-off: start',
     'bcdedit /deletevalue {current} safeboot'
 )
 foreach ($s in $present) {
@@ -296,14 +298,14 @@ foreach ($s in $present) {
     $lines += 'reg add "' + $svcKey + '" /v Start /t REG_DWORD /d 4 /f'
     $lines += 'set "VAL="'
     $lines += 'for /f "tokens=3" %%A in (''reg query "' + $svcKey + '" /v Start 2^>nul ^| findstr /i "REG_DWORD"'') do set "VAL=%%A"'
-    $lines += 'echo ' + $s.Name + '=!VAL!'
+    $lines += 'echo [!date! !time!] INFO  defender-off: ' + $s.Name + '=!VAL!'
     $lines += 'if /i not "!VAL!"=="0x4" set "FAILED=!FAILED! ' + $s.Name + '"'
 }
 $lines += 'reg delete "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winforge-defoff" /f'
 $lines += 'sc delete winforge-defoff'
-$lines += 'if defined FAILED echo failed:!FAILED!'
-$lines += 'if not defined FAILED echo ok'
-$lines += 'echo done %DATE% %TIME%'
+$lines += 'if defined FAILED echo [!date! !time!] ERROR defender-off: failed:!FAILED!'
+$lines += 'if not defined FAILED echo [!date! !time!] INFO  defender-off: ok'
+$lines += 'echo [!date! !time!] INFO  defender-off: done'
 $lines += ') >> "%LOG%" 2>&1'
 $lines += 'shutdown /r /t 20 /c "winforge: finishing Defender disable"'
 Set-Content -LiteralPath "$dir\defender-off.cmd" -Value $lines -Encoding Ascii
@@ -328,13 +330,13 @@ if (Test-CbsPending) {
     }
     $stage = @'
 $dir = 'C:\ProgramData\winforge'
-$log = Join-Path $dir 'defender-off.log'
+$log = Join-Path $dir 'logs\winforge.log'
 $countFile = Join-Path $dir 'defender-stage.count'
 $stageSvc = 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defstage'
 $workerSvc = 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defoff'
 $workerSb = 'HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winforge-defoff'
 function Write-Log([string]$text) {
-    Add-Content -LiteralPath $log -Value ("winforge defender-stage " + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + " " + $text) -Encoding Ascii -ErrorAction SilentlyContinue
+    Add-Content -LiteralPath $log -Value ((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') + ' INFO  defender-stage: ' + $text) -Encoding Ascii -ErrorAction SilentlyContinue
 }
 function Test-ServicingPending {
     $cbs = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'
@@ -355,6 +357,8 @@ function Remove-StageArtifacts {
     Remove-Item -LiteralPath $countFile -Force -ErrorAction SilentlyContinue
 }
 if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+$logsDir = Join-Path $dir 'logs'
+if (-not (Test-Path -LiteralPath $logsDir)) { New-Item -ItemType Directory -Force -Path $logsDir | Out-Null }
 Write-Log 'start'
 try {
     $deadline = (Get-Date).AddSeconds(300)
@@ -436,7 +440,7 @@ try {
     Set-ItemProperty -Path $svc -Name ErrorControl -Value 1 -Type DWord
     Set-ItemProperty -Path $svc -Name ObjectName -Value 'LocalSystem' -Type String
     Set-ItemProperty -Path $svc -Name DisplayName -Value 'winforge defender boot stage' -Type String
-    Add-Content -LiteralPath "$dir\defender-off.log" -Value ("winforge defender-services waiting for pending servicing; normal-boot stage queued " + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) -Encoding Ascii
+    Add-Content -LiteralPath "$dir\logs\winforge.log" -Value ((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') + ' INFO  defender-stage: waiting for pending servicing; normal-boot stage queued') -Encoding Ascii
     exit 0
 }
 Remove-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defstage' -Recurse -Force -ErrorAction SilentlyContinue
@@ -491,7 +495,6 @@ Remove-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winfo
 Remove-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defoff' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\winforge-defstage' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$dir\defender-off.cmd" -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath "$dir\defender-off.log" -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$dir\defender-stage.ps1" -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$dir\defender-stage.cmd" -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$dir\defender-stage.count" -Force -ErrorAction SilentlyContinue
@@ -641,6 +644,8 @@ if ($tp -eq $true) { Write-Output 'turn off Tamper Protection in Windows Securit
 try {
     Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
 } catch {
+    $start = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend' -Name Start -ErrorAction SilentlyContinue).Start
+    if ($start -eq 4) { exit 0 }
     Write-Output $_.Exception.Message
     exit 5
 }

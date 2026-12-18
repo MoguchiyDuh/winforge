@@ -9,8 +9,9 @@ id = "Discord.Discord"
 name = "Telegram"
 desc = "Telegram desktop messenger"
 id = "Telegram.TelegramDesktop"
+fallback = { source = "github", repo = "TelegramDesktop/tdesktop", asset = "td-portable-win-x64-*.zip", portable = true, bin = "Telegram" }
 [[app]]
 name = "Vesktop"
 desc = "Discord desktop client with Vencord plugins"
 id = "Vencord.Vesktop"
-
+fallback = { source = "github", repo = "Vencord/Vesktop", asset = "Vesktop-*-win.zip", asset_exclude = "*arm64*", portable = true, bin = "." }

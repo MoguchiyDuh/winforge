@@ -13,7 +13,7 @@ pub fn seed_action(action: &Action) -> Result<Option<State>, String> {
             None => Ok(None),
             Some(Value::Delete(word)) => {
                 if !word.delete {
-                    return Err(String::from("registry reset payload has delete = false"));
+                    return Err(String::from("The registry reset has delete = false."));
                 }
                 Ok(Some(State::Registry(RegistryState::Absent {
                     key_existed: true,

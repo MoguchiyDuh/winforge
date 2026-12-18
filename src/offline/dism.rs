@@ -1,22 +1,10 @@
 use std::collections::BTreeSet;
 
-use crate::schema::AppxAction;
+use crate::schema::{AppxAction, CapabilityOp, FeatureOp};
+use crate::sys;
 
 use super::command::{CommandSpec, Tool};
 use super::hive::OfflineImage;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FeatureOp {
-    Enable,
-    Disable,
-    Remove,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CapabilityOp {
-    Add,
-    Remove,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProvisionedAppx {
@@ -29,7 +17,7 @@ pub fn remove_provisioned_appx_command(
     package_name: &str,
 ) -> Result<CommandSpec, String> {
     if package_name.trim().is_empty() {
-        return Err(String::from("appx package name is empty"));
+        return Err(String::from("The app package name is empty."));
     }
     return Ok(CommandSpec::new(
         Tool::Dism,
@@ -47,6 +35,7 @@ pub fn get_provisioned_appx_command(image: &OfflineImage) -> CommandSpec {
         vec![
             format!("/Image:{}", image.root()),
             String::from("/Get-ProvisionedAppxPackages"),
+            String::from("/English"),
         ],
     );
 }
@@ -89,34 +78,7 @@ pub fn parse_provisioned_appx(output: &str) -> Vec<ProvisionedAppx> {
 }
 
 pub fn appx_pattern_matches(pattern: &str, name: &str) -> bool {
-    let pattern = pattern.to_ascii_lowercase();
-    let name = name.to_ascii_lowercase();
-    if !pattern.contains('*') {
-        return pattern == name;
-    }
-    let parts: Vec<&str> = pattern.split('*').collect();
-    let first = parts[0];
-    let last = parts[parts.len() - 1];
-    let mut cursor = 0;
-    if !first.is_empty() {
-        if !name.starts_with(first) {
-            return false;
-        }
-        cursor = first.len();
-    }
-    for part in &parts[1..parts.len() - 1] {
-        if part.is_empty() {
-            continue;
-        }
-        let Some(pos) = name[cursor..].find(part) else {
-            return false;
-        };
-        cursor += pos + part.len();
-    }
-    if !last.is_empty() && (name.len() < cursor + last.len() || !name[cursor..].ends_with(last)) {
-        return false;
-    }
-    return true;
+    return sys::glob_match(pattern, name);
 }
 
 pub fn appx_commands(
@@ -126,7 +88,7 @@ pub fn appx_commands(
 ) -> Result<Vec<CommandSpec>, String> {
     let pattern = act.pattern.trim();
     if pattern.is_empty() {
-        return Err(String::from("appx pattern is empty"));
+        return Err(String::from("The app package pattern is empty."));
     }
     let mut names: BTreeSet<String> = provisioned
         .iter()
@@ -152,7 +114,7 @@ pub fn feature_command(
     op: FeatureOp,
 ) -> Result<CommandSpec, String> {
     if name.trim().is_empty() {
-        return Err(String::from("feature name is empty"));
+        return Err(String::from("The Windows feature name is empty."));
     }
     let mut args = vec![format!("/Image:{}", image.root())];
     match op {
@@ -180,7 +142,7 @@ pub fn capability_command(
     op: CapabilityOp,
 ) -> Result<CommandSpec, String> {
     if name.trim().is_empty() {
-        return Err(String::from("capability name is empty"));
+        return Err(String::from("The Windows capability name is empty."));
     }
     let mut args = vec![format!("/Image:{}", image.root())];
     match op {
@@ -202,14 +164,14 @@ pub fn apply_image_command(
     apply_root: &str,
 ) -> Result<CommandSpec, String> {
     if image_file.trim().is_empty() {
-        return Err(String::from("image file is empty"));
+        return Err(String::from("The install image path is empty."));
     }
     if index == 0 {
-        return Err(String::from("image index must be 1 or greater"));
+        return Err(String::from("The Windows edition index must be 1 or more."));
     }
     let trimmed = apply_root.trim().trim_end_matches(['\\', '/']);
     if trimmed.is_empty() {
-        return Err(format!("apply directory is empty: '{apply_root}'"));
+        return Err(format!("The install folder path is empty: '{apply_root}'."));
     }
     let apply_dir = format!("{trimmed}\\");
     return Ok(CommandSpec::new(
@@ -252,10 +214,9 @@ mod tests {
         );
         assert_eq!(command.tool, Tool::Dism);
         assert!(remove_provisioned_appx_command(&image(), "").is_err());
-        assert!(
-            get_provisioned_appx_command(&image())
-                .render()
-                .contains("/Image:W:\\ /Get-ProvisionedAppxPackages")
+        assert_eq!(
+            get_provisioned_appx_command(&image()).render(),
+            r"dism /Image:W:\ /Get-ProvisionedAppxPackages /English"
         );
     }
 

@@ -18,6 +18,7 @@ pub const RED: Color = Color::Rgb(210, 106, 106);
 pub const CYAN: Color = Color::Rgb(116, 196, 210);
 pub const MAGENTA: Color = Color::Rgb(186, 138, 204);
 pub const BLUE: Color = Color::Rgb(122, 156, 208);
+pub const SEARCH_BG: Color = Color::Rgb(58, 54, 34);
 
 pub struct Glyphs {
     pub applied: &'static str,
@@ -37,14 +38,14 @@ pub struct Glyphs {
 pub const UNICODE: Glyphs = Glyphs {
     applied: "●",
     default: "○",
-    mixed: "◐",
+    mixed: "~",
     unknown: "?",
     checking: "·",
     na: "─",
-    reboot: "↻",
-    logoff: "⎋",
-    explorer: "⟳",
-    danger: "⚠",
+    reboot: "R",
+    logoff: "L",
+    explorer: "E",
+    danger: "!",
     arrow: "→",
     rule: "─",
 };
@@ -60,7 +61,7 @@ pub const ASCII: Glyphs = Glyphs {
     logoff: "L",
     explorer: "E",
     danger: "!",
-    arrow: ">",
+    arrow: "->",
     rule: "-",
 };
 
@@ -143,7 +144,7 @@ pub fn needs_label(needs: Needs) -> &'static str {
     return match needs {
         Needs::Reboot => "reboot",
         Needs::Logoff => "sign out",
-        Needs::Explorer => "explorer restart",
+        Needs::Explorer => "File Explorer restart",
     };
 }
 
@@ -164,22 +165,110 @@ pub fn spinner(tick: usize) -> &'static str {
     return UNICODE_FRAMES[tick % UNICODE_FRAMES.len()];
 }
 
-pub fn log_style(line: &str) -> Style {
-    let body = match line.split_once(' ') {
-        Some((stamp, rest)) if stamp.len() == 15 && stamp.as_bytes()[8] == b'-' => rest,
+pub fn search_match() -> Style {
+    return Style::default()
+        .bg(SEARCH_BG)
+        .fg(YELLOW)
+        .add_modifier(Modifier::BOLD);
+}
+
+fn log_after_stamp(line: &str) -> &str {
+    return match line.split_once(' ') {
+        Some((stamp, rest))
+            if (stamp.len() == 20 && stamp.ends_with('Z') && stamp.as_bytes()[4] == b'-')
+                || (stamp.len() == 15 && stamp.as_bytes()[8] == b'-') =>
+        {
+            rest
+        }
         _ => line,
     };
-    if body.starts_with("failed") || body.contains(" FAILED") || body.starts_with("error") {
+}
+
+fn log_body(line: &str) -> &str {
+    let mut body = log_after_stamp(line);
+    for level in ["ERROR ", "WARN  ", "INFO  ", "DEBUG "] {
+        if let Some(rest) = body.strip_prefix(level) {
+            body = rest;
+            break;
+        }
+    }
+    if let Some((component, rest)) = body.split_once(": ")
+        && !component.is_empty()
+        && !component.contains(' ')
+    {
+        return rest;
+    }
+    if body.starts_with('[')
+        && let Some(end) = body.find("] ")
+    {
+        return &body[end + 2..];
+    }
+    return body;
+}
+
+fn log_exit_failed(body: &str) -> bool {
+    let Some((_, code)) = body.rsplit_once(" exit ") else {
+        return false;
+    };
+    return matches!(code.trim().parse::<i32>(), Ok(value) if value != 0);
+}
+
+fn log_summary_failed(body: &str) -> Option<u64> {
+    let (_, rest) = body.split_once(" done: ")?;
+    let head = rest.split(" · ").next().unwrap_or(rest);
+    for part in head.split(", ") {
+        if let Some(count) = part.strip_suffix(" failed") {
+            return count.trim().parse::<u64>().ok();
+        }
+    }
+    return None;
+}
+
+pub fn log_style(line: &str) -> Style {
+    let after_stamp = log_after_stamp(line);
+    if after_stamp.starts_with("ERROR ") {
         return Style::default().fg(RED);
     }
-    if body.starts_with("skipped") {
+    if after_stamp.starts_with("WARN  ") {
         return Style::default().fg(YELLOW);
     }
-    if body.starts_with("applied") || body.starts_with("reset ") || body.starts_with("done") {
+    if after_stamp.starts_with("DEBUG ") {
+        return Style::default().fg(DIMMED);
+    }
+    let body = log_body(line);
+    if let Some(failed) = log_summary_failed(body) {
+        return Style::default().fg(if failed > 0 { RED } else { GREEN });
+    }
+    let lower = body.to_lowercase();
+    if lower.starts_with("applied")
+        || lower.starts_with("reset ")
+        || lower.starts_with("done")
+        || lower.starts_with("apply ")
+        || lower.starts_with("undo ")
+    {
         return Style::default().fg(GREEN);
     }
-    if body.starts_with("==") {
+    if lower.starts_with("skipped") {
+        return Style::default().fg(YELLOW);
+    }
+    if lower.starts_with("==") {
         return Style::default().fg(CYAN);
+    }
+    if lower.starts_with("failed")
+        || lower.starts_with("error")
+        || lower.starts_with("fatal")
+        || lower.contains(" failed")
+        || lower.contains("failure")
+        || lower.contains("error:")
+        || lower.contains(" error ")
+        || lower.contains("exception")
+        || lower.contains("not found")
+        || lower.contains("unavailable")
+        || lower.contains("denied")
+        || lower.contains("does not match")
+        || log_exit_failed(body)
+    {
+        return Style::default().fg(RED);
     }
     return Style::default().fg(MUTED);
 }
@@ -200,6 +289,22 @@ mod tests {
     fn log_lines_are_coloured_by_prefix() {
         assert_eq!(log_style("failed privacy x :: msg").fg, Some(RED));
         assert_eq!(log_style("skipped privacy x").fg, Some(YELLOW));
+        assert_eq!(
+            log_style("2026-12-18T10:17:05Z ERROR deploy: boom").fg,
+            Some(RED)
+        );
+        assert_eq!(
+            log_style("2026-12-18T10:17:05Z WARN  deploy: careful").fg,
+            Some(YELLOW)
+        );
+        assert_eq!(
+            log_style("2026-12-18T10:17:05Z DEBUG deploy: detail").fg,
+            Some(DIMMED)
+        );
+        assert_eq!(
+            log_style("2026-12-18T10:17:05Z INFO  tweak:x: applied privacy x").fg,
+            Some(GREEN)
+        );
         assert_eq!(log_style("applied privacy x").fg, Some(GREEN));
         assert_eq!(log_style("== apply privacy begin").fg, Some(CYAN));
         assert_eq!(log_style("random line").fg, Some(MUTED));
@@ -214,10 +319,43 @@ mod tests {
     }
 
     #[test]
+    fn errors_with_tags_and_exit_codes_are_red() {
+        let tagged = "20261217-081837 [telemetry-policy] failed privacy telemetry-policy :: x";
+        assert_eq!(log_style(tagged).fg, Some(RED));
+        let tagged_ok = "20261217-081837 [error-reporting] applied privacy error-reporting :: x";
+        assert_eq!(log_style(tagged_ok).fg, Some(GREEN));
+        let winget = "20261217-081837 winget install Sysinternals [9P7KNL5RWT25] failed: hash does not match";
+        assert_eq!(log_style(winget).fg, Some(RED));
+        let bad_exit = "20261217-081837 winget install Sysinternals [9P7KNL5RWT25] exit -1978335215";
+        assert_eq!(log_style(bad_exit).fg, Some(RED));
+        let good_exit = "20261217-081837 winget install Sysinternals [9P7KNL5RWT25] exit 0";
+        assert_eq!(log_style(good_exit).fg, Some(MUTED));
+        let scan = "20261217-081837 apps: scan failed: boom";
+        assert_eq!(log_style(scan).fg, Some(RED));
+        let refresh = "20261217-081837 refresh.ps1 failed: boom";
+        assert_eq!(log_style(refresh).fg, Some(RED));
+        let unmatch =
+            "20261217-081837 winget install Sysinternals [Microsoft.Sysinternals.Suite]: Installer hash does not match";
+        assert_eq!(log_style(unmatch).fg, Some(RED));
+    }
+
+    #[test]
+    fn run_summaries_colour_by_failure_count() {
+        let ok = "20261217-184307 install hyperfine done: 1 ok, 0 skipped, 0 failed";
+        assert_eq!(log_style(ok).fg, Some(GREEN));
+        let bad = "20261217-183954 install Sysinternals Suite done: 0 ok, 0 skipped, 1 failed";
+        assert_eq!(log_style(bad).fg, Some(RED));
+        let needs = "20261217-184307 apply done: 3 ok, 1 skipped, 0 failed · after the run: reboot";
+        assert_eq!(log_style(needs).fg, Some(GREEN));
+        let tagged = "20261217-184307 [x] upgrade app done: 0 ok, 0 skipped, 2 failed";
+        assert_eq!(log_style(tagged).fg, Some(RED));
+    }
+
+    #[test]
     fn glyph_sets_differ() {
         assert_eq!(UNICODE.applied, "●");
         assert_eq!(ASCII.applied, "*");
-        assert_ne!(UNICODE.reboot, ASCII.reboot);
+        assert_ne!(UNICODE.arrow, ASCII.arrow);
     }
 
     #[test]

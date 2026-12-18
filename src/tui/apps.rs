@@ -13,8 +13,8 @@ pub enum WingetEntry {
 impl WingetEntry {
     pub fn title(self) -> &'static str {
         return match self {
-            WingetEntry::Install => "Install winget",
-            WingetEntry::Repair => "Repair winget",
+            WingetEntry::Install => "Install WinGet",
+            WingetEntry::Repair => "Repair WinGet",
         };
     }
 }
@@ -154,7 +154,11 @@ pub fn mark(report: Option<&ScanReport>, errors_trusted: bool, app: &App) -> Mar
     };
     return match report.state(app) {
         AppState::Update(version) => Mark::Update(version),
-        AppState::Installed => Mark::Installed(report.installed_version(&app.id).map(str::to_string)),
+        AppState::Installed => Mark::Installed(
+            report
+                .installed_version_for(app)
+                .map(str::to_string),
+        ),
         AppState::Missing => {
             if errors_trusted && !report.errors.is_empty() {
                 Mark::Unknown

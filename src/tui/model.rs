@@ -56,15 +56,15 @@ pub fn gate_reason(tweak: &Tweak, os: Option<Os>, build: Option<Build>) -> Optio
     if let (Some(want), Some(current)) = (tweak.min_build(), build)
         && current < want
     {
-        return Some(format!("n/a: needs {}", build_label(want)));
+        return Some(format!("n/a: needs build {}", build_label(want)));
     }
     return None;
 }
 
 pub fn os_label(os: Os) -> &'static str {
     return match os {
-        Os::Win10 => "Win10",
-        Os::Win11 => "Win11",
+        Os::Win10 => "Windows 10",
+        Os::Win11 => "Windows 11",
     };
 }
 
@@ -239,7 +239,7 @@ pub fn needs_text(counts: [usize; 3]) -> String {
     for (count, label) in [
         (counts[0], "reboot"),
         (counts[1], "sign out"),
-        (counts[2], "explorer restart"),
+        (counts[2], "File Explorer restart"),
     ] {
         if count > 0 {
             parts.push(format!("{count} {label}"));
@@ -563,7 +563,7 @@ apply = "both"
         let ten = &pack.tweak[1];
         assert_eq!(
             gate_reason(ten, Some(Os::Win11), None),
-            Some(String::from("n/a: Win10 only"))
+            Some(String::from("n/a: Windows 10 only"))
         );
         assert_eq!(gate_reason(ten, Some(Os::Win10), None), None);
         assert_eq!(gate_reason(ten, None, None), None);
@@ -577,7 +577,7 @@ apply = "both"
         let above = Build::parse("26100.4000").unwrap();
         assert_eq!(
             gate_reason(newer, None, Some(below)),
-            Some(String::from("n/a: needs 26100.3915"))
+            Some(String::from("n/a: needs build 26100.3915"))
         );
         assert_eq!(gate_reason(newer, None, Some(above)), None);
         assert_eq!(gate_reason(newer, None, None), None);
@@ -601,7 +601,7 @@ apply = "both"
         let ten = &pack.tweak[1];
         assert_eq!(
             na_reason(ten, Some(Os::Win11), None, Some(&eval(Status::Applied))),
-            Some(String::from("n/a: Win10 only"))
+            Some(String::from("n/a: Windows 10 only"))
         );
     }
 
@@ -751,7 +751,7 @@ reset = 0
         let counts = needs_counts(&packs, &[String::from("std-row"), String::from("both-os")]);
         assert_eq!(counts, [1, 0, 0]);
         assert_eq!(needs_text([0, 0, 0]), "nothing to restart");
-        assert_eq!(needs_text([2, 1, 3]), "2 reboot, 1 sign out, 3 explorer restart");
+        assert_eq!(needs_text([2, 1, 3]), "2 reboot, 1 sign out, 3 File Explorer restart");
     }
 
     #[test]
@@ -832,7 +832,7 @@ reset = 0
     #[test]
     fn padded_right_aligns_and_trims() {
         assert_eq!(padded("Privacy", "12/25", 15), "Privacy   12/25");
-        assert_eq!(padded("Security ⚠", "3/9", 15), "Security ⚠  3/9");
+        assert_eq!(padded("Security !", "3/9", 15), "Security !  3/9");
         let tight = padded("A very long category name", "12/25", 20);
         assert_eq!(tight.chars().count(), 20);
         assert!(tight.ends_with("12/25"));

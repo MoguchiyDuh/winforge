@@ -490,7 +490,7 @@ fn restore_value(act: &RegistryAction, state: &RegistryState) -> Outcome {
     let key = match root.open_subkey_with_flags(subkey, KEY_QUERY_VALUE | KEY_SET_VALUE) {
         Ok(key) => key,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            crate::sys::log(&format!("registry key {} not found, skipped", act.path));
+            crate::sys::info("registry", &format!("registry key {} not found, skipped", act.path));
             return Outcome::Skipped;
         }
         Err(err) => {
@@ -604,7 +604,7 @@ pub fn sweep_created(paths: &[String]) -> Vec<String> {
         match delete_empty_path(&path) {
             Ok(true) => removed.push(path),
             Ok(false) => {}
-            Err(err) => crate::sys::log(&format!("created key sweep failed: {err}")),
+            Err(err) => crate::sys::warn("registry", &format!("created key sweep failed: {err}")),
         }
     }
     return removed;

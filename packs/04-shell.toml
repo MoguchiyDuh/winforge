@@ -494,7 +494,7 @@ desc = "The New submenu keeps only Folder, Text Document and Shortcut. Rich Text
 needs = "explorer"
 group = "Context menu"
 preset = "std"
-stage = "firstboot"
+stage = "user"
 
 [[tweak.action]]
 type = "command"
@@ -820,23 +820,6 @@ apply = 1
 reset = { delete = true }
 
 [[tweak]]
-id = "notification-nags-off"
-name = "Notification area: tray icons never collapse"
-desc = "The notification area stops collapsing, so every tray icon stays visible next to the clock instead of hiding behind the chevron. Apps installed later stay hidden until the tweak is applied again."
-needs = "explorer"
-group = "Notifications & nags"
-preset = "std"
-stage = "offline"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
-name = "NoAutoTrayNotify"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak]]
 id = "backup-nag-off"
 name = "Notifications: Windows Backup reminder off"
 desc = "Stops the Windows Backup notification that keeps asking you to set up backup or OneDrive. It only silences that reminder; backups you set up yourself are unaffected. Windows 11 only."
@@ -858,7 +841,7 @@ id = "wu-upgrade-nags-off"
 name = "Windows Update: upgrade and restart notices off"
 desc = "Hides the upgrade-available notice, the old Windows 10 upgrade app link and the restart reminders in Windows Update. With restart reminders gone, update restarts happen with less warning."
 group = "Notifications & nags"
-preset = "std"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]

@@ -1,97 +1,88 @@
-use std::fmt;
-use std::path::PathBuf;
+use crate::deploy::config::WipeMode;
+use crate::deploy::disks::{Disk, Volume};
+use crate::deploy::extras::{classify_media, default_wipe_mode};
+use crate::deploy::layout::{Layout, PartitionPlan, format_size};
+use crate::deploy::plan::{WipeChoice, is_home_edition};
 
-use crate::tui::deploy::disks::{Disk, Volume};
-use crate::tui::deploy::layout::{Layout, PartitionPlan, format_size};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InteractionTier {
-    Auto,
-    Guided,
-    Shell,
+pub const NO_EDITIONS_MESSAGE: &str =
+    "No Windows editions are loaded. Restart winforge with --image <path to install.wim or install.esd>.";
+pub const HOME_OOBE_CAVEAT: &str =
+    "Windows Home still needs internet access to finish setup.";
+pub fn wipe_mode_title(mode: WipeMode) -> &'static str {
+    return match mode {
+        WipeMode::Quick => "Quick",
+        WipeMode::Overwrite => "Overwrite",
+        WipeMode::SecureErase => "Secure erase",
+    };
 }
 
-impl InteractionTier {
-    pub fn label(self) -> &'static str {
-        return match self {
-            InteractionTier::Auto => "Auto",
-            InteractionTier::Guided => "Guided",
-            InteractionTier::Shell => "Shell",
-        };
-    }
-
-    pub fn next(self) -> InteractionTier {
-        return match self {
-            InteractionTier::Auto => InteractionTier::Guided,
-            InteractionTier::Guided => InteractionTier::Shell,
-            InteractionTier::Shell => InteractionTier::Auto,
-        };
-    }
-
-    pub fn parse(text: &str) -> Option<InteractionTier> {
-        return match text.to_ascii_lowercase().as_str() {
-            "auto" => Some(InteractionTier::Auto),
-            "guided" => Some(InteractionTier::Guided),
-            "shell" => Some(InteractionTier::Shell),
-            _ => None,
-        };
-    }
+pub fn wipe_mode_detail(mode: WipeMode) -> &'static str {
+    return match mode {
+        WipeMode::Quick => {
+            "Fast. Removes only the partition table. Old data may still be recoverable, so don't use this to dispose of a disk."
+        }
+        WipeMode::Overwrite => {
+            "Writes zeros to every sector Windows can reach (one pass). Good for hard drives; flash drives may keep data in spare cells. Can take hours."
+        }
+        WipeMode::SecureErase => {
+            "Uses the drive's firmware secure erase on NVMe and ATA drives. Fast if the drive supports crypto erase, slower otherwise. Needs firmware support; unsupported drives are refused and nothing falls back. Do not power off."
+        }
+    };
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WipeChoice {
-    Wipe,
-    Preserve,
-}
-
-impl WipeChoice {
-    pub fn parse(text: &str) -> Option<WipeChoice> {
-        return match text.to_ascii_lowercase().as_str() {
-            "wipe" | "clean" => Some(WipeChoice::Wipe),
-            "preserve" | "keep" => Some(WipeChoice::Preserve),
-            _ => None,
-        };
-    }
-}
-
-pub fn choose_tier(disks: &[Disk], intent: Option<WipeChoice>) -> InteractionTier {
-    if disks.len() != 1 {
-        return InteractionTier::Guided;
-    }
-    let disk = &disks[0];
-    if !disk.is_candidate() {
-        return InteractionTier::Guided;
-    }
-    let has_content = !disk.is_empty();
-    if has_content && intent.is_none() {
-        return InteractionTier::Guided;
-    }
-    return InteractionTier::Auto;
-}
-
-pub fn has_existing_content(disk: &Disk) -> bool {
-    return !disk.is_empty();
-}
-
-pub fn wipe_confirm_lines(disk: &Disk, layout: &Layout, plan: &PartitionPlan) -> Vec<String> {
+pub fn wipe_confirm_lines(
+    disk: &Disk,
+    layout: &Layout,
+    plan: &PartitionPlan,
+    wipe_choice: Option<WipeChoice>,
+    wipe_mode: Option<WipeMode>,
+    edition_name: &str,
+) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
+    let preserve = wipe_choice == Some(WipeChoice::Preserve);
     lines.push(format!(
-        "disk {}: {} ({}) on {}",
+        "Disk {}: {} ({}) on {}",
         disk.number,
         disk.model,
         format_size(disk.size_bytes),
         disk.bus.label()
     ));
-    lines.push(format!("layout: {}", layout.label()));
-    if disk.volumes.is_empty() {
-        lines.push(String::from("existing content: empty"));
+    lines.push(format!("Layout: {}", layout.label()));
+    if disk.is_empty() {
+        lines.push(String::from("Existing content: empty."));
+    } else if disk.volumes.is_empty() {
+        lines.push(format!(
+            "Existing content: {}. This disk has partitions but no mounted volume.",
+            if preserve { "kept" } else { "erased" }
+        ));
     } else {
-        lines.push(String::from("existing content erased:"));
+        lines.push(format!(
+            "Existing content: {}.",
+            if preserve { "kept" } else { "erased" }
+        ));
         for volume in &disk.volumes {
             lines.push(volume_line(volume));
         }
     }
-    lines.push(String::from("new partition table (GPT):"));
+    if preserve {
+        lines.push(String::from(
+            "Wipe method: Preserve. No wipe is applied. Your selected old files are kept in Windows.old.",
+        ));
+    } else {
+        let (mode, defaulted) = match wipe_mode {
+            Some(mode) => (mode, false),
+            None => (
+                default_wipe_mode(classify_media(disk.bus, &disk.model)),
+                true,
+            ),
+        };
+        lines.push(format!(
+            "Wipe method: {}{} — {}",
+            wipe_mode_title(mode),
+            if defaulted { " (media default)" } else { "" },
+            wipe_mode_detail(mode)
+        ));
+    }
+    lines.push(String::from("New partition table (GPT):"));
     for part in &plan.partitions {
         let filesystem = part.role.filesystem().unwrap_or("raw");
         lines.push(format!(
@@ -107,9 +98,18 @@ pub fn wipe_confirm_lines(disk: &Disk, layout: &Layout, plan: &PartitionPlan) ->
             format_size(plan.unallocated_bytes)
         ));
     }
-    lines.push(String::from(
-        "all data on this disk is erased; other disks are not touched",
-    ));
+    if preserve {
+        lines.push(String::from(
+            "Only your selected personal files are kept. Other data on this disk is not kept. Other disks are not touched.",
+        ));
+    } else {
+        lines.push(String::from(
+            "All data on this disk is erased. Other disks are not touched.",
+        ));
+    }
+    if is_home_edition(edition_name) {
+        lines.push(String::from(HOME_OOBE_CAVEAT));
+    }
     return lines;
 }
 
@@ -117,7 +117,7 @@ fn volume_line(volume: &Volume) -> String {
     let kind = if volume.windows {
         "Windows install"
     } else {
-        "data volume"
+        "Data volume"
     };
     let mut text = format!("  {} {}", kind, volume.drive);
     if !volume.label.is_empty() {
@@ -129,134 +129,12 @@ fn volume_line(volume: &Volume) -> String {
     return text;
 }
 
-pub fn validate_username(username: &str) -> Result<(), String> {
-    if username.is_empty() {
-        return Err(String::from("username cannot be empty"));
-    }
-    if username.trim() != username {
-        return Err(String::from("username cannot start or end with spaces"));
-    }
-    if username.chars().count() > 20 {
-        return Err(String::from("username must be 20 characters or fewer"));
-    }
-    if username.ends_with('.') {
-        return Err(String::from("username cannot end with a period"));
-    }
-    if username.chars().any(|ch| {
-        ch.is_control()
-            || matches!(
-                ch,
-                '"' | '/'
-                    | '\\'
-                    | '['
-                    | ']'
-                    | ':'
-                    | ';'
-                    | '|'
-                    | '='
-                    | ','
-                    | '+'
-                    | '*'
-                    | '?'
-                    | '<'
-                    | '>'
-                    | '@'
-            )
-    }) {
-        return Err(String::from(
-            "username cannot contain any of \"/\\[]:;|=,+*?<>@",
-        ));
-    }
-    if username.chars().all(|ch| ch == '.' || ch.is_whitespace()) {
-        return Err(String::from("username cannot be only dots or spaces"));
-    }
-    let upper = username.to_ascii_uppercase();
-    if is_reserved_name(&upper) {
-        return Err(format!("'{username}' is a reserved Windows device name"));
-    }
-    return Ok(());
-}
-
-fn is_reserved_name(upper: &str) -> bool {
-    if matches!(upper, "CON" | "PRN" | "AUX" | "NUL" | "CLOCK$") {
-        return true;
-    }
-    for prefix in ["COM", "LPT"] {
-        if let Some(rest) = upper.strip_prefix(prefix)
-            && rest.len() == 1
-            && rest.as_bytes()[0].is_ascii_digit()
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-pub fn validate_password(password: &str, confirm: &str) -> Result<(), String> {
-    if password.is_empty() {
-        return Err(String::from("password cannot be empty"));
-    }
-    if password.chars().count() > 127 {
-        return Err(String::from("password is too long"));
-    }
-    if password.chars().any(char::is_control) {
-        return Err(String::from("password cannot contain control characters"));
-    }
-    if password != confirm {
-        return Err(String::from("passwords do not match"));
-    }
-    return Ok(());
-}
-
-pub fn validate_credentials(username: &str, password: &str, confirm: &str) -> Result<(), String> {
-    validate_username(username)?;
-    validate_password(password, confirm)?;
-    return Ok(());
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct DeployPlan {
-    pub tier: InteractionTier,
-    pub disk_number: u32,
-    pub disk_model: String,
-    pub disk_bytes: u64,
-    pub layout: Layout,
-    pub partition_plan: PartitionPlan,
-    pub image_path: Option<PathBuf>,
-    pub edition_index: u32,
-    pub edition_name: String,
-    pub tweak_ids: Vec<String>,
-    pub username: String,
-    pub password: String,
-    pub wipe_choice: Option<WipeChoice>,
-}
-
-impl fmt::Debug for DeployPlan {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        return formatter
-            .debug_struct("DeployPlan")
-            .field("tier", &self.tier)
-            .field("disk_number", &self.disk_number)
-            .field("disk_model", &self.disk_model)
-            .field("disk_bytes", &self.disk_bytes)
-            .field("layout", &self.layout)
-            .field("partition_plan", &self.partition_plan)
-            .field("image_path", &self.image_path)
-            .field("edition_index", &self.edition_index)
-            .field("edition_name", &self.edition_name)
-            .field("tweak_ids", &self.tweak_ids)
-            .field("username", &self.username)
-            .field("password", &"<redacted>")
-            .field("wipe_choice", &self.wipe_choice)
-            .finish();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::deploy::disks::Bus;
-    use crate::tui::deploy::layout::{self, GIB};
+    use crate::deploy::disks::Bus;
+    use crate::deploy::layout::{self, GIB};
+    use crate::deploy::plan::WipeChoice;
 
     fn disk(volumes: Vec<Volume>) -> Disk {
         return Disk {
@@ -265,6 +143,7 @@ mod tests {
             size_bytes: 512 * GIB,
             bus: Bus::Nvme,
             removable: false,
+            partitioned: !volumes.is_empty(),
             volumes,
         };
     }
@@ -276,96 +155,6 @@ mod tests {
             filesystem: String::from("NTFS"),
             windows: true,
         };
-    }
-
-    #[test]
-    fn auto_for_single_empty_fixed_disk() {
-        let disks = vec![disk(Vec::new())];
-        assert_eq!(choose_tier(&disks, None), InteractionTier::Auto);
-        assert!(!has_existing_content(&disks[0]));
-    }
-
-    #[test]
-    fn guided_for_multiple_or_non_candidate_disks() {
-        let first = disk(Vec::new());
-        let mut second = disk(Vec::new());
-        second.number = 1;
-        assert_eq!(
-            choose_tier(&[first.clone(), second], None),
-            InteractionTier::Guided
-        );
-        let mut usb = disk(Vec::new());
-        usb.bus = Bus::Usb;
-        assert_eq!(choose_tier(&[usb], None), InteractionTier::Guided);
-        assert_eq!(choose_tier(&[], None), InteractionTier::Guided);
-    }
-
-    #[test]
-    fn existing_install_escalates_unless_intent_is_predeclared() {
-        let target = disk(vec![windows_volume()]);
-        assert_eq!(
-            choose_tier(std::slice::from_ref(&target), None),
-            InteractionTier::Guided
-        );
-        assert_eq!(
-            choose_tier(std::slice::from_ref(&target), Some(WipeChoice::Wipe)),
-            InteractionTier::Auto
-        );
-        assert_eq!(
-            choose_tier(&[target], Some(WipeChoice::Preserve)),
-            InteractionTier::Auto
-        );
-    }
-
-    #[test]
-    fn tier_cycles_and_parses() {
-        assert_eq!(InteractionTier::Auto.next(), InteractionTier::Guided);
-        assert_eq!(InteractionTier::Guided.next(), InteractionTier::Shell);
-        assert_eq!(InteractionTier::Shell.next(), InteractionTier::Auto);
-        assert_eq!(
-            InteractionTier::parse("guided"),
-            Some(InteractionTier::Guided)
-        );
-        assert_eq!(
-            InteractionTier::parse("shell"),
-            Some(InteractionTier::Shell)
-        );
-        assert_eq!(InteractionTier::parse("auto"), Some(InteractionTier::Auto));
-        assert_eq!(InteractionTier::parse("other"), None);
-        assert_eq!(WipeChoice::parse("wipe"), Some(WipeChoice::Wipe));
-        assert_eq!(WipeChoice::parse("preserve"), Some(WipeChoice::Preserve));
-        assert_eq!(WipeChoice::parse("x"), None);
-    }
-
-    #[test]
-    fn username_validation_rejects_bad_names() {
-        assert!(validate_username("alice").is_ok());
-        assert!(validate_username("Alice Smith").is_ok());
-        assert!(validate_username("o'brien").is_ok());
-        assert!(validate_username("").is_err());
-        assert!(validate_username(" alice").is_err());
-        assert!(validate_username("alice.").is_err());
-        assert!(validate_username("a".repeat(21).as_str()).is_err());
-        assert!(validate_username("bad/name").is_err());
-        assert!(validate_username("bad@name").is_err());
-        assert!(validate_username("bad+name").is_err());
-        assert!(validate_username("bad:name").is_err());
-        assert!(validate_username("CON").is_err());
-        assert!(validate_username("com1").is_err());
-        assert!(validate_username("lpt9").is_err());
-        assert!(validate_username("...").is_err());
-        assert!(validate_username("ok_name-1.2").is_ok());
-    }
-
-    #[test]
-    fn password_validation_checks_empty_match_and_control() {
-        assert!(validate_password("s3cret!", "s3cret!").is_ok());
-        assert!(validate_password("", "").is_err());
-        assert!(validate_password("abc", "abd").is_err());
-        assert!(validate_password("a\nb", "a\nb").is_err());
-        assert!(validate_password(&"x".repeat(128), &"x".repeat(128)).is_err());
-        assert!(validate_credentials("alice", "pass", "pass").is_ok());
-        assert!(validate_credentials("alice", "pass", "no").is_err());
     }
 
     #[test]
@@ -382,43 +171,71 @@ mod tests {
         target.number = 2;
         let layout = Layout::WholeDisk;
         let partition_plan = layout::plan(target.size_bytes, &layout).unwrap();
-        let lines = wipe_confirm_lines(&target, &layout, &partition_plan);
+        let lines = wipe_confirm_lines(
+            &target,
+            &layout,
+            &partition_plan,
+            Some(WipeChoice::Wipe),
+            Some(WipeMode::Quick),
+            "Windows 11 Pro",
+        );
         let text = lines.join("\n");
-        assert!(text.contains("disk 2"));
+        assert!(text.contains("Disk 2"));
         assert!(text.contains("ACME SSD"));
         assert!(text.contains("Windows install C:"));
-        assert!(text.contains("data volume D:"));
+        assert!(text.contains("Data volume D:"));
+        assert!(text.contains("Wipe method: Quick"));
+        assert!(text.contains("recoverable"));
         assert!(text.contains("Windows C:"));
         assert!(text.contains("EFI system"));
         assert!(text.contains("MSR"));
         assert!(text.contains("WinRE recovery"));
-        assert!(text.contains("other disks are not touched"));
+        assert!(text.contains("Other disks are not touched"));
+        assert!(!text.contains("Home edition"));
         assert!(!text.contains("Disk 1"));
     }
 
     #[test]
-    fn plan_debug_redacts_password() {
-        let target = disk(Vec::new());
+    fn wipe_confirmation_shows_media_default_and_home_caveat() {
+        let target = disk(vec![windows_volume()]);
         let layout = Layout::WholeDisk;
         let partition_plan = layout::plan(target.size_bytes, &layout).unwrap();
-        let plan = DeployPlan {
-            tier: InteractionTier::Auto,
-            disk_number: target.number,
-            disk_model: target.model.clone(),
-            disk_bytes: target.size_bytes,
-            layout,
-            partition_plan,
-            image_path: Some(PathBuf::from(r"D:\sources\install.wim")),
-            edition_index: 3,
-            edition_name: String::from("Windows 11 Pro"),
-            tweak_ids: vec![String::from("telemetry-policy")],
-            username: String::from("alice"),
-            password: String::from("hunter2"),
-            wipe_choice: None,
-        };
-        let debug = format!("{plan:?}");
-        assert!(!debug.contains("hunter2"));
-        assert!(debug.contains("<redacted>"));
-        assert!(debug.contains("install.wim"));
+        let text = wipe_confirm_lines(
+            &target,
+            &layout,
+            &partition_plan,
+            Some(WipeChoice::Wipe),
+            None,
+            "Windows 11 Home (index 1)",
+        )
+        .join("\n");
+        assert!(text.contains("Wipe method: Secure erase"));
+        assert!(text.contains("(media default)"));
+        assert!(text.contains("firmware"));
+        assert!(text.contains("nothing falls back"));
+        assert!(text.contains(HOME_OOBE_CAVEAT));
+    }
+
+    #[test]
+    fn preserve_confirmation_says_no_wipe_and_keeps_partitioned_content() {
+        let mut target = disk(Vec::new());
+        target.partitioned = true;
+        let layout = Layout::WholeDisk;
+        let partition_plan = layout::plan(target.size_bytes, &layout).unwrap();
+        let text = wipe_confirm_lines(
+            &target,
+            &layout,
+            &partition_plan,
+            Some(WipeChoice::Preserve),
+            None,
+            "Windows 11 Pro",
+        )
+        .join("\n");
+        assert!(text.contains("Existing content: kept."));
+        assert!(text.contains("partitions but no mounted volume"));
+        assert!(text.contains("Wipe method: Preserve"));
+        assert!(text.contains("No wipe is applied"));
+        assert!(text.contains("Only your selected personal files are kept."));
+        assert!(!text.contains("All data on this disk is erased"));
     }
 }

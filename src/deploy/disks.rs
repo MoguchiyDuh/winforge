@@ -66,6 +66,7 @@ pub struct Disk {
     pub size_bytes: u64,
     pub bus: Bus,
     pub removable: bool,
+    pub partitioned: bool,
     pub volumes: Vec<Volume>,
 }
 
@@ -91,7 +92,7 @@ impl Disk {
     }
 
     pub fn is_empty(&self) -> bool {
-        return self.volumes.is_empty();
+        return self.volumes.is_empty() && !self.partitioned;
     }
 
     pub fn is_candidate(&self) -> bool {
@@ -100,6 +101,9 @@ impl Disk {
 
     pub fn content_label(&self) -> String {
         if self.volumes.is_empty() {
+            if self.partitioned {
+                return String::from("partitioned (no mounted volume)");
+            }
             return String::from("empty");
         }
         let mut parts: Vec<String> = Vec::new();
@@ -193,6 +197,15 @@ pub fn parse_geometry_size(data: &[u8]) -> Option<u64> {
     return Some(size as u64);
 }
 
+pub fn parse_drive_layout_partitioned(data: &[u8]) -> Option<bool> {
+    if data.len() < 8 {
+        return None;
+    }
+    let style = read_u32(data, 0)?;
+    let count = read_u32(data, 4)?;
+    return Some(matches!(style, 0 | 1) && count > 0);
+}
+
 pub fn parse_device_number(data: &[u8]) -> Option<u32> {
     if data.len() < 12 {
         return None;
@@ -211,14 +224,21 @@ pub fn parse_volume_disk_number(data: &[u8]) -> Option<u32> {
     return read_u32(data, 8);
 }
 
-fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
+pub(crate) fn read_u16(data: &[u8], offset: usize) -> Option<u16> {
+    let slice = data.get(offset..offset + 2)?;
+    let mut bytes = [0u8; 2];
+    bytes.copy_from_slice(slice);
+    return Some(u16::from_le_bytes(bytes));
+}
+
+pub(crate) fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
     let slice = data.get(offset..offset + 4)?;
     let mut bytes = [0u8; 4];
     bytes.copy_from_slice(slice);
     return Some(u32::from_le_bytes(bytes));
 }
 
-fn read_i64(data: &[u8], offset: usize) -> Option<i64> {
+pub(crate) fn read_i64(data: &[u8], offset: usize) -> Option<i64> {
     let slice = data.get(offset..offset + 8)?;
     let mut bytes = [0u8; 8];
     bytes.copy_from_slice(slice);
@@ -245,6 +265,7 @@ mod platform {
     const FILE_SHARE_READ_WRITE: u32 = 3;
     const OPEN_EXISTING: u32 = 3;
     const IOCTL_DISK_GET_DRIVE_GEOMETRY_EX: u32 = 458912;
+    const IOCTL_DISK_GET_DRIVE_LAYOUT_EX: u32 = 458832;
     const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 2954240;
     const IOCTL_STORAGE_GET_DEVICE_NUMBER: u32 = 2953344;
     const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 5636096;
@@ -301,6 +322,11 @@ mod platform {
             file_system_flags: *mut u32,
             file_system_name_buffer: *mut u16,
             file_system_name_size: u32,
+        ) -> i32;
+        fn GetVolumeNameForVolumeMountPointW(
+            volume_mount_point: *const u16,
+            volume_name: *mut u16,
+            buffer_length: u32,
         ) -> i32;
     }
 
@@ -390,7 +416,7 @@ mod platform {
             };
             if status != CR_SUCCESS {
                 return Err(format!(
-                    "cannot size disk interface list: cfgmgr32 error {status}"
+                    "Can't size the disk interface list: cfgmgr32 error {status}."
                 ));
             }
             if length == 0 {
@@ -426,7 +452,7 @@ mod platform {
             }
             return Ok(paths);
         }
-        return Err(String::from("cannot read disk interface list"));
+        return Err(String::from("Can't read the disk interface list."));
     }
 
     fn query_descriptor(handle: HANDLE) -> Option<DescriptorInfo> {
@@ -454,6 +480,19 @@ mod platform {
         let read =
             dev_io_control(handle, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, None, &mut buffer).ok()?;
         return parse_geometry_size(&buffer[..read.min(buffer.len())]);
+    }
+
+    fn query_partitioned(handle: HANDLE) -> bool {
+        let mut buffer = vec![0u8; 65536];
+        let Ok(read) = dev_io_control(
+            handle,
+            IOCTL_DISK_GET_DRIVE_LAYOUT_EX,
+            None,
+            &mut buffer,
+        ) else {
+            return false;
+        };
+        return parse_drive_layout_partitioned(&buffer[..read.min(buffer.len())]).unwrap_or(false);
     }
 
     fn query_volume_disk(handle: HANDLE) -> Option<u32> {
@@ -488,6 +527,27 @@ mod platform {
             return (String::new(), String::new());
         }
         return (utf16_trim(&label), utf16_trim(&filesystem));
+    }
+
+    pub fn volume_identity(root: &str) -> (Option<String>, Option<String>) {
+        let wide_root = wide(root);
+        let mut guid_buffer = [0u16; 1024];
+        let guid_ok = unsafe {
+            GetVolumeNameForVolumeMountPointW(
+                wide_root.as_ptr(),
+                guid_buffer.as_mut_ptr(),
+                guid_buffer.len() as u32,
+            )
+        };
+        let guid = if guid_ok != 0 {
+            let text = utf16_trim(&guid_buffer);
+            if text.is_empty() { None } else { Some(text) }
+        } else {
+            None
+        };
+        let (label, _) = volume_info(root);
+        let label = if label.is_empty() { None } else { Some(label) };
+        return (guid, label);
     }
 
     fn utf16_trim(buffer: &[u16]) -> String {
@@ -557,6 +617,7 @@ mod platform {
             };
             let descriptor = query_descriptor(handle);
             let number = query_device_number(handle);
+            let partitioned = query_partitioned(handle);
             let mut size = query_size(handle);
             if size.is_none()
                 && let Some(number) = number
@@ -595,6 +656,7 @@ mod platform {
                 size_bytes: size,
                 bus: info.bus,
                 removable: info.removable,
+                partitioned,
                 volumes: Vec::new(),
             });
         }
@@ -602,6 +664,10 @@ mod platform {
         attach_volumes(&mut disks);
         return Ok(disks);
     }
+}
+
+pub fn volume_identity(root: &str) -> (Option<String>, Option<String>) {
+    return platform::volume_identity(root);
 }
 
 #[cfg(test)]
@@ -615,6 +681,7 @@ mod tests {
             size_bytes: 500_000_000_000,
             bus,
             removable,
+            partitioned: false,
             volumes: Vec::new(),
         };
     }
@@ -672,6 +739,44 @@ mod tests {
         assert_eq!(parse_volume_disk_number(&extents), Some(3));
         extents[0..4].copy_from_slice(&0u32.to_le_bytes());
         assert!(parse_volume_disk_number(&extents).is_none());
+    }
+
+    #[test]
+    fn drive_layout_partition_style_and_count_parse() {
+        assert!(parse_drive_layout_partitioned(&[0u8; 4]).is_none());
+        let mut raw = [0u8; 8];
+        raw[0..4].copy_from_slice(&2u32.to_le_bytes());
+        raw[4..8].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(parse_drive_layout_partitioned(&raw), Some(false));
+        let mut mbr = [0u8; 8];
+        mbr[0..4].copy_from_slice(&0u32.to_le_bytes());
+        mbr[4..8].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(parse_drive_layout_partitioned(&mbr), Some(true));
+        let mut gpt = [0u8; 8];
+        gpt[0..4].copy_from_slice(&1u32.to_le_bytes());
+        gpt[4..8].copy_from_slice(&3u32.to_le_bytes());
+        assert_eq!(parse_drive_layout_partitioned(&gpt), Some(true));
+        let mut raw_with_count = [0u8; 8];
+        raw_with_count[0..4].copy_from_slice(&2u32.to_le_bytes());
+        raw_with_count[4..8].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(parse_drive_layout_partitioned(&raw_with_count), Some(false));
+        let mut empty_table = [0u8; 8];
+        empty_table[4..8].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(parse_drive_layout_partitioned(&empty_table), Some(false));
+        let mut other_style = [0u8; 8];
+        other_style[0..4].copy_from_slice(&3u32.to_le_bytes());
+        other_style[4..8].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(parse_drive_layout_partitioned(&other_style), Some(false));
+    }
+
+    #[test]
+    fn partitioned_disk_without_volumes_is_not_empty() {
+        let mut hidden = disk(0, Bus::Nvme, false);
+        hidden.partitioned = true;
+        assert!(!hidden.is_empty());
+        assert_eq!(hidden.content_label(), "partitioned (no mounted volume)");
+        let empty = disk(1, Bus::Nvme, false);
+        assert!(empty.is_empty());
     }
 
     #[test]

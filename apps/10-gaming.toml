@@ -9,13 +9,15 @@ id = "Valve.Steam"
 name = "Moonlight"
 desc = "Stream games from a GameStream host"
 id = "MoonlightGameStreamingProject.Moonlight"
+fallback = { source = "github", repo = "moonlight-stream/moonlight-qt", asset = "MoonlightPortable-x64-*.zip", portable = true, bin = "." }
 
 [[app]]
 name = "Vortex"
 desc = "Mod manager for Nexus Mods game mods"
 id = "NexusMods.Vortex"
+fallback = { source = "github", repo = "Nexus-Mods/Vortex", asset = "vortex-setup-*.exe", args = "/S", match = "Vortex" }
 [[app]]
 name = "Sunshine"
 desc = "Game streaming host for Moonlight clients"
 id = "LizardByte.Sunshine"
-
+fallback = { source = "github", repo = "SunshineStream/Sunshine", asset = "Sunshine-Windows-AMD64-installer.msi", match = "Sunshine" }

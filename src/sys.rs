@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::windows::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
@@ -122,14 +122,14 @@ pub fn read_current_build() -> Result<Build, String> {
             r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
             KEY_QUERY_VALUE,
         )
-        .map_err(|err| format!("cannot open CurrentVersion key: {err}"))?;
+        .map_err(|err| format!("Couldn't open the CurrentVersion registry key: {err}."))?;
     let raw: String = key
         .get_value("CurrentBuildNumber")
-        .map_err(|err| format!("cannot read CurrentBuildNumber: {err}"))?;
+        .map_err(|err| format!("Couldn't read CurrentBuildNumber: {err}."))?;
     let number = raw
         .trim()
         .parse::<u32>()
-        .map_err(|err| format!("cannot parse CurrentBuildNumber '{raw}': {err}"))?;
+        .map_err(|err| format!("Couldn't read CurrentBuildNumber '{raw}': {err}."))?;
     let ubr = key.get_value::<u32, _>("UBR").unwrap_or(0);
     return Ok(Build { number, ubr });
 }
@@ -170,6 +170,10 @@ pub fn set_origin_sid(sid: Option<String>) {
     let _ = ORIGIN_SID.set(sid);
 }
 
+pub fn origin_sid() -> Option<String> {
+    return ORIGIN_SID.get().and_then(|sid| sid.clone());
+}
+
 pub fn foreign_user_warning() -> Option<String> {
     let origin = ORIGIN_SID.get()?.as_ref()?;
     let current = current_user_sid()?;
@@ -177,7 +181,7 @@ pub fn foreign_user_warning() -> Option<String> {
         return None;
     }
     return Some(String::from(
-        "elevated as a different account than the one that started winforge; HKCU tweaks apply to the admin account, not to the signed-in user",
+        "winforge is running as a different admin account than the one you signed in with. HKCU tweaks apply to that admin account, not to your signed-in account.",
     ));
 }
 
@@ -218,7 +222,7 @@ pub fn current_user_sid() -> Option<String> {
 
 pub fn elevate(args: &[String]) -> Result<(), String> {
     let exe = env::current_exe()
-        .map_err(|err| format!("cannot resolve current exe: {err}"))?
+        .map_err(|err| format!("Couldn't find the winforge exe path: {err}."))?
         .to_string_lossy()
         .into_owned();
     let parameters = args
@@ -254,20 +258,103 @@ pub fn elevate(args: &[String]) -> Result<(), String> {
         if result as isize > 32 {
             return Ok(());
         }
-        return Err(String::from("elevation was declined or failed"));
+        return Err(String::from("Administrator rights are needed. Approve the Windows prompt and try again."));
     }
 }
 
 pub fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<Output, String> {
-    let child = Command::new(program)
+    return run_env(program, args, None, timeout);
+}
+
+pub fn run_env(
+    program: &Path,
+    args: &[&str],
+    env: Option<(&str, &str)>,
+    timeout: Duration,
+) -> Result<Output, String> {
+    let mut command = Command::new(program);
+    command
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some((key, value)) = env {
+        command.env(key, value);
+    }
+    let child = command
         .spawn()
-        .map_err(|err| format!("cannot run {}: {err}", program.display()))?;
+        .map_err(|err| format!("Couldn't run {}: {err}.", program.display()))?;
     return wait_captured(child, timeout, &program.display().to_string());
+}
+
+pub fn split_args(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for ch in text.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            ch if ch.is_whitespace() && !quoted => {
+                if started || !current.is_empty() {
+                    out.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            ch => {
+                current.push(ch);
+                started = true;
+            }
+        }
+    }
+    if started || !current.is_empty() {
+        out.push(current);
+    }
+    return out;
+}
+
+pub fn glob_match(pattern: &str, name: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    let mut p = 0usize;
+    let mut n = 0usize;
+    let mut star: Option<(usize, usize)> = None;
+    while n < name.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == name[n]) {
+            p += 1;
+            n += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star = Some((p, n));
+            p += 1;
+        } else if let Some((star_p, star_n)) = star {
+            p = star_p + 1;
+            n = star_n + 1;
+            star = Some((star_p, star_n + 1));
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == '*' {
+        p += 1;
+    }
+    return p == pattern.len();
+}
+
+pub fn render_command(program: &str, args: &[String]) -> String {
+    let mut parts = Vec::with_capacity(args.len() + 1);
+    parts.push(program.to_owned());
+    for arg in args {
+        if arg.is_empty() || arg.chars().any(|ch| ch.is_whitespace() || ch == '"') {
+            parts.push(format!("\"{}\"", arg.replace('"', "\\\"")));
+        } else {
+            parts.push(arg.clone());
+        }
+    }
+    return parts.join(" ");
 }
 
 pub fn run_script(script: &str, timeout: Duration) -> Result<Output, String> {
@@ -360,13 +447,13 @@ impl Drop for PsHost {
 
 impl PsHost {
     fn spawn() -> Result<PsHost, String> {
-        let err_path = temp_file(&format!("winforge-ps-err-{}.log", rand_suffix()));
+        let err_path = temp_file(&format!("winforge-ps-err-{}.tmp", rand_suffix()));
         let err_file = OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
             .open(&err_path)
-            .map_err(|err| format!("cannot create powershell error log: {err}"))?;
+            .map_err(|err| format!("Couldn't create the PowerShell error log: {err}."))?;
         let mut child = Command::new(powershell_exe())
             .args([
                 "-NoLogo",
@@ -384,16 +471,16 @@ impl PsHost {
             .spawn()
             .map_err(|err| {
                 let _ = fs::remove_file(&err_path);
-                format!("cannot start powershell host: {err}")
+                format!("Couldn't start PowerShell: {err}.")
             })?;
         let stdin = child
             .stdin
             .take()
-            .ok_or(String::from("powershell host stdin missing"))?;
+            .ok_or(String::from("PowerShell input pipe is missing."))?;
         let stdout = child
             .stdout
             .take()
-            .ok_or(String::from("powershell host stdout missing"))?;
+            .ok_or(String::from("PowerShell output pipe is missing."))?;
         let buf = Arc::new(Mutex::new(Vec::new()));
         let (tx, rx) = mpsc::channel();
         let buf2 = buf.clone();
@@ -445,7 +532,7 @@ impl PsExec for PsHost {
             Ok(code) => code.parse().unwrap_or(-1),
             Err(RecvTimeoutError::Timeout) => {
                 return Err(PsExecError::Msg(format!(
-                    "powershell script timed out after {timeout:?}"
+                    "PowerShell timed out after {timeout:?}."
                 )));
             }
             Err(_) => return Err(PsExecError::Dead),
@@ -634,14 +721,14 @@ impl HostCheckout<'_> {
                 }
             }
             let Some(host) = self.slot.as_mut() else {
-                return Err(String::from("powershell host unavailable"));
+                return Err(String::from("PowerShell isn't available."));
             };
             match host.exec(line, timeout) {
                 Ok(output) => return Ok(output),
                 Err(PsExecError::Dead) => {
                     *self.slot = None;
                     if retried {
-                        return Err(String::from("powershell host died"));
+                        return Err(String::from("PowerShell stopped unexpectedly."));
                     }
                     retried = true;
                 }
@@ -676,7 +763,7 @@ pub fn shutdown_hosts() {
 }
 
 const ERR_LOG_PREFIX: &str = "winforge-ps-err-";
-const ERR_LOG_SUFFIX: &str = ".log";
+const ERR_LOG_SUFFIX: &str = ".tmp";
 const STALE_ERR_LOG_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub fn err_log_pid(name: &str) -> Option<u32> {
@@ -738,7 +825,7 @@ $tasks = @(Get-ScheduledTask -TaskName 'winforge-appx-*' -ErrorAction SilentlyCo
 foreach ($item in $tasks) { Unregister-ScheduledTask -TaskName $item.TaskName -TaskPath $item.TaskPath -Confirm:$false -ErrorAction SilentlyContinue }\n\
 $files = @(Get-ChildItem -Path 'C:\\ProgramData\\winforge\\appx-remove-*.ps1', 'C:\\ProgramData\\winforge\\appx-remove-*.result' -ErrorAction SilentlyContinue)\n\
 foreach ($entry in $files) { Remove-Item -LiteralPath $entry.FullName -Force -ErrorAction SilentlyContinue }\n\
-Write-Output (\"{0} task(s), {1} file(s) removed\" -f $tasks.Count, $files.Count)\n\
+Write-Output (\"Removed {0} scheduled task entries and {1} leftover files.\" -f $tasks.Count, $files.Count)\n\
 exit 0\n";
 
 pub fn cleanup_appx_workers() -> Vec<String> {
@@ -747,10 +834,10 @@ pub fn cleanup_appx_workers() -> Vec<String> {
         Ok(out) => {
             let text = output_text(&out);
             if !text.is_empty() {
-                lines.push(format!("worker leftover cleanup: {text}"));
+                lines.push(format!("Leftover cleanup: {text}"));
             }
         }
-        Err(err) => lines.push(format!("worker leftover cleanup failed: {err}")),
+        Err(err) => lines.push(format!("Leftover cleanup failed: {err}.")),
     }
     return lines;
 }
@@ -785,14 +872,14 @@ fn wait_captured(mut child: Child, timeout: Duration, program: &str) -> Result<O
                     let _ = child.wait();
                     let _ = stdout_reader.join();
                     let _ = stderr_reader.join();
-                    return Err(format!("{program} timed out after {timeout:?}"));
+                    return Err(format!("{program} timed out after {timeout:?}."));
                 }
                 thread::sleep(Duration::from_millis(100));
             }
             Err(err) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("cannot wait for {program}: {err}"));
+                return Err(format!("Couldn't wait for {program}: {err}."));
             }
         }
     };
@@ -833,7 +920,7 @@ pub fn write_temp(prefix: &str, ext: &str, data: &[u8]) -> Result<PathBuf, Strin
         std::process::id(),
         nanos()
     ));
-    fs::write(&path, data).map_err(|err| format!("cannot write {}: {err}", path.display()))?;
+    fs::write(&path, data).map_err(|err| format!("Couldn't write {}: {err}.", path.display()))?;
     return Ok(path);
 }
 
@@ -866,7 +953,7 @@ pub fn timestamp() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
     return format!(
-        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
         year,
         m,
         d,
@@ -876,19 +963,182 @@ pub fn timestamp() -> String {
     );
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Error,
+    Warn,
+    Info,
+    Debug,
+}
+
+impl Level {
+    fn label(self) -> &'static str {
+        return match self {
+            Level::Error => "ERROR",
+            Level::Warn => "WARN",
+            Level::Info => "INFO",
+            Level::Debug => "DEBUG",
+        };
+    }
+}
+
+const LOG_FILE_NAME: &str = "winforge.log";
+const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
+const LOG_BACKUPS: u32 = 2;
+const LOG_RING_LINES: usize = 500;
+
+static DEBUG_LOG: AtomicBool = AtomicBool::new(false);
+
+pub fn set_debug(enabled: bool) {
+    DEBUG_LOG.store(enabled, Ordering::Relaxed);
+    return;
+}
+
+pub fn debug_enabled() -> bool {
+    return DEBUG_LOG.load(Ordering::Relaxed);
+}
+
+fn backup_path(path: &Path, index: u32) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(format!(".{index}"));
+    return PathBuf::from(name);
+}
+
+fn rotate_log(path: &Path) {
+    let size = match fs::metadata(path) {
+        Ok(meta) => meta.len(),
+        Err(_) => return,
+    };
+    if size < LOG_MAX_BYTES {
+        return;
+    }
+    let _ = fs::remove_file(backup_path(path, LOG_BACKUPS));
+    let mut index = LOG_BACKUPS;
+    while index > 1 {
+        let from = backup_path(path, index - 1);
+        let to = backup_path(path, index);
+        if from.exists() {
+            let _ = fs::rename(&from, &to);
+        }
+        index -= 1;
+    }
+    let _ = fs::rename(path, backup_path(path, 1));
+    return;
+}
+
+fn log_candidates() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if system32("winpeshl.exe").is_file() {
+        if let Some(dir) = runtime_dir() {
+            out.push(dir.join("logs").join(LOG_FILE_NAME));
+        }
+        out.push(
+            env::temp_dir()
+                .join("winforge")
+                .join("logs")
+                .join(LOG_FILE_NAME),
+        );
+        return out;
+    }
+    let program_data = env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    out.push(
+        program_data
+            .join("winforge")
+            .join("logs")
+            .join(LOG_FILE_NAME),
+    );
+    if let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        out.push(local.join("winforge").join("logs").join(LOG_FILE_NAME));
+    }
+    out.push(
+        env::temp_dir()
+            .join("winforge")
+            .join("logs")
+            .join(LOG_FILE_NAME),
+    );
+    return out;
+}
+
+pub fn log_file_path() -> Option<PathBuf> {
+    let state = LOG.lock().unwrap_or_else(|err| err.into_inner());
+    if let Some(path) = &state.path {
+        return Some(path.clone());
+    }
+    drop(state);
+    return log_candidates().into_iter().next();
+}
+
+pub fn format_line(level: Level, component: &str, message: &str) -> String {
+    let trimmed = component.trim();
+    let component = if trimmed.is_empty() {
+        "winforge"
+    } else {
+        trimmed
+    };
+    return format!(
+        "{} {:<5} {}: {}",
+        timestamp(),
+        level.label(),
+        component,
+        message
+    );
+}
+
 struct LogState {
     lines: Vec<String>,
     file: Option<File>,
     path: Option<PathBuf>,
-    resolved: bool,
+    warned: bool,
 }
 
 static LOG: Mutex<LogState> = Mutex::new(LogState {
     lines: Vec::new(),
     file: None,
     path: None,
-    resolved: false,
+    warned: false,
 });
+
+static SECRETS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn register_secret(secret: &str) {
+    let trimmed = secret.trim();
+    if trimmed.chars().count() < 4 {
+        return;
+    }
+    let mut secrets = SECRETS.lock().unwrap_or_else(|err| err.into_inner());
+    if secrets.iter().any(|existing| existing == trimmed) {
+        return;
+    }
+    secrets.push(trimmed.to_owned());
+    secrets.sort_by(|left, right| right.chars().count().cmp(&left.chars().count()));
+}
+
+pub fn register_secrets<'a>(secrets: impl IntoIterator<Item = &'a str>) {
+    for secret in secrets {
+        register_secret(secret);
+    }
+}
+
+fn redact_with(secrets: &[String], text: &str) -> String {
+    let mut usable = secrets
+        .iter()
+        .map(String::as_str)
+        .filter(|secret| secret.chars().count() >= 4)
+        .collect::<Vec<&str>>();
+    usable.sort_by(|left, right| right.chars().count().cmp(&left.chars().count()));
+    let mut out = text.to_owned();
+    for secret in usable {
+        out = out.replace(secret, "<redacted>");
+    }
+    return out;
+}
+
+pub fn redact(text: &str) -> String {
+    let secrets = SECRETS.lock().unwrap_or_else(|err| err.into_inner());
+    return redact_with(&secrets, text);
+}
 
 thread_local! {
     static TAG: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -912,42 +1162,143 @@ pub fn tag(tweak: &str) -> LogTag {
     return LogTag(previous);
 }
 
-fn log_path() -> Option<PathBuf> {
-    let base = env::var_os("ProgramData")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-    let dir = base.join("winforge").join("logs");
-    if fs::create_dir_all(&dir).is_err() {
-        return None;
+pub fn runtime_dir() -> Option<PathBuf> {
+    return env::current_exe().ok()?.parent().map(Path::to_path_buf);
+}
+
+fn push_ring(lines: &mut Vec<String>, line: String) {
+    lines.push(line);
+    if lines.len() > LOG_RING_LINES {
+        let overflow = lines.len() - LOG_RING_LINES;
+        lines.drain(0..overflow);
     }
-    return Some(dir.join(format!("{}.log", timestamp())));
+    return;
+}
+
+fn warn_state(state: &mut LogState, message: String) {
+    if state.warned {
+        return;
+    }
+    state.warned = true;
+    eprintln!("winforge: {message}");
+    let line = format_line(Level::Warn, "log", &redact(&message));
+    push_ring(&mut state.lines, line);
+    return;
+}
+
+fn open_log(state: &mut LogState) {
+    if state.file.is_some() {
+        return;
+    }
+    let candidates = log_candidates();
+    if state.path.is_none() {
+        state.path = candidates.first().cloned();
+    }
+    let mut last_error: Option<(PathBuf, io::Error)> = None;
+    for path in candidates {
+        let Some(parent) = path.parent() else {
+            continue;
+        };
+        if let Err(err) = fs::create_dir_all(parent) {
+            last_error = Some((path, err));
+            continue;
+        }
+        rotate_log(&path);
+        match OpenOptions::new().create(true).append(true).open(&path) {
+            Ok(file) => {
+                state.path = Some(path);
+                state.file = Some(file);
+                return;
+            }
+            Err(err) => last_error = Some((path, err)),
+        }
+    }
+    let message = match last_error {
+        Some((path, err)) => format!("Couldn't write the log {}: {err}.", path.display()),
+        None => String::from("Can't find the log folder."),
+    };
+    warn_state(state, message);
+    return;
+}
+
+pub fn init_log() -> Option<PathBuf> {
+    if let Ok(value) = env::var("WINFORGE_LOG_LEVEL")
+        && value.trim().eq_ignore_ascii_case("debug")
+    {
+        set_debug(true);
+    }
+    let mut state = LOG.lock().unwrap_or_else(|err| err.into_inner());
+    open_log(&mut state);
+    return state.path.clone();
+}
+
+pub fn log_at(level: Level, component: &str, line: &str) -> String {
+    if level == Level::Debug && !debug_enabled() {
+        return String::new();
+    }
+    let tag = TAG.try_with(|cell| cell.borrow().clone()).unwrap_or(None);
+    let component = match (component.trim(), tag) {
+        ("", Some(tag)) => format!("tweak:{tag}"),
+        ("", None) => String::from("winforge"),
+        (value, _) => value.to_owned(),
+    };
+    let text = format_line(level, &component, &redact(line));
+    let mut state = LOG.lock().unwrap_or_else(|err| err.into_inner());
+    push_ring(&mut state.lines, text.clone());
+    open_log(&mut state);
+    let failure = match state.file.as_mut() {
+        Some(file) => writeln!(file, "{text}").err(),
+        None => None,
+    };
+    if let Some(err) = failure {
+        let path = state
+            .path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| String::from("<unknown>"));
+        state.file = None;
+        warn_state(&mut state, format!("Couldn't write the log {path}: {err}."));
+        return text;
+    }
+    let over_limit = state
+        .file
+        .as_ref()
+        .and_then(|file| file.metadata().ok())
+        .map(|meta| meta.len() >= LOG_MAX_BYTES)
+        .unwrap_or(false);
+    if over_limit
+        && let Some(path) = state.path.clone()
+    {
+        state.file = None;
+        rotate_log(&path);
+        open_log(&mut state);
+    }
+    return text;
+}
+
+pub fn info(component: &str, line: &str) {
+    let _ = log_at(Level::Info, component, line);
+    return;
+}
+
+pub fn warn(component: &str, line: &str) {
+    let _ = log_at(Level::Warn, component, line);
+    return;
+}
+
+pub fn error(component: &str, line: &str) {
+    let _ = log_at(Level::Error, component, line);
+    return;
+}
+
+pub fn debug(component: &str, line: &str) {
+    let _ = log_at(Level::Debug, component, line);
+    return;
 }
 
 pub fn log(line: &str) {
-    let stamp = timestamp();
-    let tag = TAG.try_with(|cell| cell.borrow().clone()).unwrap_or(None);
-    let text = match tag {
-        Some(tag) => format!("{stamp} [{tag}] {line}"),
-        None => format!("{stamp} {line}"),
-    };
-    let mut state = LOG.lock().unwrap_or_else(|err| err.into_inner());
-    state.lines.push(text.clone());
-    if state.lines.len() > 500 {
-        let overflow = state.lines.len() - 500;
-        state.lines.drain(0..overflow);
-    }
-    if !state.resolved {
-        state.resolved = true;
-        state.path = log_path();
-    }
-    if state.file.is_none()
-        && let Some(path) = state.path.as_ref()
-    {
-        state.file = OpenOptions::new().create(true).append(true).open(path).ok();
-    }
-    if let Some(file) = state.file.as_mut() {
-        let _ = writeln!(file, "{text}");
-    }
+    let _ = log_at(Level::Info, "", line);
+    return;
 }
 
 pub fn log_tail(max: usize) -> Vec<String> {
@@ -1228,23 +1579,79 @@ mod tests {
             .iter()
             .find(|line| line.ends_with(&inner))
             .expect("tagged line missing");
-        assert!(tagged.contains(&format!("[{marker}]")), "{tagged}");
+        assert!(tagged.contains(&format!("tweak:{marker}: {inner}")), "{tagged}");
         let plain = lines
             .iter()
             .find(|line| line.ends_with(&outer))
             .expect("untagged line missing");
-        assert!(!plain.contains(&format!("[{marker}]")), "{plain}");
+        assert!(plain.contains(&format!("winforge: {outer}")), "{plain}");
+        assert!(!plain.contains(&format!("tweak:{marker}")), "{plain}");
     }
 
     #[test]
-    fn err_log_pid_parses_only_worker_logs() {
-        assert_eq!(err_log_pid("winforge-ps-err-123-456.log"), Some(123));
-        assert_eq!(err_log_pid("winforge-ps-err-42-7.log"), Some(42));
-        assert_eq!(err_log_pid("winforge-ps-err-0-1.log"), Some(0));
-        assert_eq!(err_log_pid("winforge-ps-err-x-1.log"), None);
-        assert_eq!(err_log_pid("winforge-ps-err-123-1.txt"), None);
-        assert_eq!(err_log_pid("winforge-ps-123-1.log"), None);
-        assert_eq!(err_log_pid("winforge-ps-err-.log"), None);
+    fn log_path_is_a_single_rotating_file_under_logs() {
+        let candidates = log_candidates();
+        assert!(!candidates.is_empty());
+        let first = &candidates[0];
+        assert_eq!(first.file_name().unwrap(), "winforge.log");
+        assert_eq!(first.parent().unwrap().file_name().unwrap(), "logs");
+        let path = log_file_path().unwrap();
+        assert_eq!(path.file_name().unwrap(), "winforge.log");
+    }
+
+    #[test]
+    fn log_rotation_keeps_two_backups() {
+        let dir = env::temp_dir().join(format!("winforge-log-test-{}", rand_suffix()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("winforge.log");
+        let big = vec![b'x'; (LOG_MAX_BYTES as usize) + 1];
+        fs::write(&path, &big).unwrap();
+        fs::write(backup_path(&path, 1), b"older").unwrap();
+        rotate_log(&path);
+        assert!(!path.exists());
+        assert_eq!(fs::read(backup_path(&path, 1)).unwrap(), big);
+        assert_eq!(fs::read(backup_path(&path, 2)).unwrap(), b"older");
+        fs::write(&path, &big).unwrap();
+        rotate_log(&path);
+        assert_eq!(fs::read(backup_path(&path, 1)).unwrap(), big);
+        assert_eq!(fs::read(backup_path(&path, 2)).unwrap(), big);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formatted_lines_have_timestamp_level_and_component() {
+        let line = format_line(Level::Warn, "deploy", "hello");
+        assert!(line.ends_with(" WARN  deploy: hello"), "{line}");
+        assert_eq!(line.as_bytes().get(4), Some(&b'-'));
+        assert!(line.contains('T') && line.ends_with("hello"));
+        let info = format_line(Level::Info, "tweak:abc", "ok");
+        assert!(info.ends_with(" INFO  tweak:abc: ok"), "{info}");
+    }
+
+    #[test]
+    fn registered_secrets_are_redacted_from_log_lines() {
+        let secret = format!("sec-{}", rand_suffix());
+        let marker = format!("marker-{}", rand_suffix());
+        register_secret(&secret);
+        log(&format!("{marker} {secret}"));
+        let lines = log_tail(500);
+        let line = lines
+            .iter()
+            .find(|line| line.contains(&marker))
+            .expect("logged line missing");
+        assert!(!line.contains(&secret), "{line}");
+        assert!(line.contains("<redacted>"), "{line}");
+    }
+
+    #[test]
+    fn err_log_pid_parses_only_worker_temp_files() {
+        assert_eq!(err_log_pid("winforge-ps-err-123-456.tmp"), Some(123));
+        assert_eq!(err_log_pid("winforge-ps-err-42-7.tmp"), Some(42));
+        assert_eq!(err_log_pid("winforge-ps-err-0-1.tmp"), Some(0));
+        assert_eq!(err_log_pid("winforge-ps-err-x-1.tmp"), None);
+        assert_eq!(err_log_pid("winforge-ps-err-123-1.log"), None);
+        assert_eq!(err_log_pid("winforge-ps-123-1.tmp"), None);
+        assert_eq!(err_log_pid("winforge-ps-err-.tmp"), None);
     }
 
     #[test]
@@ -1252,12 +1659,12 @@ mod tests {
         let old = Duration::from_secs(25 * 60 * 60);
         let fresh = Duration::from_secs(60);
         let running = |pid: u32| pid == 100;
-        assert!(stale_err_log("winforge-ps-err-100-1.log", old, &running));
-        assert!(!stale_err_log("winforge-ps-err-100-1.log", fresh, &running));
-        assert!(stale_err_log("winforge-ps-err-200-1.log", fresh, &running));
-        assert!(stale_err_log("winforge-ps-err-200-1.log", old, &running));
-        assert!(!stale_err_log("winforge-ps-err-bad-1.log", old, &running));
-        assert!(!stale_err_log("other-100-1.log", old, &running));
+        assert!(stale_err_log("winforge-ps-err-100-1.tmp", old, &running));
+        assert!(!stale_err_log("winforge-ps-err-100-1.tmp", fresh, &running));
+        assert!(stale_err_log("winforge-ps-err-200-1.tmp", fresh, &running));
+        assert!(stale_err_log("winforge-ps-err-200-1.tmp", old, &running));
+        assert!(!stale_err_log("winforge-ps-err-bad-1.tmp", old, &running));
+        assert!(!stale_err_log("other-100-1.tmp", old, &running));
     }
 
     struct DropHost(Arc<Mutex<usize>>);

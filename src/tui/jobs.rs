@@ -45,8 +45,8 @@ pub enum Event {
     Cancelled { ids: Vec<String> },
     TweakStarted { id: String },
     TweakFinished { id: String, outcome: Outcome },
-    AppStarted { id: String, task: AppTask },
-    AppFinished { id: String, task: AppTask, result: String },
+    AppStarted { id: String, task: AppTask, fallback: bool },
+    AppFinished { id: String, task: AppTask, result: String, fallback: bool },
     ScanFinished { report: Option<ScanReport>, failed: bool },
     WingetReady(WingetStatus),
     WingetDone { message: String },
@@ -140,6 +140,22 @@ pub struct Jobs {
     journal_error: Option<String>,
 }
 
+pub(super) fn task_title(task: AppTask) -> &'static str {
+    return match task {
+        AppTask::Install => "Install",
+        AppTask::Update => "Update",
+        AppTask::Uninstall => "Uninstall",
+    };
+}
+
+pub(super) fn task_progress(task: AppTask) -> &'static str {
+    return match task {
+        AppTask::Install => "Installing",
+        AppTask::Update => "Updating",
+        AppTask::Uninstall => "Uninstalling",
+    };
+}
+
 impl Jobs {
     pub fn start(packs: Arc<Vec<Pack>>) -> Jobs {
         return Jobs::assemble(
@@ -163,8 +179,8 @@ impl Jobs {
         let executor = match executor::Executor::start(Arc::clone(&packs), options) {
             Ok(executor) => Some(executor),
             Err(message) => {
-                sys::log(&format!("executor unavailable: {message}"));
-                let _ = tx.send(Event::Note(format!("executor unavailable: {message}")));
+                sys::error("executor", &format!("Background work unavailable: {message}"));
+                let _ = tx.send(Event::Note(format!("Background work unavailable: {message}")));
                 journal_error = Some(message);
                 None
             }
@@ -264,7 +280,7 @@ impl Jobs {
 
     fn submit_app(&mut self, app: App, task: AppTask) {
         let id = app.id.clone();
-        let label = format!("{} {}", task.verb(), app.name);
+        let label = format!("{} {}", task_title(task), app.name);
         let _ = self.tx.send(Event::Queued {
             ids: vec![id.clone()],
         });
@@ -329,7 +345,7 @@ impl Jobs {
         if let Some(executor) = self.executor.take()
             && let Err(message) = executor.shutdown()
         {
-            sys::log(&format!("executor shutdown failed: {message}"));
+            sys::error("executor", &format!("Background worker shutdown failed: {message}"));
         }
     }
 
@@ -371,11 +387,13 @@ impl Jobs {
                     let _ = self.tx.send(Event::Cancelled { ids: vec![id] });
                 }
             }
-            executor::Event::AppStarted { id, task, .. } => {
-                let _ = self.tx.send(Event::AppStarted { id, task });
+            executor::Event::AppStarted {
+                id, task, fallback, ..
+            } => {
+                let _ = self.tx.send(Event::AppStarted { id, task, fallback });
             }
             executor::Event::AppFinished {
-                job, id, task, result,
+                job, id, task, result, fallback,
             } => {
                 if let Some(tracked) = self.jobs.get_mut(&job) {
                     if matches!(result, OpResult::Failed(_)) {
@@ -388,6 +406,7 @@ impl Jobs {
                     id,
                     task,
                     result: result.label(),
+                    fallback,
                 });
             }
             executor::Event::AppCancelled { id, .. } => {
@@ -466,7 +485,7 @@ fn run_lane(lane: Arc<Lane>, tx: Sender<Event>) {
 }
 
 fn scan(tx: &Sender<Event>) {
-    let _ = tx.send(Event::Note(String::from("scanning installed apps")));
+    let _ = tx.send(Event::Note(String::from("Scanning installed apps…")));
     let apps = crate::catalog::app_groups()
         .into_iter()
         .flat_map(|group| group.app)
@@ -474,7 +493,12 @@ fn scan(tx: &Sender<Event>) {
     match winget::scan(&apps) {
         Ok(report) => {
             for error in &report.errors {
-                sys::log(&format!("apps: scan: {error}"));
+                sys::warn("apps", &format!("App scan: {error}"));
+            }
+            for (id, scan) in &report.github {
+                if let Some(error) = &scan.error {
+                    sys::warn("apps", &format!("App scan for {id}: {error}"));
+                }
             }
             let _ = tx.send(Event::ScanFinished {
                 report: Some(report),
@@ -482,7 +506,7 @@ fn scan(tx: &Sender<Event>) {
             });
         }
         Err(message) => {
-            sys::log(&format!("apps: scan failed: {message}"));
+            sys::error("apps", &format!("App scan failed: {message}"));
             let _ = tx.send(Event::ScanFinished {
                 report: None,
                 failed: true,
@@ -492,27 +516,27 @@ fn scan(tx: &Sender<Event>) {
 }
 
 fn repair(tx: &Sender<Event>) {
-    sys::log("winget: repair started");
+    sys::info("winget", "WinGet repair started.");
     if !winget::available() {
         let _ = tx.send(Event::Note(String::from(
-            "winget missing; installing it (needs internet)",
+            "WinGet is missing. Installing it now (needs internet)…",
         )));
         if let Err(message) = winget::ensure() {
-            sys::log(&format!("winget: bootstrap failed: {message}"));
+            sys::error("winget", &format!("WinGet install failed: {message}"));
         }
     }
     let mut done = 0;
     let mut failed = 0;
     match winget::repair() {
         Ok(text) => {
-            sys::log(&format!("winget: {text}"));
+            sys::info("winget", &text);
             let _ = tx.send(Event::Note(text.clone()));
             let _ = tx.send(Event::WingetDone { message: text });
             done += 1;
         }
         Err(message) => {
-            sys::log(&format!("winget: repair failed: {message}"));
-            let text = format!("repair failed: {message}");
+            sys::error("winget", &format!("WinGet repair failed: {message}"));
+            let text = format!("WinGet repair failed: {message}.");
             let _ = tx.send(Event::Note(text.clone()));
             let _ = tx.send(Event::WingetDone { message: text });
             failed += 1;
@@ -520,7 +544,7 @@ fn repair(tx: &Sender<Event>) {
     }
     let _ = tx.send(Event::Finished(RunSummary {
         kind: Kind::Repair,
-        label: String::from("repair winget"),
+        label: String::from("Repair WinGet"),
         touched: Vec::new(),
         done,
         skipped: 0,
@@ -529,29 +553,29 @@ fn repair(tx: &Sender<Event>) {
 }
 
 fn install_winget(tx: &Sender<Event>) {
-    sys::log("winget: install started (needs internet)");
+    sys::info("winget", "WinGet install started (needs internet).");
     let _ = tx.send(Event::Note(String::from(
-        "installing winget (needs internet)",
+        "Installing WinGet (needs internet)…",
     )));
     let mut done = 0;
     let mut failed = 0;
     match winget::ensure() {
         Ok(()) => {
-            let text = String::from("winget installed");
-            sys::log(&format!("winget: {text}"));
+            let text = String::from("WinGet installed.");
+            sys::info("winget", &text);
             let _ = tx.send(Event::WingetDone { message: text });
             done += 1;
         }
         Err(message) => {
-            let text = format!("install failed: {message}");
-            sys::log(&format!("winget: {text}"));
+            let text = format!("WinGet install failed: {message}.");
+            sys::error("winget", &text);
             let _ = tx.send(Event::WingetDone { message: text });
             failed += 1;
         }
     }
     let _ = tx.send(Event::Finished(RunSummary {
         kind: Kind::Repair,
-        label: String::from("install winget"),
+        label: String::from("Install WinGet"),
         touched: Vec::new(),
         done,
         skipped: 0,
@@ -566,18 +590,18 @@ fn mas(tx: &Sender<Event>) {
         Ok(()) => {
             done += 1;
             let _ = tx.send(Event::Note(String::from(
-                "activation window opened; nothing is changed here",
+                "The activation window opened. Nothing is changed here.",
             )));
         }
         Err(message) => {
             failed += 1;
-            sys::log(&format!("mas: {message}"));
-            let _ = tx.send(Event::Note(format!("activation failed: {message}")));
+            sys::error("mas", &message);
+            let _ = tx.send(Event::Note(format!("Activation failed: {message}.")));
         }
     }
     let _ = tx.send(Event::Finished(RunSummary {
         kind: Kind::Mas,
-        label: String::from("open activation"),
+        label: String::from("Open activation"),
         touched: Vec::new(),
         done,
         skipped: 0,

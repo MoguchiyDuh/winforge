@@ -6,22 +6,37 @@ pub struct Hit {
     pub tweak: usize,
 }
 
-#[derive(Default)]
 pub struct Search {
     query: String,
     hits: Vec<Hit>,
     index: Option<usize>,
+    editing: bool,
 }
 
 impl Search {
     pub fn new() -> Search {
-        return Search::default();
+        return Search {
+            query: String::new(),
+            hits: Vec::new(),
+            index: None,
+            editing: true,
+        };
     }
 
+    pub fn accept(&mut self) {
+        self.editing = false;
+    }
+
+    pub fn is_editing(&self) -> bool {
+        return self.editing;
+    }
+
+    #[cfg(test)]
     pub fn query(&self) -> &str {
         return &self.query;
     }
 
+    #[cfg(test)]
     pub fn hits(&self) -> &[Hit] {
         return &self.hits;
     }
@@ -30,12 +45,24 @@ impl Search {
         return self.query.is_empty();
     }
 
-    pub fn label(&self) -> String {
+    pub fn contains(&self, pack: usize, tweak: usize) -> bool {
+        return self.hits.contains(&Hit { pack, tweak });
+    }
+
+    pub fn pack_has_hits(&self, pack: usize) -> bool {
+        return self.hits.iter().any(|hit| hit.pack == pack);
+    }
+
+    pub fn header_label(&self) -> String {
         if self.query.is_empty() {
+            if self.editing {
+                return String::from("/_");
+            }
             return String::new();
         }
+        let cursor = if self.editing { "_" } else { "" };
         let position = self.index.map(|index| index + 1).unwrap_or(0);
-        return format!("/{position} of {}", self.hits.len());
+        return format!("/{}{cursor}  {position}/{}", self.query, self.hits.len());
     }
 
     pub fn push(&mut self, packs: &[Pack], ch: char) -> Option<Hit> {
@@ -58,6 +85,7 @@ impl Search {
         self.query.clear();
         self.hits.clear();
         self.index = None;
+        self.editing = false;
     }
 
     pub fn current(&self) -> Option<Hit> {
@@ -234,7 +262,7 @@ reset = 1
         assert_eq!(search.query(), "telemetry");
         assert_eq!(search.hits().len(), 2);
         assert_eq!(last, Some(Hit { pack: 0, tweak: 0 }));
-        assert_eq!(search.label(), "/1 of 2");
+        assert_eq!(search.header_label(), "/telemetry_  1/2");
         search.push(&packs, 'p');
         assert_eq!(search.query(), "telemetryp");
         search.backspace(&packs);
@@ -269,7 +297,7 @@ reset = 1
             search.push(&packs, ch);
         }
         assert_eq!(search.next(), Some(Hit { pack: 1, tweak: 0 }));
-        assert_eq!(search.label(), "/2 of 2");
+        assert_eq!(search.header_label(), "/telemetry_  2/2");
         assert_eq!(search.next(), Some(Hit { pack: 0, tweak: 0 }));
         assert_eq!(search.prev(), Some(Hit { pack: 1, tweak: 0 }));
         assert_eq!(search.prev(), Some(Hit { pack: 0, tweak: 0 }));
@@ -286,7 +314,7 @@ reset = 1
         assert_eq!(search.current(), None);
         assert_eq!(search.next(), None);
         assert_eq!(search.prev(), None);
-        assert_eq!(search.label(), "/0 of 0");
+        assert_eq!(search.header_label(), "/zzz_  0/0");
     }
 
     #[test]
@@ -314,6 +342,6 @@ reset = 1
         search.clear();
         assert!(search.is_empty());
         assert!(search.hits().is_empty());
-        assert_eq!(search.label(), "");
+        assert!(search.header_label().is_empty());
     }
 }

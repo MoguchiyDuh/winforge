@@ -20,7 +20,7 @@ pub fn run() -> Result<(), String> {
     command
         .spawn()
         .map_err(|err| format!("cannot launch MAS: {err}"))?;
-    sys::log("mas: massgravel MAS opened in a new window");
-    sys::log("mas: https://github.com/massgravel/Microsoft-Activation-Scripts");
+    sys::info("mas", "massgravel MAS opened in a new window");
+    sys::info("mas", "https://github.com/massgravel/Microsoft-Activation-Scripts");
     return Ok(());
 }

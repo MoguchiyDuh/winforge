@@ -1,3 +1,6 @@
+use crate::deploy::extras::{validate_recovery_key_path, validate_recovery_password};
+use crate::sys;
+
 pub const PERSONAL_FOLDERS: [&str; 11] = [
     "Desktop",
     "Documents",
@@ -29,8 +32,6 @@ pub const DROPPED_FILES: [&str; 5] = [
     "hiberfil.sys",
     "swapfile.sys",
 ];
-
-pub const DROPPED_ROOT_FILES: [&str; 3] = ["pagefile.sys", "hiberfil.sys", "swapfile.sys"];
 
 pub const SYSTEM_DROP_DIRS: [&str; 10] = [
     "Windows",
@@ -110,7 +111,7 @@ impl CarryFilter {
 
     pub fn validate(&self) -> Result<(), String> {
         if self.profiles.is_empty() {
-            return Err(String::from("carry filter has no profiles"));
+            return Err(String::from("No user profiles were selected to keep."));
         }
         for profile in &self.profiles {
             validate_profile_name(profile)?;
@@ -119,7 +120,7 @@ impl CarryFilter {
             let parts = validate_allowlist_entry(entry, "local")?;
             if is_local_junk(&parts) {
                 return Err(format!(
-                    "local allowlist entry '{entry}' is an excluded cache directory"
+                    "The local keep-list entry '{entry}' is a cache folder and can't be added."
                 ));
             }
         }
@@ -218,47 +219,37 @@ fn starts_with_parts(parts: &[String], prefix: &[String]) -> bool {
 }
 
 fn is_excluded_file_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    if lower.starts_with("ntuser.dat") || lower.starts_with("ntuser.") {
-        return true;
-    }
-    return DROPPED_ROOT_FILES
+    return DROPPED_FILES
         .iter()
-        .any(|file| lower == file.to_ascii_lowercase());
+        .any(|pattern| sys::glob_match(pattern, name));
 }
 
 fn is_local_junk(parts: &[String]) -> bool {
-    if parts.is_empty() {
-        return false;
+    return LOCAL_JUNK_DIRS
+        .iter()
+        .any(|pattern| junk_pattern_matches(pattern, parts));
+}
+
+fn junk_pattern_matches(pattern: &str, parts: &[String]) -> bool {
+    let mut index = 0usize;
+    for pattern_part in pattern.split('\\') {
+        let Some(part) = parts.get(index) else {
+            return false;
+        };
+        if pattern_part != "*" && !part.eq_ignore_ascii_case(pattern_part) {
+            return false;
+        }
+        index += 1;
     }
-    let first = parts[0].to_ascii_lowercase();
-    if first == "temp" || first == "crashdumps" {
-        return true;
-    }
-    if first == "microsoft"
-        && parts.len() >= 3
-        && parts[1].eq_ignore_ascii_case("Windows")
-        && (parts[2].eq_ignore_ascii_case("INetCache")
-            || parts[2].eq_ignore_ascii_case("Explorer")
-            || parts[2].eq_ignore_ascii_case("WebCache"))
-    {
-        return true;
-    }
-    if first == "packages"
-        && parts.len() >= 3
-        && (parts[2].eq_ignore_ascii_case("TempState") || parts[2].eq_ignore_ascii_case("AC"))
-    {
-        return true;
-    }
-    return false;
+    return true;
 }
 
 fn validate_profile_name(profile: &str) -> Result<(), String> {
     if profile.trim().is_empty() || profile.trim() != profile {
-        return Err(format!("invalid carry profile name '{profile}'"));
+        return Err(format!("Invalid profile name '{profile}' in the keep list."));
     }
     if profile == "." || profile == ".." {
-        return Err(format!("invalid carry profile name '{profile}'"));
+        return Err(format!("Invalid profile name '{profile}' in the keep list."));
     }
     if profile.chars().any(|ch| {
         ch.is_control()
@@ -267,7 +258,7 @@ fn validate_profile_name(profile: &str) -> Result<(), String> {
                 '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
             )
     }) {
-        return Err(format!("invalid carry profile name '{profile}'"));
+        return Err(format!("Invalid profile name '{profile}' in the keep list."));
     }
     return Ok(());
 }
@@ -275,18 +266,18 @@ fn validate_profile_name(profile: &str) -> Result<(), String> {
 fn validate_allowlist_entry(entry: &str, label: &str) -> Result<Vec<String>, String> {
     let trimmed = entry.trim();
     if trimmed.is_empty() || trimmed != entry {
-        return Err(format!("invalid {label} allowlist entry '{entry}'"));
+        return Err(format!("Invalid {label} keep-list entry: '{entry}'."));
     }
     if trimmed.contains(':') {
         return Err(format!(
-            "{label} allowlist entry must be relative: '{entry}'"
+            "The {label} keep-list entry must be a relative path: '{entry}'."
         ));
     }
     let Some(parts) = split_components(trimmed) else {
-        return Err(format!("invalid {label} allowlist entry '{entry}'"));
+        return Err(format!("Invalid {label} keep-list entry: '{entry}'."));
     };
     if parts.is_empty() {
-        return Err(format!("invalid {label} allowlist entry '{entry}'"));
+        return Err(format!("Invalid {label} keep-list entry: '{entry}'."));
     }
     return Ok(parts);
 }
@@ -310,16 +301,7 @@ impl CarryCommand {
     }
 
     pub fn render(&self) -> String {
-        let mut parts = Vec::with_capacity(self.args.len() + 1);
-        parts.push(self.program.clone());
-        for arg in &self.args {
-            if arg.is_empty() || arg.chars().any(|ch| ch.is_whitespace() || ch == '"') {
-                parts.push(format!("\"{}\"", arg.replace('"', "\\\"")));
-            } else {
-                parts.push(arg.clone());
-            }
-        }
-        return parts.join(" ");
+        return sys::render_command(&self.program, &self.args);
     }
 }
 
@@ -376,10 +358,6 @@ impl RobocopyJob {
     pub fn command(&self) -> CarryCommand {
         return CarryCommand::new("robocopy", self.args());
     }
-
-    pub fn render(&self) -> String {
-        return self.command().render();
-    }
 }
 
 pub fn robocopy_jobs(
@@ -389,8 +367,8 @@ pub fn robocopy_jobs(
     mode: RobocopyMode,
 ) -> Result<Vec<RobocopyJob>, String> {
     filter.validate()?;
-    validate_root(source_root, "source root")?;
-    validate_root(destination_root, "destination root")?;
+    validate_root(source_root, "source folder")?;
+    validate_root(destination_root, "destination folder")?;
     let files = DROPPED_FILES
         .iter()
         .map(|name| (*name).to_owned())
@@ -554,14 +532,14 @@ pub fn decide_mechanism(inputs: &MechanismInputs) -> Result<CarryDecision, Strin
     if inputs.allow_keep_partition_fallback && inputs.source_on_target {
         let reason = match &inputs.staging {
             None => String::from(
-                "no staging volume is available for the formatted target; falling back to keep-partition move+prune without formatting the source partition",
+                "No spare disk space is available to format the old Windows drive. Keeping your old files in place instead.",
             ),
             Some(staging) if staging.formatted_by_layout => format!(
-                "staging volume {} is formatted by the layout; falling back to keep-partition move+prune without formatting the source partition",
+                "Drive {} is also formatted by this layout. Keeping your old files in place instead.",
                 staging.volume
             ),
             Some(staging) => format!(
-                "staging volume {} has {} free bytes, need {}; falling back to keep-partition move+prune without formatting the source partition",
+                "Drive {} has {} bytes free, but {} bytes are needed. Keeping your old files in place instead.",
                 staging.volume,
                 staging.free_bytes,
                 staging_required_bytes(inputs.filtered_bytes)
@@ -576,14 +554,14 @@ pub fn decide_mechanism(inputs: &MechanismInputs) -> Result<CarryDecision, Strin
     let needed = staging_required_bytes(inputs.filtered_bytes);
     return Err(match &inputs.staging {
         None => format!(
-            "preserve cannot proceed: target source volume is formatted and no staging space is available (need {needed} free bytes on another volume)"
+            "Can't keep your old files: formatting the old Windows drive needs {needed} free bytes on another drive, and none is available. Choose another layout or wipe method."
         ),
         Some(staging) if staging.formatted_by_layout => format!(
-            "preserve cannot proceed: staging volume {} is also formatted by the layout (need {needed} free bytes on another volume)",
+            "Can't keep your old files: drive {} is also formatted by this layout. Free {needed} bytes on another drive or choose another layout.",
             staging.volume
         ),
         Some(staging) => format!(
-            "preserve cannot proceed: staging volume {} has {} free bytes, need {needed}",
+            "Can't keep your old files: drive {} has {} bytes free, but {needed} bytes are needed. Free up space or choose another layout.",
             staging.volume, staging.free_bytes
         ),
     });
@@ -599,32 +577,26 @@ pub fn bitlocker_unlock_command(drive: &str, key: &BitLockerKey) -> Result<Carry
     let volume = normalize_drive(drive)?;
     return match key {
         BitLockerKey::RecoveryPassword(password) => {
-            let trimmed = password.trim();
-            if trimmed.is_empty() {
-                return Err(String::from("BitLocker recovery password is empty"));
-            }
+            let password = validate_recovery_password(password)?;
             Ok(CarryCommand::new(
                 "manage-bde",
                 vec![
                     String::from("-unlock"),
                     volume,
                     String::from("-recoverypassword"),
-                    trimmed.to_owned(),
+                    password,
                 ],
             ))
         }
         BitLockerKey::RecoveryKeyFile(path) => {
-            let trimmed = path.trim();
-            if trimmed.is_empty() {
-                return Err(String::from("BitLocker recovery key file path is empty"));
-            }
+            let path = validate_recovery_key_path(path)?;
             Ok(CarryCommand::new(
                 "manage-bde",
                 vec![
                     String::from("-unlock"),
                     volume,
                     String::from("-recoverykey"),
-                    trimmed.to_owned(),
+                    path,
                 ],
             ))
         }
@@ -641,20 +613,14 @@ pub fn require_source_unlocked(
     }
     let Some(key) = unlock else {
         return Err(format!(
-            "source volume {drive} is BitLocker-locked; provide a recovery password or recovery key file so manage-bde -unlock can run before carry-over"
+            "Drive {drive} is locked by BitLocker. Provide a recovery password or a .bek recovery key file before keeping your old files."
         ));
     };
     return Ok(Some(bitlocker_unlock_command(drive, key)?));
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FirstbootHook {
-    SetupComplete,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReownPlan {
-    pub hook: FirstbootHook,
     pub root: String,
     pub account: String,
     pub commands: Vec<CarryCommand>,
@@ -668,14 +634,10 @@ impl ReownPlan {
             .map(CarryCommand::render)
             .collect::<Vec<String>>();
     }
-
-    pub fn batch_script(&self) -> String {
-        return format!("{}\r\n", self.render_lines().join("\r\n"));
-    }
 }
 
 pub fn reown_plan(windows_old_root: &str, account: &str) -> Result<ReownPlan, String> {
-    validate_root(windows_old_root, "Windows.old root")?;
+    validate_root(windows_old_root, "Windows.old folder")?;
     validate_account_name(account)?;
     let root = windows_old_root.trim().trim_end_matches(['\\', '/']).to_owned();
     let grant = format!("{account}:(OI)(CI)F");
@@ -725,7 +687,6 @@ pub fn reown_plan(windows_old_root: &str, account: &str) -> Result<ReownPlan, St
         ),
     ];
     return Ok(ReownPlan {
-        hook: FirstbootHook::SetupComplete,
         root,
         account: account.to_owned(),
         commands,
@@ -734,13 +695,13 @@ pub fn reown_plan(windows_old_root: &str, account: &str) -> Result<ReownPlan, St
 
 fn validate_account_name(account: &str) -> Result<(), String> {
     if account.trim().is_empty() || account.trim() != account {
-        return Err(format!("invalid carry account name '{account}'"));
+        return Err(format!("Invalid account name '{account}' for taking ownership of old files."));
     }
     if account.chars().count() > 20 {
-        return Err(format!("invalid carry account name '{account}'"));
+        return Err(format!("Invalid account name '{account}' for taking ownership of old files."));
     }
     if account.ends_with('.') {
-        return Err(format!("invalid carry account name '{account}'"));
+        return Err(format!("Invalid account name '{account}' for taking ownership of old files."));
     }
     if account.chars().any(|ch| {
         ch.is_control()
@@ -760,7 +721,7 @@ fn validate_account_name(account: &str) -> Result<(), String> {
                     | '?'
             )
     }) {
-        return Err(format!("invalid carry account name '{account}'"));
+        return Err(format!("Invalid account name '{account}' for taking ownership of old files."));
     }
     return Ok(());
 }
@@ -800,11 +761,11 @@ pub struct CarryPlan {
 
 pub fn build_plan(request: &CarryPlanRequest) -> Result<CarryPlan, String> {
     request.filter.validate()?;
-    validate_root(&request.roots.source_root, "source root")?;
-    validate_root(&request.roots.destination_root, "destination root")?;
+    validate_root(&request.roots.source_root, "source folder")?;
+    validate_root(&request.roots.destination_root, "destination folder")?;
     validate_root(
         &request.roots.booted_windows_old_root,
-        "booted Windows.old root",
+        "existing Windows.old folder",
     )?;
     let unlock_command =
         require_source_unlocked(request.source_locked, request.unlock.as_ref(), &request.source_drive)?;
@@ -836,10 +797,13 @@ pub fn build_plan(request: &CarryPlanRequest) -> Result<CarryPlan, String> {
                 &request.roots.source_root,
                 "Users",
             )));
-            for file in DROPPED_ROOT_FILES {
+            for pattern in DROPPED_FILES {
+                if pattern.contains('*') {
+                    continue;
+                }
                 prune_commands.push(delete_file_if_exists(&join_root(
                     &request.roots.source_root,
-                    file,
+                    pattern,
                 )));
             }
             Ok(CarryPlan {
@@ -857,15 +821,15 @@ pub fn build_plan(request: &CarryPlanRequest) -> Result<CarryPlan, String> {
         Mechanism::FormatStageRestore => {
             let Some(staging_root) = request.roots.staging_root.as_deref() else {
                 return Err(String::from(
-                    "staging root is required for format+stage+restore carry-over",
+                    "A temporary folder on another drive is needed to save your old files while the Windows drive is formatted.",
                 ));
             };
-            validate_root(staging_root, "staging root")?;
+            validate_root(staging_root, "temporary folder")?;
             if same_volume(staging_root, &request.roots.source_root)
                 || same_volume(staging_root, &request.roots.destination_root)
             {
                 return Err(String::from(
-                    "staging root must be on another volume/partition than the source and applied image",
+                    "The temporary folder must be on a different drive than the old Windows drive and the new Windows drive.",
                 ));
             }
             let pre_commands = vec![delete_dir_if_exists(staging_root)];
@@ -945,14 +909,14 @@ fn join_root(root: &str, relative: &str) -> String {
 fn validate_root(root: &str, label: &str) -> Result<(), String> {
     let trimmed = root.trim();
     if trimmed.is_empty() || trimmed != root {
-        return Err(format!("invalid {label}: '{root}'"));
+        return Err(format!("Invalid {label}: '{root}'."));
     }
     let bytes = trimmed.as_bytes();
     if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
-        return Err(format!("{label} must be an absolute drive path: '{root}'"));
+        return Err(format!("The {label} must be a full path with a drive letter: '{root}'."));
     }
     if trimmed.contains("..") {
-        return Err(format!("{label} must not contain '..': '{root}'"));
+        return Err(format!("The {label} can't contain '..': '{root}'."));
     }
     return Ok(());
 }
@@ -976,7 +940,7 @@ fn normalize_drive(drive: &str) -> Result<String, String> {
     if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return Ok(format!("{}:", trimmed[..1].to_ascii_uppercase()));
     }
-    return Err(format!("invalid drive letter: '{drive}'"));
+    return Err(format!("Invalid drive letter: '{drive}'."));
 }
 
 #[cfg(test)]
@@ -1112,9 +1076,6 @@ mod tests {
         assert!(xf_args.contains(&String::from("NTUSER.DAT*")));
         assert!(xf_args.contains(&String::from("ntuser.*")));
         assert!(xf_args.contains(&String::from("pagefile.sys")));
-        assert!(desktop.render().starts_with(
-            r"robocopy C:\Users\alice\Desktop C:\Windows.old\Users\alice\Desktop /E /MOVE /COPYALL"
-        ));
         let loose = &jobs[PERSONAL_FOLDERS.len()];
         assert_eq!(loose.source, r"C:\Users\alice");
         assert_eq!(loose.destination, r"C:\Windows.old\Users\alice");
@@ -1189,14 +1150,14 @@ mod tests {
             single_partition.mechanism,
             Mechanism::KeepPartitionMovePrune
         );
-        assert!(single_partition.warning.unwrap().contains("no staging"));
+        assert!(single_partition.warning.unwrap().contains("No spare disk space"));
 
         let no_fallback = MechanismInputs {
             allow_keep_partition_fallback: false,
             ..formatted.clone()
         };
         let err = decide_mechanism(&no_fallback).unwrap_err();
-        assert!(err.contains("no staging space"), "{err}");
+        assert!(err.contains("none is available"), "{err}");
 
         let enough = MechanismInputs {
             staging: Some(StagingSpace {
@@ -1232,7 +1193,7 @@ mod tests {
         };
         let decision = decide_mechanism(&formatted_staging).unwrap();
         assert_eq!(decision.mechanism, Mechanism::KeepPartitionMovePrune);
-        assert!(decision.warning.unwrap().contains("formatted by the layout"));
+        assert!(decision.warning.unwrap().contains("formatted by this layout"));
 
         let not_on_target = MechanismInputs {
             source_on_target: false,
@@ -1247,13 +1208,13 @@ mod tests {
         let command = bitlocker_unlock_command(
             "c:",
             &BitLockerKey::RecoveryPassword(String::from(
-                "111111-222222-333333-444444-555555-666666-777777-888888",
+                "668976-510873-597465-719598-358666-463518-550462-075460",
             )),
         )
         .unwrap();
         assert_eq!(
             command.render(),
-            "manage-bde -unlock C: -recoverypassword 111111-222222-333333-444444-555555-666666-777777-888888"
+            "manage-bde -unlock C: -recoverypassword 668976-510873-597465-719598-358666-463518-550462-075460"
         );
         let command = bitlocker_unlock_command(
             r"E:",
@@ -1266,24 +1227,51 @@ mod tests {
         );
         assert!(bitlocker_unlock_command("bad", &BitLockerKey::RecoveryPassword(String::from("x"))).is_err());
         assert!(bitlocker_unlock_command("C:", &BitLockerKey::RecoveryPassword(String::new())).is_err());
+        assert!(bitlocker_unlock_command(
+            "E:",
+            &BitLockerKey::RecoveryPassword(String::from("abc"))
+        )
+        .is_err());
+        assert!(bitlocker_unlock_command(
+            "E:",
+            &BitLockerKey::RecoveryKeyFile(String::from("F:\\bad\npath"))
+        )
+        .is_err());
         assert!(require_source_unlocked(false, None, "C:").unwrap().is_none());
         let err = require_source_unlocked(true, None, "C:").unwrap_err();
         assert!(err.contains("BitLocker"), "{err}");
+        let password = String::from("668976-510873-597465-719598-358666-463518-550462-075460");
+        assert!(
+            require_source_unlocked(true, Some(&BitLockerKey::RecoveryPassword(String::from("abc"))), "C:")
+                .is_err()
+        );
+        assert!(
+            require_source_unlocked(
+                true,
+                Some(&BitLockerKey::RecoveryPassword(String::from(
+                    "111111-222222-333333-444444-555555-666666-777777-888888"
+                ))),
+                "C:"
+            )
+            .is_err()
+        );
         let unlock = require_source_unlocked(
             true,
-            Some(&BitLockerKey::RecoveryPassword(String::from("abc"))),
+            Some(&BitLockerKey::RecoveryPassword(password.clone())),
             "C:",
         )
         .unwrap()
         .unwrap();
-        assert_eq!(unlock.render(), "manage-bde -unlock C: -recoverypassword abc");
+        assert_eq!(
+            unlock.render(),
+            format!("manage-bde -unlock C: -recoverypassword {password}")
+        );
         return;
     }
 
     #[test]
     fn reown_plan_generates_takeown_and_icacls_lines() {
         let plan = reown_plan(r"C:\Windows.old", "alice").unwrap();
-        assert_eq!(plan.hook, FirstbootHook::SetupComplete);
         assert_eq!(
             plan.render_lines(),
             vec![
@@ -1293,8 +1281,6 @@ mod tests {
                 r#"icacls C:\Windows.old /grant alice:(OI)(CI)F /t /c /q"#,
             ]
         );
-        assert!(plan.batch_script().ends_with("\r\n"));
-        assert!(plan.batch_script().contains("icacls C:\\Windows.old /grant alice:(OI)(CI)F"));
         let spaced = reown_plan(r"C:\Windows.old", "Alice Smith").unwrap();
         assert_eq!(
             spaced.render_lines()[2],

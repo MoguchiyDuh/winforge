@@ -1,25 +1,22 @@
 pub mod app;
-pub mod detect;
-pub mod disks;
 mod draw;
-pub mod editions;
-pub mod layout;
 pub mod plan;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture};
 use crossterm::execute;
 
+use crate::deploy::config::WipeMode;
+use crate::deploy::detect::{Detection, FirmwareMode, detect_environment};
+use crate::deploy::disks::{Disk, DiskSource, SystemDisks};
+use crate::deploy::editions::{self, Edition, read_editions};
+use crate::deploy::plan::{DeployPlan, InteractionTier, WipeChoice};
 use crate::tui::theme;
 
 pub use app::DeployApp;
-pub use detect::{Detection, FirmwareMode, detect_winpe, probe_system};
-pub use disks::{Disk, DiskSource, SystemDisks};
-pub use editions::{Edition, read_editions};
-pub use plan::{DeployPlan, InteractionTier, WipeChoice};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Flags {
@@ -27,6 +24,7 @@ pub struct Flags {
     pub tier: Option<InteractionTier>,
     pub image: Option<PathBuf>,
     pub wipe: Option<WipeChoice>,
+    pub wipe_mode: Option<WipeMode>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -60,29 +58,38 @@ pub fn parse_flags(args: &[String]) -> Result<Option<Flags>, String> {
             "--tier" => {
                 let value = args
                     .get(index + 1)
-                    .ok_or_else(|| String::from("--tier requires auto|guided|shell"))?;
+                    .ok_or_else(|| String::from("--tier needs a mode: auto, guided or shell."))?;
                 let tier = InteractionTier::parse(value)
-                    .ok_or_else(|| format!("unknown tier '{value}'; expected auto|guided|shell"))?;
+                    .ok_or_else(|| format!("Unknown mode '{value}'. Use auto, guided or shell."))?;
                 flags.tier = Some(tier);
                 found = true;
                 index += 2;
             }
             "--image" => {
                 let value = args.get(index + 1).ok_or_else(|| {
-                    String::from("--image requires a path to install.wim or install.esd")
+                    String::from("--image needs a path to install.wim or install.esd.")
                 })?;
                 flags.image = Some(PathBuf::from(value));
                 found = true;
                 index += 2;
             }
             "--wipe" => {
-                let value = args
-                    .get(index + 1)
-                    .ok_or_else(|| String::from("--wipe requires wipe|preserve"))?;
-                let wipe = WipeChoice::parse(value).ok_or_else(|| {
-                    format!("unknown wipe choice '{value}'; expected wipe|preserve")
+                let value = args.get(index + 1).ok_or_else(|| {
+                    String::from(
+                        "--wipe needs a method: preserve, wipe, quick, overwrite or secure-erase.",
+                    )
                 })?;
-                flags.wipe = Some(wipe);
+                if let Some(choice) = WipeChoice::parse(value) {
+                    flags.wipe = Some(choice);
+                    flags.wipe_mode = None;
+                } else if let Some(mode) = WipeMode::parse(value) {
+                    flags.wipe = Some(WipeChoice::Wipe);
+                    flags.wipe_mode = Some(mode);
+                } else {
+                    return Err(format!(
+                        "Unknown wipe method '{value}'. Use preserve, wipe, quick, overwrite or secure-erase."
+                    ));
+                }
                 found = true;
                 index += 2;
             }
@@ -95,16 +102,13 @@ pub fn parse_flags(args: &[String]) -> Result<Option<Flags>, String> {
     return Ok(Some(flags));
 }
 
-pub fn detect_environment() -> Detection {
-    return detect_winpe(&probe_system());
-}
-
 pub fn should_enter_deploy(flags: Option<&Flags>, detection: Detection) -> bool {
     if let Some(flags) = flags
         && (flags.force_winpe
             || flags.tier.is_some()
             || flags.image.is_some()
-            || flags.wipe.is_some())
+            || flags.wipe.is_some()
+            || flags.wipe_mode.is_some())
     {
         return true;
     }
@@ -113,7 +117,7 @@ pub fn should_enter_deploy(flags: Option<&Flags>, detection: Detection) -> bool 
 
 pub fn shell_stub() -> Result<(), String> {
     return Err(String::from(
-        "WinPE shell tier is a stub: the console handoff is not implemented yet",
+        "The WinPE console isn't available yet.",
     ));
 }
 
@@ -137,7 +141,7 @@ fn load_editions(
             Vec::new(),
             None,
             Some(String::from(
-                "no install.wim/install.esd found; pass --image <path> to choose an edition",
+                "No install.wim or install.esd was found. Pass --image <path> to choose an edition.",
             )),
         );
     };
@@ -148,7 +152,7 @@ fn load_editions(
                 Vec::new(),
                 Some(path.clone()),
                 Some(format!(
-                    "cannot read editions from {}: {message}",
+                    "Can't read editions from {}: {message}",
                     path.display()
                 )),
             );
@@ -166,8 +170,14 @@ pub fn run(flags: &Flags) -> Result<Outcome, String> {
     let mut notice = image_notice;
     if detection.firmware == FirmwareMode::Unknown {
         notice = Some(match notice {
-            Some(existing) => format!("{existing}; firmware mode unknown, UEFI required"),
-            None => String::from("firmware mode unknown; UEFI is required for deploy"),
+            Some(existing) => {
+                format!(
+                    "{existing} Can't detect the firmware mode. Check that the PC boots in UEFI mode, then run winforge again."
+                )
+            }
+            None => String::from(
+                "Can't detect the firmware mode. Check that the PC boots in UEFI mode, then run winforge again.",
+            ),
         });
     }
     let mut app = DeployApp::new(
@@ -176,31 +186,58 @@ pub fn run(flags: &Flags) -> Result<Outcome, String> {
         list,
         flags.tier,
         flags.wipe,
+        flags.wipe_mode,
         detection.firmware,
         notice,
     );
     app.image_path = image_path;
     let mut terminal =
-        ratatui::try_init().map_err(|err| format!("terminal setup failed: {err}"))?;
+        ratatui::try_init().map_err(|err| format!("Can't set up the terminal: {err}"))?;
     let _ = execute!(io::stdout(), EnableMouseCapture);
     let mut dirty = true;
+    let mut last_tick = Instant::now();
+    let mut failure: Option<String> = None;
     loop {
+        if app.animating() {
+            let elapsed = last_tick.elapsed();
+            if elapsed >= Duration::from_millis(super::marquee::TICK_MS) {
+                let ticks =
+                    (elapsed.as_millis() / super::marquee::TICK_MS as u128) as usize;
+                app.advance_ticks(ticks.max(1));
+                last_tick = Instant::now();
+                dirty = true;
+            }
+        } else {
+            last_tick = Instant::now();
+        }
         if dirty {
-            if terminal.draw(|frame| draw::draw(frame, &mut app)).is_err() {
+            if let Err(err) = terminal.draw(|frame| draw::draw(frame, &mut app)) {
+                failure = Some(format!("Can't update the deploy screen: {err}"));
                 break;
             }
             dirty = false;
         }
-        match event::poll(Duration::from_millis(250)) {
+        let timeout = if app.animating() {
+            Duration::from_millis(super::marquee::TICK_MS).saturating_sub(last_tick.elapsed())
+        } else {
+            Duration::from_millis(250)
+        };
+        match event::poll(timeout) {
             Ok(true) => match event::read() {
                 Ok(ev) => {
                     app.handle_event(ev);
                     dirty = true;
                 }
-                Err(_) => break,
+                Err(err) => {
+                    failure = Some(format!("Can't read keyboard input: {err}"));
+                    break;
+                }
             },
             Ok(false) => {}
-            Err(_) => break,
+            Err(err) => {
+                failure = Some(format!("Can't wait for input: {err}"));
+                break;
+            }
         }
         if app.should_quit {
             break;
@@ -208,18 +245,17 @@ pub fn run(flags: &Flags) -> Result<Outcome, String> {
     }
     let _ = execute!(io::stdout(), DisableMouseCapture);
     let _ = ratatui::try_restore();
-    let outcome = app.outcome.take().unwrap_or(Outcome::Cancelled);
-    if matches!(outcome, Outcome::Shell)
-        && let Err(message) = shell_stub()
-    {
-        eprintln!("winforge: {message}");
+    if let Some(message) = failure {
+        return Err(message);
     }
+    let outcome = app.outcome.take().unwrap_or(Outcome::Cancelled);
     return Ok(outcome);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deploy::detect::{Probe, detect_winpe, firmware_mode};
 
     fn args(list: &[&str]) -> Vec<String> {
         return list.iter().map(|item| (*item).to_owned()).collect();
@@ -237,10 +273,40 @@ mod tests {
             .unwrap();
         assert_eq!(flags.tier, Some(InteractionTier::Guided));
         assert_eq!(flags.wipe, Some(WipeChoice::Preserve));
+        assert_eq!(flags.wipe_mode, None);
         let flags = parse_flags(&args(&["--image", "D:\\sources\\install.wim"]))
             .unwrap()
             .unwrap();
         assert_eq!(flags.image, Some(PathBuf::from("D:\\sources\\install.wim")));
+    }
+
+    #[test]
+    fn flags_parse_wipe_methods_and_aliases() {
+        for (value, choice, mode) in [
+            ("preserve", WipeChoice::Preserve, None),
+            ("keep", WipeChoice::Preserve, None),
+            ("wipe", WipeChoice::Wipe, None),
+            ("clean", WipeChoice::Wipe, None),
+            ("quick", WipeChoice::Wipe, Some(WipeMode::Quick)),
+            ("overwrite", WipeChoice::Wipe, Some(WipeMode::Overwrite)),
+            ("zero-fill", WipeChoice::Wipe, Some(WipeMode::Overwrite)),
+            (
+                "secure-erase",
+                WipeChoice::Wipe,
+                Some(WipeMode::SecureErase),
+            ),
+            (
+                "crypto-erase",
+                WipeChoice::Wipe,
+                Some(WipeMode::SecureErase),
+            ),
+        ] {
+            let flags = parse_flags(&args(&["--wipe", value]))
+                .unwrap()
+                .expect("flags present");
+            assert_eq!(flags.wipe, Some(choice), "wipe for {value}");
+            assert_eq!(flags.wipe_mode, mode, "mode for {value}");
+        }
     }
 
     #[test]
@@ -250,6 +316,7 @@ mod tests {
         assert!(parse_flags(&args(&["--image"])).is_err());
         assert!(parse_flags(&args(&["--wipe"])).is_err());
         assert!(parse_flags(&args(&["--wipe", "nuke"])).is_err());
+        assert!(parse_flags(&args(&["--wipe", "overwrite-everything"])).is_err());
     }
 
     #[test]
@@ -283,17 +350,17 @@ mod tests {
 
     #[test]
     fn detection_exposes_firmware_mode() {
-        let probe = crate::tui::deploy::detect::Probe {
+        let probe = Probe {
             minint_key: true,
             installed_os: true,
             pe_firmware_type: Some(2),
-            ..crate::tui::deploy::detect::Probe::default()
+            ..Probe::default()
         };
         let detection = detect_winpe(&probe);
         assert!(detection.is_winpe);
         assert_eq!(detection.firmware, FirmwareMode::Uefi);
         assert_eq!(
-            crate::tui::deploy::detect::firmware_mode(&probe),
+            firmware_mode(&probe),
             FirmwareMode::Uefi
         );
     }
@@ -305,8 +372,8 @@ mod tests {
             disk_number: 0,
             disk_model: String::from("SSD"),
             disk_bytes: 0,
-            layout: crate::tui::deploy::layout::Layout::WholeDisk,
-            partition_plan: crate::tui::deploy::layout::PartitionPlan {
+            layout: crate::deploy::layout::Layout::WholeDisk,
+            partition_plan: crate::deploy::layout::PartitionPlan {
                 disk_bytes: 0,
                 partitions: Vec::new(),
                 unallocated_bytes: 0,
@@ -314,10 +381,15 @@ mod tests {
             image_path: None,
             edition_index: 1,
             edition_name: String::from("Windows 11 Pro"),
+            target_os: None,
+            target_build: None,
             tweak_ids: Vec::new(),
             username: String::from("alice"),
             password: String::from("secret-value"),
             wipe_choice: None,
+            wipe_mode: None,
+            locale: None,
+            keyboard: None,
         };
         let text = format!("{:?}", Outcome::Plan(Box::new(plan)));
         assert!(!text.contains("secret-value"));

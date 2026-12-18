@@ -9,6 +9,7 @@ id = "ZeroTier.ZeroTierOne"
 name = "Clash Verge Rev"
 desc = "Rule-based proxy client with a GUI (Clash Meta)"
 id = "ClashVergeRev.ClashVergeRev"
+fallback = { source = "github", repo = "clash-verge-rev/clash-verge-rev", asset = "Clash.Verge_*_x64-setup.exe", args = "/S", match = "Clash Verge" }
 
 [[app]]
 name = "Tailscale"

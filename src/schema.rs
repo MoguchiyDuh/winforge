@@ -83,6 +83,17 @@ impl Tweak {
         }
         return build_matches(self.min_build(), build);
     }
+
+    pub fn needs_admin(&self, os: Option<Os>, build: Option<Build>) -> bool {
+        if !self.applies(os, build) {
+            return false;
+        }
+        return self
+            .action
+            .iter()
+            .filter(|action| action.applies(os, build))
+            .any(|action| action.needs_admin());
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -191,6 +202,32 @@ impl Action {
             _ => None,
         };
     }
+
+    pub fn needs_admin(&self) -> bool {
+        return match self {
+            Action::Registry(act) => registry_needs_admin(act),
+            Action::Service(_) | Action::Task(_) | Action::Appx(_) | Action::Command(_) => true,
+            Action::File(act) => file_needs_admin(&act.to),
+        };
+    }
+}
+
+fn registry_needs_admin(act: &RegistryAction) -> bool {
+    if act.elevation.is_some() {
+        return true;
+    }
+    let path = act.path.to_ascii_lowercase();
+    if !path.starts_with("hkcu\\") {
+        return true;
+    }
+    return path.starts_with("hkcu\\software\\policies\\");
+}
+
+fn file_needs_admin(to: &str) -> bool {
+    let path = to.to_ascii_lowercase();
+    return !["%userprofile%", "%appdata%", "%localappdata%", "%temp%"]
+        .iter()
+        .any(|prefix| path.starts_with(prefix));
 }
 
 pub fn os_matches(want: Option<Os>, current: Option<Os>) -> bool {
@@ -427,6 +464,63 @@ pub enum OfflineAction {
     Command(OfflineCommandAction),
 }
 
+pub fn offline_command_requires_online(script: &str) -> bool {
+    let lowered = script.to_ascii_lowercase();
+    return [
+        "/enable-feature",
+        "-enable-feature",
+        "/add-capability",
+        "-add-capability",
+        "/add-package",
+        "-add-package",
+    ]
+    .iter()
+    .any(|marker| lowered.contains(marker));
+}
+
+impl OfflineAction {
+    pub fn requires_online(&self) -> bool {
+        return match self {
+            OfflineAction::Feature(act) => act.apply == FeatureOp::Enable,
+            OfflineAction::Capability(act) => act.apply == CapabilityOp::Add,
+            OfflineAction::Command(act) => offline_command_requires_online(&act.apply),
+            OfflineAction::Registry(_)
+            | OfflineAction::Service(_)
+            | OfflineAction::Appx(_) => false,
+        };
+    }
+
+    pub fn os(&self) -> Option<Os> {
+        return match self {
+            OfflineAction::Registry(act) => act.os,
+            OfflineAction::Service(act) => act.os,
+            OfflineAction::Appx(act) => act.os,
+            OfflineAction::Feature(act) => act.os,
+            OfflineAction::Capability(act) => act.os,
+            OfflineAction::Command(act) => act.os,
+        };
+    }
+
+    pub fn build(&self) -> Option<Build> {
+        let raw = match self {
+            OfflineAction::Registry(act) => act.build.as_deref(),
+            OfflineAction::Service(act) => act.build.as_deref(),
+            OfflineAction::Appx(act) => act.build.as_deref(),
+            OfflineAction::Feature(act) => act.build.as_deref(),
+            OfflineAction::Capability(act) => act.build.as_deref(),
+            OfflineAction::Command(act) => act.build.as_deref(),
+        };
+        return raw.and_then(Build::parse);
+    }
+
+    pub fn applies(&self, os: Option<Os>, build: Option<Build>) -> bool {
+        if !os_matches(self.os(), os) {
+            return false;
+        }
+        return build_matches(self.build(), build);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RegistryValue {
@@ -460,6 +554,45 @@ pub enum AppSource {
     Github,
 }
 
+impl AppSource {
+    pub fn label(self) -> &'static str {
+        return match self {
+            AppSource::Winget => "winget",
+            AppSource::Msstore => "msstore",
+            AppSource::Github => "github",
+        };
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AppFallback {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AppSource>,
+    #[serde(default, rename = "override", skip_serializing_if = "Option::is_none")]
+    pub override_: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<String>,
+    #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
+    pub match_: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_exclude: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub post: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub portable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bin_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct App {
     pub name: String,
@@ -487,6 +620,12 @@ pub struct App {
     pub bin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bin_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<AppFallback>,
+    #[serde(skip)]
+    pub package_override: Option<String>,
+    #[serde(skip)]
+    pub via_fallback: bool,
 }
 
 #[derive(Deserialize)]
@@ -517,6 +656,8 @@ struct AppDef {
     bin: Option<String>,
     #[serde(default)]
     bin_name: Option<String>,
+    #[serde(default)]
+    fallback: Option<AppFallback>,
 }
 
 impl<'de> Deserialize<'de> for App {
@@ -540,6 +681,9 @@ impl<'de> Deserialize<'de> for App {
             portable: def.portable,
             bin: def.bin,
             bin_name: def.bin_name,
+            fallback: def.fallback,
+            package_override: None,
+            via_fallback: false,
         };
         if let Some(problem) = app.source_problem() {
             return Err(serde::de::Error::custom(problem));
@@ -548,85 +692,196 @@ impl<'de> Deserialize<'de> for App {
     }
 }
 
-impl App {
-    pub fn source_problem(&self) -> Option<String> {
-        for command in &self.post {
-            if command.trim().is_empty() || command.contains('\n') || command.contains('\r') {
-                return Some(format!("post command must be one non-empty line: '{command}'"));
+fn spec_problem(
+    source: Option<AppSource>,
+    repo: Option<&str>,
+    asset: Option<&str>,
+    args: Option<&str>,
+    match_: Option<&str>,
+    asset_exclude: Option<&str>,
+    post: &[String],
+    portable: bool,
+    bin: Option<&str>,
+    bin_name: Option<&str>,
+) -> Option<String> {
+    for command in post {
+        if command.trim().is_empty() || command.contains('\n') || command.contains('\r') {
+            return Some(format!("post command must be one non-empty line: '{command}'"));
+        }
+    }
+    let github = source == Some(AppSource::Github);
+    if !github {
+        for (field, value) in [
+            ("repo", repo),
+            ("asset", asset),
+            ("asset_exclude", asset_exclude),
+            ("args", args),
+            ("match", match_),
+        ] {
+            if value.is_some() {
+                return Some(format!("{field} is only allowed with source = \"github\""));
             }
         }
-        let github = self.source == Some(AppSource::Github);
-        if !github {
-            for (field, value) in [
-                ("repo", self.repo.as_deref()),
-                ("asset", self.asset.as_deref()),
-                ("asset_exclude", self.asset_exclude.as_deref()),
-                ("args", self.args.as_deref()),
-                ("match", self.match_.as_deref()),
-            ] {
-                if value.is_some() {
-                    return Some(format!("{field} is only allowed with source = \"github\""));
-                }
-            }
-            if self.portable || self.bin.is_some() || self.bin_name.is_some() {
-                return Some(String::from(
-                    "portable, bin and bin_name are only allowed with source = \"github\"",
-                ));
-            }
-            return None;
-        }
-        let Some(repo) = self.repo.as_deref() else {
-            return Some(String::from("source = \"github\" requires repo"));
-        };
-        if repo.split('/').count() != 2
-            || repo.split('/').any(|part| part.trim().is_empty())
-            || repo.chars().any(char::is_whitespace)
-        {
-            return Some(format!("repo must be owner/name, got '{repo}'"));
-        }
-        let Some(asset) = self.asset.as_deref() else {
-            return Some(String::from("source = \"github\" requires asset"));
-        };
-        if asset.trim().is_empty() || asset.chars().any(char::is_whitespace) {
-            return Some(String::from("asset must be a non-empty glob without spaces"));
-        }
-        if let Some(exclude) = self.asset_exclude.as_deref()
-            && (exclude.trim().is_empty() || exclude.chars().any(char::is_whitespace))
-        {
+        if portable || bin.is_some() || bin_name.is_some() {
             return Some(String::from(
-                "asset_exclude must be a non-empty glob without spaces",
+                "portable, bin and bin_name are only allowed with source = \"github\"",
             ));
-        }
-        if !self.portable {
-            if self.bin.is_some() || self.bin_name.is_some() {
-                return Some(String::from("bin and bin_name require portable = true"));
-            }
-            return None;
-        }
-        if self.args.is_some() {
-            return Some(String::from("args cannot be combined with portable = true"));
-        }
-        if self.match_.is_some() {
-            return Some(String::from(
-                "match cannot be combined with portable = true",
-            ));
-        }
-        if let Some(bin) = self.bin.as_deref() {
-            if bin.trim().is_empty() || bin.split(['/', '\\']).any(|part| part == "..") {
-                return Some(format!("bin must be a relative subdirectory, got '{bin}'"));
-            }
-            if bin.starts_with(['/', '\\']) || bin.contains(':') {
-                return Some(format!("bin must be a relative subdirectory, got '{bin}'"));
-            }
-        }
-        if let Some(bin_name) = self.bin_name.as_deref()
-            && (bin_name.trim().is_empty()
-                || bin_name.contains(['/', '\\'])
-                || bin_name.contains(':'))
-        {
-            return Some(format!("bin_name must be a file name, got '{bin_name}'"));
         }
         return None;
+    }
+    let Some(repo) = repo else {
+        return Some(String::from("source = \"github\" requires repo"));
+    };
+    if repo.split('/').count() != 2
+        || repo.split('/').any(|part| part.trim().is_empty())
+        || repo.chars().any(char::is_whitespace)
+    {
+        return Some(format!("repo must be owner/name, got '{repo}'"));
+    }
+    let Some(asset) = asset else {
+        return Some(String::from("source = \"github\" requires asset"));
+    };
+    if asset.trim().is_empty() || asset.chars().any(char::is_whitespace) {
+        return Some(String::from("asset must be a non-empty glob without spaces"));
+    }
+    if let Some(exclude) = asset_exclude
+        && (exclude.trim().is_empty() || exclude.chars().any(char::is_whitespace))
+    {
+        return Some(String::from(
+            "asset_exclude must be a non-empty glob without spaces",
+        ));
+    }
+    if !portable {
+        if bin.is_some() || bin_name.is_some() {
+            return Some(String::from("bin and bin_name require portable = true"));
+        }
+        return None;
+    }
+    if args.is_some() {
+        return Some(String::from("args cannot be combined with portable = true"));
+    }
+    if match_.is_some() {
+        return Some(String::from(
+            "match cannot be combined with portable = true",
+        ));
+    }
+    if let Some(bin) = bin {
+        if bin.trim().is_empty() || bin.split(['/', '\\']).any(|part| part == "..") {
+            return Some(format!("bin must be a relative subdirectory, got '{bin}'"));
+        }
+        if bin.starts_with(['/', '\\']) || bin.contains(':') {
+            return Some(format!("bin must be a relative subdirectory, got '{bin}'"));
+        }
+    }
+    if let Some(bin_name) = bin_name
+        && (bin_name.trim().is_empty()
+            || bin_name.contains(['/', '\\'])
+            || bin_name.contains(':'))
+    {
+        return Some(format!("bin_name must be a file name, got '{bin_name}'"));
+    }
+    return None;
+}
+
+impl App {
+    pub fn source_problem(&self) -> Option<String> {
+        if let Some(problem) = spec_problem(
+            self.source,
+            self.repo.as_deref(),
+            self.asset.as_deref(),
+            self.args.as_deref(),
+            self.match_.as_deref(),
+            self.asset_exclude.as_deref(),
+            &self.post,
+            self.portable,
+            self.bin.as_deref(),
+            self.bin_name.as_deref(),
+        ) {
+            return Some(problem);
+        }
+        let Some(fallback) = &self.fallback else {
+            return None;
+        };
+        let primary = self.source.unwrap_or(AppSource::Winget);
+        let alt = fallback.source.unwrap_or(AppSource::Winget);
+        if primary == alt {
+            return Some(String::from(
+                "fallback source must differ from the primary source",
+            ));
+        }
+        if alt != AppSource::Github
+            && fallback
+                .id
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+        {
+            return Some(String::from("fallback requires id"));
+        }
+        if let Some(problem) = spec_problem(
+            fallback.source,
+            fallback.repo.as_deref(),
+            fallback.asset.as_deref(),
+            fallback.args.as_deref(),
+            fallback.match_.as_deref(),
+            fallback.asset_exclude.as_deref(),
+            &fallback.post,
+            fallback.portable,
+            fallback.bin.as_deref(),
+            fallback.bin_name.as_deref(),
+        ) {
+            return Some(format!("fallback: {problem}"));
+        }
+        return None;
+    }
+
+    pub fn package_id(&self) -> &str {
+        return self.package_override.as_deref().unwrap_or(&self.id);
+    }
+
+    pub fn fallback_source(&self) -> Option<AppSource> {
+        return self.fallback.as_ref().map(|fallback| {
+            fallback.source.unwrap_or(AppSource::Winget)
+        });
+    }
+
+    pub fn fallback_variant(&self) -> Option<App> {
+        let fallback = self.fallback.as_ref()?;
+        let source = fallback.source.unwrap_or(AppSource::Winget);
+        let package_override = if source == AppSource::Github {
+            None
+        } else {
+            Some(
+                fallback
+                    .id
+                    .clone()
+                    .unwrap_or_else(|| self.id.clone()),
+            )
+        };
+        let post = if fallback.post.is_empty() {
+            self.post.clone()
+        } else {
+            fallback.post.clone()
+        };
+        return Some(App {
+            name: self.name.clone(),
+            desc: self.desc.clone(),
+            id: self.id.clone(),
+            source: fallback.source,
+            override_: fallback.override_.clone(),
+            repo: fallback.repo.clone(),
+            asset: fallback.asset.clone(),
+            args: fallback.args.clone(),
+            match_: fallback.match_.clone(),
+            asset_exclude: fallback.asset_exclude.clone(),
+            post,
+            portable: fallback.portable,
+            bin: fallback.bin.clone(),
+            bin_name: fallback.bin_name.clone(),
+            fallback: None,
+            package_override,
+            via_fallback: true,
+        });
     }
 }
 
@@ -1064,6 +1319,151 @@ offline_safe = true
         assert_eq!(json["offline"][1]["apply"], "enable");
         assert_eq!(json["offline"][2]["type"], "capability");
         assert_eq!(json["offline"][3]["offline_safe"], true);
+        return;
+    }
+
+    fn tweak_with(actions: Vec<Action>) -> Tweak {
+        return Tweak {
+            id: String::from("t"),
+            name: String::from("T"),
+            group: String::from("g"),
+            desc: String::from("d"),
+            needs: None,
+            preset: Preset::Manual,
+            stage: None,
+            os: None,
+            build: None,
+            oneway: None,
+            danger: None,
+            conflicts: Vec::new(),
+            action: actions,
+            offline: Vec::new(),
+        };
+    }
+
+    fn registry_action(
+        path: &str,
+        elevation: Option<Elevation>,
+        os: Option<Os>,
+        build: Option<&str>,
+    ) -> Action {
+        return Action::Registry(RegistryAction {
+            os,
+            build: build.map(str::to_owned),
+            path: path.to_owned(),
+            name: String::from("V"),
+            regtype: RegType::Dword,
+            apply: Value::Val(RegistryValue::U32(1)),
+            reset: None,
+            elevation,
+        });
+    }
+
+    #[test]
+    fn needs_admin_registry_rules() {
+        let os = Some(Os::Win11);
+        let build = Some(Build { number: 26100, ubr: 0 });
+        let cases = [
+            (r"HKCU\Software\Test", None, false),
+            (r"hkcu\software\test", None, false),
+            (r"HKCU\Software\Policies\Microsoft\Windows", None, true),
+            (r"hkcu\SOFTWARE\POLICIES\Microsoft", None, true),
+            (r"HKLM\SOFTWARE\Test", None, true),
+            (r"HKCU\Software\Test", Some(Elevation::TrustedInstaller), true),
+        ];
+        for (path, elevation, expected) in cases {
+            let tweak = tweak_with(vec![registry_action(path, elevation, None, None)]);
+            assert_eq!(tweak.needs_admin(os, build), expected, "{path}");
+        }
+        return;
+    }
+
+    #[test]
+    fn needs_admin_service_task_appx_and_command_rules() {
+        let actions = vec![
+            Action::Service(ServiceAction {
+                os: None,
+                build: None,
+                name: String::from("Svc"),
+                apply: ServiceStart::Manual,
+                reset: None,
+            }),
+            Action::Task(TaskAction {
+                os: None,
+                build: None,
+                path: String::from(r"\Microsoft\Windows\X"),
+                name: String::from("Y"),
+                apply: TaskState::Disabled,
+                reset: None,
+            }),
+            Action::Appx(AppxAction {
+                os: None,
+                build: None,
+                pattern: String::from("Microsoft.Edge"),
+                apply: AppxMode::Both,
+            }),
+            Action::Command(CommandAction {
+                os: None,
+                build: None,
+                apply: String::from("echo"),
+                reset: None,
+                check: String::from("echo"),
+            }),
+        ];
+        for action in actions {
+            let tweak = tweak_with(vec![action]);
+            assert!(tweak.needs_admin(None, None));
+        }
+        return;
+    }
+
+    #[test]
+    fn needs_admin_file_rules() {
+        let cases = [
+            (r"%USERPROFILE%\file.txt", false),
+            (r"%userprofile%\file.txt", false),
+            (r"%APPDATA%\Roaming\file.txt", false),
+            (r"%AppData%\Roaming\file.txt", false),
+            (r"%LOCALAPPDATA%\file.txt", false),
+            (r"%localappdata%\file.txt", false),
+            (r"%TEMP%\file.txt", false),
+            (r"%temp%\file.txt", false),
+            (r"C:\Users\me\file.txt", true),
+            (r"%ProgramData%\winforge", true),
+            (r"%ProgramFiles%\winforge", true),
+        ];
+        for (to, expected) in cases {
+            let tweak = tweak_with(vec![Action::File(FileAction {
+                os: None,
+                build: None,
+                from: String::from("source.bin"),
+                to: to.to_owned(),
+            })]);
+            assert_eq!(tweak.needs_admin(None, None), expected, "{to}");
+        }
+        return;
+    }
+
+    #[test]
+    fn needs_admin_ignores_actions_that_do_not_apply() {
+        let os_tweak = tweak_with(vec![
+            registry_action(r"HKLM\SOFTWARE\Test", None, Some(Os::Win10), None),
+            registry_action(r"HKCU\Software\Test", None, Some(Os::Win11), None),
+        ]);
+        assert!(!os_tweak.needs_admin(Some(Os::Win11), None));
+        assert!(os_tweak.needs_admin(Some(Os::Win10), None));
+        let build_tweak = tweak_with(vec![
+            registry_action(r"HKLM\SOFTWARE\Test", None, None, Some("26100.5000")),
+            registry_action(r"HKCU\Software\Test", None, None, None),
+        ]);
+        let older = Build { number: 26100, ubr: 1000 };
+        let newer = Build { number: 26100, ubr: 5000 };
+        assert!(!build_tweak.needs_admin(Some(Os::Win11), Some(older)));
+        assert!(build_tweak.needs_admin(Some(Os::Win11), Some(newer)));
+        let mut gated = os_tweak;
+        gated.os = Some(Os::Win10);
+        assert!(!gated.needs_admin(Some(Os::Win11), None));
+        assert!(gated.needs_admin(Some(Os::Win10), None));
         return;
     }
 }

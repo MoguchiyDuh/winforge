@@ -265,14 +265,14 @@ impl RealEvaluator {
         }
         match task::bulk_query() {
             Ok(map) => {
-                sys::log(&format!("status: bulk task query read {} tasks", map.len()));
+                sys::debug("status", &format!("bulk task query read {} tasks", map.len()));
                 let map = Arc::new(map);
                 *cache = TaskCache::Ready(Arc::clone(&map));
                 return Some(map);
             }
             Err(err) => {
-                sys::log(&format!(
-                    "status: bulk task query failed ({err}); per-task fallback"
+                sys::debug("status", &format!(
+                    "bulk task query failed ({err}); per-task fallback"
                 ));
                 *cache = TaskCache::Failed;
                 return None;

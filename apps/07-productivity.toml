@@ -4,6 +4,7 @@ meta = { id = "productivity", title = "Productivity" }
 name = "Obsidian"
 desc = "Markdown note-taking app over local vaults"
 id = "Obsidian.Obsidian"
+fallback = { source = "github", repo = "obsidianmd/obsidian-releases", asset = "Obsidian-*.exe", args = "/S /currentuser", match = "Obsidian" }
 
 [[app]]
 name = "LibreOffice"
@@ -14,8 +15,15 @@ id = "TheDocumentFoundation.LibreOffice"
 name = "Notepad++"
 desc = "Tabbed text and code editor for Windows"
 id = "Notepad++.Notepad++"
+fallback = { source = "github", repo = "notepad-plus-plus/notepad-plus-plus", asset = "npp.*.portable.x64.zip", portable = true, bin = "." }
+
+[[app]]
+name = "Sublime Text 4"
+desc = "Fast, feature-rich text editor for code and prose"
+id = "SublimeHQ.SublimeText.4"
 
 [[app]]
 name = "Bitwarden"
 desc = "Open-source password manager with sync"
 id = "Bitwarden.Bitwarden"
+fallback = { source = "msstore", id = "9PJSDV0VPK04" }

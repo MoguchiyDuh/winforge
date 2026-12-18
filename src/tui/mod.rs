@@ -10,12 +10,14 @@ mod modal;
 mod model;
 mod search;
 mod theme;
+mod tweaklist;
+mod widgets;
 
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
@@ -26,16 +28,17 @@ use ratatui::Frame;
 
 use crate::action::Outcome;
 use crate::catalog;
-use crate::schema::{App as AppEntry, Build, Os, Pack};
+use crate::schema::{App as AppEntry, AppSource, Build, Os, Pack};
 use crate::select::{Selection, Tier};
 use crate::status::{self, StatusMsg, TweakEval};
 use crate::sys;
 use crate::tui::apps::{Apps, WingetEntry};
-use crate::tui::jobs::{Event as JobEvent, Jobs, Request, RunSummary};
+use crate::tui::jobs::{Event as JobEvent, Jobs, Request, RunSummary, task_progress, task_title};
 use crate::tui::keys::{Command, Keymap};
 use crate::tui::modal::{Modal, Mode, Plan};
 use crate::tui::model::TweakRef;
 use crate::tui::search::{Hit, Search};
+use crate::tui::tweaklist::TweakList;
 use crate::winget::AppTask;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +60,7 @@ enum Step {
     Quit,
     Confirm,
     Scroll(i32),
+    ScrollX(i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,20 +86,15 @@ pub struct Regions {
 }
 
 pub struct App {
-    pub packs: Arc<Vec<Pack>>,
-    pub os: Option<Os>,
-    pub build: Option<Build>,
     pub edition: String,
-    pub admin: bool,
     pub foreign_user: Option<String>,
     pub screen: Screen,
     pub focus: Focus,
-    pub cursor: usize,
     pub list_offset: usize,
     pub list_height: usize,
     pub sidebar_cursor: usize,
     pub sidebar_offset: usize,
-    pub selection: Selection,
+    pub tweaks: TweakList,
     pub evals: HashMap<String, TweakEval>,
     pub status_idle: bool,
     pub status_generation: u64,
@@ -106,15 +105,14 @@ pub struct App {
     pub apps: Apps,
     pub modal: Option<Modal>,
     pub notice: Option<String>,
-    pub banner: Option<String>,
     pub search: Option<Search>,
     pub about_forced: bool,
     pub about_scroll: usize,
+    pub about_full_scroll: usize,
     pub about_key: Option<(Screen, usize)>,
     pub marquee_active: bool,
-    pub hover: Option<(u16, u16)>,
-    pub hover_tier: Option<Tier>,
     pub log_scroll: usize,
+    pub log_x: usize,
     pub regions: Regions,
     pub should_quit: bool,
     pub tick: usize,
@@ -144,21 +142,22 @@ impl App {
         jobs: Jobs,
     ) -> App {
         let (service, status_rx) = status::Service::start(evaluator);
-        let mut app = App {
+        let tweaks = TweakList::new(
             packs,
             os,
             build,
+            "This tweak does not apply to this PC.",
+        );
+        let mut app = App {
             edition: edition_label(),
-            admin: sys::is_admin(),
             foreign_user: sys::foreign_user_warning(),
             screen: Screen::Category(0),
             focus: Focus::List,
-            cursor: 0,
             list_offset: 0,
             list_height: 1,
             sidebar_cursor: 0,
             sidebar_offset: 0,
-            selection: Selection::new(),
+            tweaks,
             evals: HashMap::new(),
             status_idle: false,
             status_generation: 0,
@@ -169,15 +168,14 @@ impl App {
             apps: Apps::new(catalog::app_groups()),
             modal: None,
             notice: None,
-            banner: None,
             search: None,
             about_forced: false,
             about_scroll: 0,
+            about_full_scroll: 0,
             about_key: None,
             marquee_active: false,
-            hover: None,
-            hover_tier: None,
             log_scroll: 0,
+            log_x: 0,
             regions: Regions::default(),
             should_quit: false,
             tick: 0,
@@ -196,31 +194,31 @@ impl App {
     }
 
     pub fn sidebar_len(&self) -> usize {
-        return self.packs.len() + 3;
+        return self.tweaks.packs.len() + 3;
     }
 
     pub fn sidebar_index(&self) -> usize {
         return match self.screen {
             Screen::Category(index) => index,
-            Screen::Apps => self.packs.len() + 1,
-            Screen::Activate => self.packs.len() + 2,
+            Screen::Apps => self.tweaks.packs.len() + 1,
+            Screen::Activate => self.tweaks.packs.len() + 2,
         };
     }
 
     pub fn sidebar_entries(&self) -> Vec<usize> {
-        return (0..self.packs.len())
-            .chain([self.packs.len() + 1, self.packs.len() + 2])
+        return (0..self.tweaks.packs.len())
+            .chain([self.tweaks.packs.len() + 1, self.tweaks.packs.len() + 2])
             .collect();
     }
 
     pub fn screen_at(&self, index: usize) -> Option<Screen> {
-        if index < self.packs.len() {
+        if index < self.tweaks.packs.len() {
             return Some(Screen::Category(index));
         }
-        if index == self.packs.len() + 1 {
+        if index == self.tweaks.packs.len() + 1 {
             return Some(Screen::Apps);
         }
-        if index == self.packs.len() + 2 {
+        if index == self.tweaks.packs.len() + 2 {
             return Some(Screen::Activate);
         }
         return None;
@@ -245,41 +243,15 @@ impl App {
     pub fn set_screen(&mut self, screen: Screen) {
         self.screen = screen;
         self.sidebar_cursor = self.sidebar_index();
-        self.cursor = 0;
+        self.tweaks.cursor = 0;
         self.list_offset = 0;
         if screen == Screen::Apps {
             let grid = self.apps.grid(self.list_height.max(1));
             self.apps.cursor = grid.selectable().first().copied().unwrap_or(0);
         }
-        if let Screen::Category(index) = screen
-            && let Some(row) = self.rows_for(index).iter().position(|row| {
-                matches!(row, model::Row::Tweak(tweak) if self.selectable_row(index, *tweak))
-            })
-        {
-            self.cursor = row;
+        if let Screen::Category(index) = screen {
+            self.tweaks.set_category(index);
         }
-    }
-
-    fn rows(&self) -> Vec<model::Row> {
-        return match self.screen {
-            Screen::Category(index) => self.rows_for(index),
-            _ => Vec::new(),
-        };
-    }
-
-    fn rows_for(&self, index: usize) -> Vec<model::Row> {
-        return match self.packs.get(index) {
-            Some(pack) => model::rows(pack),
-            None => Vec::new(),
-        };
-    }
-
-    fn selectable_row(&self, pack: usize, tweak: usize) -> bool {
-        return self
-            .packs
-            .get(pack)
-            .and_then(|pack| pack.tweak.get(tweak))
-            .is_some_and(|tweak| model::selectable(tweak, self.os, self.build));
     }
 
     pub fn eval(&self, tweak: &crate::schema::Tweak) -> Option<&TweakEval> {
@@ -287,17 +259,9 @@ impl App {
     }
 
     pub fn evals_for(&self, pack: &Pack) -> model::Counts {
-        return model::counts(pack, self.os, self.build, |tweak| {
+        return model::counts(pack, self.tweaks.os, self.tweaks.build, |tweak| {
             return self.evals.get(&tweak.id).map(|eval| eval.status);
         });
-    }
-
-    pub fn hovered_tweak(&self) -> Option<(usize, usize)> {
-        let index = self.category()?;
-        match self.rows_for(index).get(self.cursor) {
-            Some(model::Row::Tweak(tweak)) => return Some((index, *tweak)),
-            _ => return None,
-        }
     }
 
     fn move_cursor(&mut self, delta: i32) {
@@ -312,20 +276,7 @@ impl App {
             self.move_apps(delta);
             return;
         }
-        let positions: Vec<usize> = self
-            .rows()
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| matches!(row, model::Row::Tweak(_)))
-            .map(|(index, _)| index)
-            .collect();
-        if positions.is_empty() {
-            self.cursor = 0;
-            return;
-        }
-        let current = positions.iter().position(|&pos| pos >= self.cursor).unwrap_or(0);
-        let next = (current as i64 + delta as i64).clamp(0, positions.len() as i64 - 1);
-        self.cursor = positions[next as usize];
+        self.tweaks.move_cursor(delta);
     }
 
     fn move_apps(&mut self, delta: i32) {
@@ -358,13 +309,7 @@ impl App {
             self.apps.cursor = 0;
             return;
         }
-        if let Some(position) = self
-            .rows()
-            .iter()
-            .position(|row| matches!(row, model::Row::Tweak(_)))
-        {
-            self.cursor = position;
-        }
+        self.tweaks.jump_top();
     }
 
     fn jump_bottom(&mut self) {
@@ -382,53 +327,19 @@ impl App {
             self.apps.cursor = self.apps.grid(self.list_height).flat_len().saturating_sub(1);
             return;
         }
-        if let Some(position) = self
-            .rows()
-            .iter()
-            .rposition(|row| matches!(row, model::Row::Tweak(_)))
-        {
-            self.cursor = position;
-        }
-    }
-
-    fn next_group(&mut self, forward: bool) {
-        let rows = self.rows();
-        let target = if forward {
-            rows.iter()
-                .enumerate()
-                .skip(self.cursor + 1)
-                .find(|(_, row)| matches!(row, model::Row::Group(_)))
-                .map(|(index, _)| index)
-        } else {
-            rows.iter()
-                .enumerate()
-                .take(self.cursor)
-                .filter(|(_, row)| matches!(row, model::Row::Group(_)))
-                .map(|(index, _)| index)
-                .next_back()
-        };
-        if let Some(index) = target {
-            self.cursor = index;
-            if matches!(rows.get(index), Some(model::Row::Group(_))) && index + 1 < rows.len() {
-                self.cursor = index + 1;
-            }
-        }
+        self.tweaks.jump_bottom();
     }
 
     fn next_category(&mut self, forward: bool) {
-        if self.packs.is_empty() {
+        if self.tweaks.packs.is_empty() {
             return;
         }
-        let current = self.category().unwrap_or(0);
-        let next = if forward {
-            (current + 1) % self.packs.len()
-        } else {
-            (current + self.packs.len() - 1) % self.packs.len()
-        };
-        self.set_screen(Screen::Category(next));
+        self.tweaks.next_category(forward);
+        self.set_screen(Screen::Category(self.tweaks.category));
     }
 
     fn toggle_hovered(&mut self) {
+        self.notice = None;
         if self.screen == Screen::Apps {
             let grid = self.apps.grid(self.list_height);
             if let Some(app) = self.apps.hovered(&grid) {
@@ -436,91 +347,32 @@ impl App {
             }
             return;
         }
-        let Some((pack_index, tweak_index)) = self.hovered_tweak() else {
-            return;
-        };
-        let Some(pack) = self.packs.get(pack_index) else {
-            return;
-        };
-        let Some(tweak) = pack.tweak.get(tweak_index) else {
-            return;
-        };
-        if !model::selectable(tweak, self.os, self.build) {
-            self.notice = Some(String::from("this row does not apply to this PC"));
-            return;
-        }
-        let id = tweak.id.clone();
-        if !self.selection.contains(&id)
-            && let Some(other) = crate::select::first_conflict(&self.packs, &self.selection, &id)
-        {
-            self.notice = Some(format!("{id} conflicts with {other}; clear {other} first"));
-            return;
-        }
-        self.selection.toggle(&id);
-    }
-
-    fn toggle_category(&mut self) {
-        let Some(index) = self.category() else {
-            return;
-        };
-        let Some(pack) = self.packs.get(index) else {
-            return;
-        };
-        let ids: Vec<String> = pack
-            .tweak
-            .iter()
-            .filter(|tweak| model::selectable(tweak, self.os, self.build))
-            .map(|tweak| tweak.id.clone())
-            .collect();
-        let selected = ids.iter().filter(|id| self.selection.contains(id)).count();
-        let on = model::select_all_mode(selected, ids.len());
-        for id in &ids {
-            self.selection.select_tweak(id, on);
-        }
-    }
-
-    fn toggle_all(&mut self) {
-        let mut ids = Vec::new();
-        for pack in self.packs.iter() {
-            for tweak in &pack.tweak {
-                if model::selectable(tweak, self.os, self.build) {
-                    ids.push(tweak.id.clone());
-                }
-            }
-        }
-        let selected = ids.iter().filter(|id| self.selection.contains(id)).count();
-        let on = model::select_all_mode(selected, ids.len());
-        for id in &ids {
-            self.selection.select_tweak(id, on);
-        }
-    }
-
-    fn apply_preset(&mut self, tier: Tier) {
-        self.selection.apply_preset(&self.packs, tier, true);
-        for pack in self.packs.iter() {
-            for tweak in &pack.tweak {
-                if !model::selectable(tweak, self.os, self.build)
-                    && self.selection.contains(&tweak.id)
-                {
-                    self.selection.select_tweak(&tweak.id, false);
-                }
-            }
-        }
-        let hint = model::preset_hint(&self.packs, self.os, self.build, tier);
-        self.notice = Some(format!("{hint} selected"));
+        self.notice = self.tweaks.toggle_hovered();
     }
 
     fn target_items(&mut self, apply: bool) -> Vec<TweakRef> {
-        if self.selection.is_empty() {
-            if let Some((pack, tweak)) = self.hovered_tweak()
-                && let Some(item) =
-                    model::hovered_target(&self.packs, pack, tweak, self.os, self.build, apply)
+        if self.tweaks.selection.is_empty() {
+            if let Some((pack, tweak)) = self.tweaks.hovered()
+                && let Some(item) = model::hovered_target(
+                    &self.tweaks.packs,
+                    pack,
+                    tweak,
+                    self.tweaks.os,
+                    self.tweaks.build,
+                    apply,
+                )
             {
                 return vec![item];
             }
             return Vec::new();
         }
-        return model::targets(&self.packs, &self.selection, self.os, self.build, apply);
+        return model::targets(
+            &self.tweaks.packs,
+            &self.tweaks.selection,
+            self.tweaks.os,
+            self.tweaks.build,
+            apply,
+        );
     }
 
     fn request_apply(&mut self) {
@@ -530,19 +382,19 @@ impl App {
             });
             return;
         }
-        if let Some((first, second)) = crate::select::selected_conflicts(&self.packs, &self.selection)
-            .first()
+        if let Some((first, second)) =
+            crate::select::selected_conflicts(&self.tweaks.packs, &self.tweaks.selection).first()
         {
-            self.notice = Some(format!("{first} conflicts with {second}; clear one of them"));
+            self.notice = Some(format!("{first} conflicts with {second}. Turn one of them off."));
             return;
         }
         let items = self.target_items(true);
         if items.is_empty() {
-            self.notice = Some(String::from("nothing to apply"));
+            self.notice = Some(String::from("Nothing is selected to apply."));
             return;
         }
-        let summary = modal::summarize(&self.packs, &items);
-        let lines = modal::body("apply", &summary, 58);
+        let summary = modal::summarize(&self.tweaks.packs, &items);
+        let lines = modal::body("Apply", &summary, 58);
         let oneway = !summary.oneway.is_empty();
         self.modal = Some(Modal::confirm(
             Plan::Tweak {
@@ -564,12 +416,12 @@ impl App {
         let items = self.target_items(false);
         if items.is_empty() {
             self.notice = Some(String::from(
-                "nothing to undo: one-way tweaks cannot be reverted",
+                "Nothing to undo. One-way tweaks can't be reverted.",
             ));
             return;
         }
-        let summary = modal::summarize(&self.packs, &items);
-        let lines = modal::body("undo", &summary, 58);
+        let summary = modal::summarize(&self.tweaks.packs, &items);
+        let lines = modal::body("Undo", &summary, 58);
         self.modal = Some(Modal::confirm(
             Plan::Tweak {
                 mode: Mode::Undo,
@@ -610,7 +462,7 @@ impl App {
             self.apps.selected_apps()
         };
         if apps.is_empty() {
-            self.notice = Some(String::from("no app selected"));
+            self.notice = Some(String::from("No app selected."));
             return;
         }
         let task = match mode {
@@ -618,6 +470,10 @@ impl App {
             Mode::Uninstall => AppTask::Uninstall,
             _ => AppTask::Install,
         };
+        let apps: Vec<AppEntry> = apps
+            .into_iter()
+            .map(|app| self.task_app(app, task))
+            .collect();
         if mode == Mode::Uninstall {
             let lines = modal::app_body(mode, &apps, 58);
             self.modal = Some(Modal::confirm(
@@ -635,30 +491,85 @@ impl App {
         }
     }
 
-    fn select_essentials(&mut self) {
-        let ids: Vec<String> = self
-            .apps
-            .groups
-            .iter()
-            .filter(|group| group.meta.id == "essentials")
-            .flat_map(|group| group.app.iter().map(|app| app.id.clone()))
-            .collect();
-        if ids.is_empty() {
-            self.notice = Some(String::from("no essentials category"));
+    fn task_app(&self, app: AppEntry, task: AppTask) -> AppEntry {
+        if task == AppTask::Install {
+            return app;
+        }
+        return match self.apps.scan.as_ref() {
+            Some(scan) => scan.variant_for_installed(&app),
+            None => app,
+        };
+    }
+
+    fn request_fallback(&mut self) {
+        if self.screen != Screen::Apps {
             return;
         }
-        let selected = ids
-            .iter()
-            .filter(|id| self.apps.selected.contains(id))
-            .count();
-        let on = model::select_all_mode(selected, ids.len());
-        for id in &ids {
-            self.apps.selected.select_tweak(id, on);
+        let apps: Vec<AppEntry> = if self.apps.selected.is_empty() {
+            let grid = self.apps.grid(self.list_height);
+            match self.apps.hovered(&grid) {
+                Some(app) => vec![app],
+                None => Vec::new(),
+            }
+        } else {
+            self.apps.selected_apps()
+        };
+        if apps.is_empty() {
+            self.notice = Some(String::from("No app selected."));
+            return;
+        }
+        let mut ready = Vec::new();
+        let mut skipped = 0usize;
+        for app in apps {
+            match app.fallback_variant() {
+                Some(fallback) => ready.push(fallback),
+                None => skipped += 1,
+            }
+        }
+        if ready.is_empty() {
+            self.notice = Some(String::from("No fallback source for this app."));
+            return;
+        }
+        if skipped > 0 {
+            let count = ready.len();
+            let noun = if count == 1 { "app" } else { "apps" };
+            let skipped_noun = if skipped == 1 { "app" } else { "apps" };
+            self.notice = Some(format!(
+                "Installing {count} {noun} from a fallback source. {skipped} {skipped_noun} had no fallback."
+            ));
+        }
+        for app in ready {
+            self.jobs.submit(Request::App {
+                app: Box::new(app),
+                task: AppTask::Install,
+            });
         }
     }
 
+    fn fallback_prompt(&self, id: &str, result: &str) -> Option<Modal> {
+        let app = self.apps.all().into_iter().find(|app| app.id == id)?;
+        let fallback = app.fallback_variant()?;
+        let primary = source_display(app.source.unwrap_or(AppSource::Winget));
+        let alt = source_display(app.fallback_source().unwrap_or(AppSource::Winget));
+        let lines = vec![
+            format!("{primary} install failed."),
+            format!("Result: {result}"),
+            format!("Retry {} from {alt}?", app.name),
+            format!("ID: {}", app.id),
+        ];
+        return Some(Modal::confirm(
+            Plan::App {
+                mode: Mode::Install,
+                apps: vec![fallback],
+                task: AppTask::Install,
+            },
+            lines,
+            false,
+        ));
+    }
+
     fn request_quit(&mut self) {
-        if !self.selection.is_empty() {
+        if !self.tweaks.selection.is_empty() {
             self.modal = Some(Modal::Quit);
             return;
         }
@@ -668,10 +579,12 @@ impl App {
     fn quit_or_cancel(&mut self) {
         if self.jobs.pending() > 0 {
             let pending = self.jobs.pending();
+            let noun = if pending == 1 { "job" } else { "jobs" };
+            let verb = if pending == 1 { "has" } else { "have" };
             let lines = vec![
-                format!("{pending} queued job(s) have not started yet"),
-                String::from("running work keeps going; queued work is dropped"),
-                String::from("cancel the queued jobs?"),
+                format!("{pending} queued {noun} {verb} not started yet."),
+                String::from("Running work keeps going. Queued work is cancelled."),
+                String::from("Cancel the queued jobs?"),
             ];
             self.modal = Some(Modal::confirm(Plan::Cancel, lines, false));
             return;
@@ -681,16 +594,17 @@ impl App {
 
     fn search_open(&mut self) {
         self.search = Some(Search::new());
+        self.notice = None;
         self.keymap.reset();
     }
 
     fn search_jump(&mut self, hit: Option<Hit>) {
         if let Some(hit) = hit {
             self.set_screen(Screen::Category(hit.pack));
-            if let Some(row) = self.rows_for(hit.pack).iter().position(
+            if let Some(row) = self.tweaks.rows_for(hit.pack).iter().position(
                 |row| matches!(row, model::Row::Tweak(tweak) if *tweak == hit.tweak),
             ) {
-                self.cursor = row;
+                self.tweaks.cursor = row;
             }
             self.focus = Focus::List;
         }
@@ -698,7 +612,7 @@ impl App {
 
     fn submit_status(&mut self, touched: &[status::Target]) {
         let visible = self.category();
-        let order = status::order(&self.packs, visible, touched);
+        let order = status::order(&self.tweaks.packs, visible, touched);
         self.status_generation = self.service.submit(order);
         self.status_idle = false;
         self.evals.clear();
@@ -706,7 +620,7 @@ impl App {
 
     fn touched_targets(&self, ids: &[String]) -> Vec<status::Target> {
         let mut targets = Vec::new();
-        for (pack_index, pack) in self.packs.iter().enumerate() {
+        for (pack_index, pack) in self.tweaks.packs.iter().enumerate() {
             for (tweak_index, tweak) in pack.tweak.iter().enumerate() {
                 if ids.iter().any(|id| id == &tweak.id) {
                     targets.push(status::Target {
@@ -738,6 +652,7 @@ impl App {
             match self.status_rx.try_recv() {
                 Ok(StatusMsg::Evaluated { target, eval, .. }) => {
                     if let Some(tweak) = self
+                        .tweaks
                         .packs
                         .get(target.pack)
                         .and_then(|pack| pack.tweak.get(target.tweak))
@@ -778,7 +693,7 @@ impl App {
                 for id in ids {
                     self.marks.remove(&id);
                 }
-                self.notice = Some(String::from("queued jobs cancelled"));
+                self.notice = Some(String::from("Queued jobs cancelled."));
             }
             JobEvent::TweakStarted { id } => {
                 self.marks.insert(id, Mark::Running);
@@ -794,21 +709,44 @@ impl App {
                 };
                 self.marks.insert(id, mark);
             }
-            JobEvent::AppStarted { id, task } => {
-                self.notice = Some(format!("{} {id} started", task.verb()));
+            JobEvent::AppStarted {
+                id,
+                task,
+                fallback,
+            } => {
+                let via = if fallback { " (fallback)" } else { "" };
+                self.notice = Some(format!("{} {id}{via}…", task_progress(task)));
                 self.marks.insert(id, Mark::Running);
             }
-            JobEvent::AppFinished { id, task, result } => {
+            JobEvent::AppFinished {
+                id,
+                task,
+                result,
+                fallback,
+            } => {
                 let failed = result.starts_with("FAILED");
-                self.notice = Some(format!("{} {id}: {result}", task.verb()));
-                self.apps.results.insert(id.clone(), result);
+                let via = if fallback { " (fallback)" } else { "" };
+                self.notice = Some(format!("{} {id}{via}: {result}", task_title(task)));
+                self.apps.results.insert(id.clone(), result.clone());
+                let prompt = if failed
+                    && task == AppTask::Install
+                    && !fallback
+                    && self.modal.is_none()
+                {
+                    self.fallback_prompt(&id, &result)
+                } else {
+                    None
+                };
                 self.marks.insert(id, if failed { Mark::Failed } else { Mark::Done });
+                if let Some(prompt) = prompt {
+                    self.modal = Some(prompt);
+                }
             }
             JobEvent::ScanFinished { report, failed } => {
                 self.apps.scanning = false;
                 self.apps.scanned = true;
                 if failed {
-                    self.notice = Some(String::from("app scan failed"));
+                    self.notice = Some(String::from("App scan failed."));
                 } else if let Some(errors) = report.as_ref().map(|report| &report.errors) {
                     if errors.is_empty() {
                         self.notice = None;
@@ -838,7 +776,7 @@ impl App {
     }
 
     fn job_finished(&mut self, summary: RunSummary) {
-        self.banner = Some(banner_text(&summary, self.needs_of(&summary.touched)));
+        sys::info("executor", &banner_text(&summary, self.needs_of(&summary.touched)));
         match summary.kind {
             jobs::Kind::Tweaks => {
                 let touched = self.touched_targets(&summary.touched);
@@ -862,7 +800,7 @@ impl App {
     }
 
     fn needs_of(&self, ids: &[String]) -> [usize; 3] {
-        return model::needs_counts(&self.packs, ids);
+        return model::needs_counts(&self.tweaks.packs, ids);
     }
 
     fn command(&mut self, command: Command) {
@@ -874,8 +812,8 @@ impl App {
             }
             Command::Top => self.jump_top(),
             Command::Bottom => self.jump_bottom(),
-            Command::NextGroup => self.next_group(true),
-            Command::PrevGroup => self.next_group(false),
+            Command::NextGroup => self.tweaks.next_group(true),
+            Command::PrevGroup => self.tweaks.next_group(false),
             Command::NextCategory => self.next_category(true),
             Command::PrevCategory => self.next_category(false),
             Command::FocusLeft => {
@@ -884,10 +822,10 @@ impl App {
             }
             Command::FocusRight => self.focus = Focus::List,
             Command::Toggle => self.toggle_hovered(),
-            Command::SelectCategory => self.toggle_category(),
-            Command::SelectAll => self.toggle_all(),
-            Command::Clear => self.selection = Selection::new(),
-            Command::Preset(tier) => self.apply_preset(tier),
+            Command::SelectCategory => self.notice = Some(self.tweaks.toggle_category()),
+            Command::SelectAll => self.notice = Some(self.tweaks.toggle_all()),
+            Command::Clear => self.tweaks.selection = Selection::new(),
+            Command::Preset(tier) => self.notice = Some(self.tweaks.apply_preset(tier)),
             Command::Apply => match self.screen {
                 Screen::Apps => self.request_app(Mode::Install),
                 Screen::Activate => {
@@ -911,7 +849,7 @@ impl App {
             }
             Command::Rescan => {
                 self.submit_status(&[]);
-                self.notice = Some(String::from("rescanning every status"));
+                self.notice = Some(String::from("Checking every status again…"));
             }
             Command::ToggleAbout => self.about_forced = !self.about_forced,
             Command::ScrollAbout(delta) => {
@@ -920,7 +858,12 @@ impl App {
             Command::Help => self.modal = Some(Modal::Help),
             Command::FullLog => {
                 self.log_scroll = 0;
+                self.log_x = 0;
                 self.modal = Some(Modal::FullLog);
+            }
+            Command::FullAbout => {
+                self.about_full_scroll = 0;
+                self.modal = Some(Modal::FullAbout);
             }
             Command::Quit => self.quit_or_cancel(),
             Command::ForceQuit => self.should_quit = true,
@@ -941,11 +884,7 @@ impl App {
                     self.request_app(Mode::Uninstall);
                 }
             }
-            Command::Essentials => {
-                if self.screen == Screen::Apps {
-                    self.select_essentials();
-                }
-            }
+            Command::InstallFallback => self.request_fallback(),
         }
     }
 
@@ -965,9 +904,16 @@ impl App {
             self.handle_modal_key(key);
             return;
         }
-        if self.search.is_some() {
-            self.handle_search_key(key);
-            return;
+        if let Some(search) = self.search.as_ref() {
+            if search.is_editing() {
+                self.handle_search_key(key);
+                return;
+            }
+            if key.code == KeyCode::Esc {
+                self.search = None;
+                self.notice = Some(String::from("Search cleared."));
+                return;
+            }
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.should_quit = true;
@@ -989,21 +935,26 @@ impl App {
         match key.code {
             KeyCode::Esc => {
                 search.clear();
-                self.notice = Some(String::from("search cancelled"));
+                self.notice = Some(String::from("Search cancelled."));
             }
             KeyCode::Enter => {
-                self.notice = Some(search.label());
+                if search.is_empty() {
+                    self.notice = Some(String::from("Search cleared."));
+                } else {
+                    search.accept();
+                    self.notice = None;
+                    self.search = Some(search);
+                }
             }
             KeyCode::Backspace => {
-                let hit = search.backspace(&self.packs);
+                let hit = search.backspace(&self.tweaks.packs);
+                self.notice = None;
                 self.search_jump(hit);
                 self.search = Some(search);
             }
             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                let hit = search.push(&self.packs, ch);
-                if search.hits().is_empty() {
-                    self.notice = Some(String::from("no match"));
-                }
+                let hit = search.push(&self.tweaks.packs, ch);
+                self.notice = None;
                 self.search_jump(hit);
                 self.search = Some(search);
             }
@@ -1023,9 +974,16 @@ impl App {
                 KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => Step::Close,
                 KeyCode::Char('j') | KeyCode::Down => Step::Scroll(-1),
                 KeyCode::Char('k') | KeyCode::Up => Step::Scroll(1),
+                KeyCode::Char('h') | KeyCode::Left => Step::ScrollX(-1),
+                KeyCode::Char('l') | KeyCode::Right => Step::ScrollX(1),
                 KeyCode::PageDown => Step::Scroll(-10),
                 KeyCode::PageUp => Step::Scroll(10),
                 _ => Step::Nothing,
+            },
+            Some(Modal::FullAbout) => match modal::full_about_key(key.code) {
+                modal::ScrollStep::Close => Step::Close,
+                modal::ScrollStep::Scroll(delta) => Step::Scroll(delta),
+                modal::ScrollStep::Ignore => Step::Nothing,
             },
             Some(Modal::Quit) => match key.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => Step::Quit,
@@ -1047,9 +1005,19 @@ impl App {
             Step::Close => self.modal = None,
             Step::Quit => self.should_quit = true,
             Step::Confirm => self.confirm_modal(),
-            Step::Scroll(delta) => {
-                if matches!(self.modal, Some(Modal::FullLog)) {
+            Step::Scroll(delta) => match self.modal {
+                Some(Modal::FullLog) => {
                     self.log_scroll = self.log_scroll.saturating_add_signed(delta as isize);
+                }
+                Some(Modal::FullAbout) => {
+                    self.about_full_scroll =
+                        self.about_full_scroll.saturating_add_signed(delta as isize);
+                }
+                _ => {}
+            },
+            Step::ScrollX(delta) => {
+                if matches!(self.modal, Some(Modal::FullLog)) {
+                    self.log_x = self.log_x.saturating_add_signed(delta as isize);
                 }
             }
         }
@@ -1097,13 +1065,45 @@ impl App {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
-        self.hover = Some((mouse.column, mouse.row));
+        if self.modal.is_some() {
+            if matches!(self.modal, Some(Modal::FullLog)) {
+                match mouse.kind {
+                    MouseEventKind::ScrollDown => {
+                        self.log_scroll = self.log_scroll.saturating_sub(1);
+                    }
+                    MouseEventKind::ScrollUp => {
+                        self.log_scroll = self.log_scroll.saturating_add(1);
+                    }
+                    MouseEventKind::ScrollLeft => {
+                        self.log_x = self.log_x.saturating_sub(1);
+                    }
+                    MouseEventKind::ScrollRight => {
+                        self.log_x = self.log_x.saturating_add(1);
+                    }
+                    MouseEventKind::Down(MouseButton::Left) => {
+                        self.click(mouse.column, mouse.row);
+                    }
+                    _ => {}
+                }
+            } else if matches!(self.modal, Some(Modal::FullAbout)) {
+                match mouse.kind {
+                    MouseEventKind::ScrollDown => {
+                        self.about_full_scroll = self.about_full_scroll.saturating_add(1);
+                    }
+                    MouseEventKind::ScrollUp => {
+                        self.about_full_scroll = self.about_full_scroll.saturating_sub(1);
+                    }
+                    _ => {}
+                }
+            } else if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+                self.click(mouse.column, mouse.row);
+            }
+            return;
+        }
+        self.notice = None;
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => self.click(mouse.column, mouse.row),
             MouseEventKind::ScrollDown => {
-                if self.modal.is_some() {
-                    return;
-                }
                 if let Some(rect) = self.regions.about
                     && contains(rect, mouse.column, mouse.row)
                 {
@@ -1113,9 +1113,6 @@ impl App {
                 self.move_cursor(1);
             }
             MouseEventKind::ScrollUp => {
-                if self.modal.is_some() {
-                    return;
-                }
                 if let Some(rect) = self.regions.about
                     && contains(rect, mouse.column, mouse.row)
                 {
@@ -1124,13 +1121,7 @@ impl App {
                 }
                 self.move_cursor(-1);
             }
-            _ => {
-                for (rect, tier) in &self.regions.presets {
-                    if contains(*rect, mouse.column, mouse.row) {
-                        self.hover_tier = Some(*tier);
-                    }
-                }
-            }
+            _ => {}
         }
     }
 
@@ -1146,7 +1137,7 @@ impl App {
         }
         for (rect, tier) in self.regions.presets.clone() {
             if contains(rect, x, y) {
-                self.apply_preset(tier);
+                self.notice = Some(self.tweaks.apply_preset(tier));
                 return;
             }
         }
@@ -1168,10 +1159,16 @@ impl App {
         }
         let rect = self.regions.list;
         if contains(rect, x, y)
-            && let Some(index) = layout::index_at(rect, self.regions.list_offset, x, y, self.rows().len())
+            && let Some(index) = layout::index_at(
+                rect,
+                self.regions.list_offset,
+                x,
+                y,
+                self.tweaks.rows().len(),
+            )
         {
             self.focus = Focus::List;
-            self.cursor = index;
+            self.tweaks.cursor = index;
             if x < rect.x + 3 {
                 self.toggle_hovered();
             }
@@ -1247,19 +1244,27 @@ impl App {
                 .any(|mark| matches!(mark, Mark::Running));
     }
 
-    fn advance_tick(&mut self) {
+    fn advance_ticks(&mut self, ticks: usize) {
         if self.animating() {
-            self.tick = self.tick.wrapping_add(1);
+            self.tick = self.tick.wrapping_add(ticks);
         }
     }
+}
+
+fn source_display(source: AppSource) -> &'static str {
+    return match source {
+        AppSource::Winget => "WinGet",
+        AppSource::Msstore => "Microsoft Store",
+        AppSource::Github => "GitHub",
+    };
 }
 
 fn scan_error_summary(errors: &[String]) -> Option<String> {
     let first = errors.first()?;
     if errors.len() == 1 {
-        return Some(format!("app scan error: {first}"));
+        return Some(format!("App scan failed: {first}"));
     }
-    return Some(format!("app scan: {} errors: {first}", errors.len()));
+    return Some(format!("App scan found {} errors: {first}", errors.len()));
 }
 
 fn contains(rect: ratatui::layout::Rect, x: u16, y: u16) -> bool {
@@ -1315,63 +1320,48 @@ fn unicode_console() -> bool {
     return true;
 }
 
-pub fn run() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match deploy::parse_flags(&args) {
-        Ok(flags) => {
-            let detection = deploy::detect_environment();
-            if deploy::should_enter_deploy(flags.as_ref(), detection) {
-                let fallback = deploy::Flags::default();
-                if let Err(message) = deploy::run(flags.as_ref().unwrap_or(&fallback)) {
-                    eprintln!("winforge: {message}");
-                }
-                return;
-            }
-        }
-        Err(message) => {
-            eprintln!("winforge: {message}");
-            return;
-        }
-    }
+pub fn run() -> Result<(), String> {
     sys::enable_vt();
     theme::init(unicode_console());
     let packs = catalog::all_packs();
     if packs.is_empty() {
-        println!("winforge: no tweak packs found");
+        println!("winforge: No tweak packs found.");
         pause();
-        return;
+        return Ok(());
     }
     let mut app = App::new(packs);
-    let mut terminal = match ratatui::try_init() {
-        Ok(terminal) => terminal,
-        Err(err) => {
-            eprintln!("winforge: terminal setup failed: {err}");
-            return;
-        }
-    };
+    let mut terminal =
+        ratatui::try_init().map_err(|err| format!("Couldn't start the terminal: {err}."))?;
     let _ = execute!(io::stdout(), EnableMouseCapture);
     let mut dirty = true;
+    let mut last_tick = Instant::now();
+    let mut failure: Option<String> = None;
     loop {
         if app.poll() {
             dirty = true;
         }
         app.ensure_app_scan();
         if app.animating() {
-            app.advance_tick();
-            dirty = true;
+            let elapsed = last_tick.elapsed();
+            if elapsed >= Duration::from_millis(marquee::TICK_MS) {
+                let ticks = (elapsed.as_millis() / marquee::TICK_MS as u128) as usize;
+                app.advance_ticks(ticks.max(1));
+                last_tick = Instant::now();
+                dirty = true;
+            }
+        } else {
+            last_tick = Instant::now();
         }
         if dirty {
-            if terminal
-                .draw(|frame: &mut Frame| draw::draw(frame, &mut app))
-                .is_err()
-            {
+            if let Err(err) = terminal.draw(|frame: &mut Frame| draw::draw(frame, &mut app)) {
+                failure = Some(format!("Couldn't draw the screen: {err}."));
                 break;
             }
             dirty = false;
         }
         let (_, pending_checks) = app.checking();
         let timeout = if app.animating() {
-            Duration::from_millis(marquee::TICK_MS)
+            Duration::from_millis(marquee::TICK_MS).saturating_sub(last_tick.elapsed())
         } else if pending_checks > 0 || app.jobs.pending() > 0 {
             Duration::from_millis(50)
         } else {
@@ -1383,10 +1373,16 @@ pub fn run() {
                     app.handle(ev);
                     dirty = true;
                 }
-                Err(_) => break,
+                Err(err) => {
+                    failure = Some(format!("Couldn't read keyboard input: {err}."));
+                    break;
+                }
             },
             Ok(false) => {}
-            Err(_) => break,
+            Err(err) => {
+                failure = Some(format!("Couldn't check for input: {err}."));
+                break;
+            }
         }
         if app.should_quit {
             break;
@@ -1395,10 +1391,14 @@ pub fn run() {
     let _ = execute!(io::stdout(), DisableMouseCapture);
     let _ = ratatui::try_restore();
     app.shutdown();
+    if let Some(message) = failure {
+        return Err(message);
+    }
+    return Ok(());
 }
 
 fn pause() {
-    print!("press ENTER to exit... ");
+    print!("Press Enter to exit… ");
     let _ = io::stdout().flush();
     let mut line = String::new();
     let _ = io::stdin().read_line(&mut line);
@@ -1608,17 +1608,17 @@ reset = 1
             Build::parse("26100.1000"),
             Jobs::broken(Arc::clone(&packs), path.clone()),
         );
-        app.selection.select_tweak("telemetry-policy", true);
+        app.tweaks.selection.select_tweak("telemetry-policy", true);
         app.request_apply();
         let Some(Modal::Unavailable { lines }) = app.modal.as_ref() else {
             panic!("apply must be blocked by the journal modal");
         };
         let text = lines.join(" ");
-        assert!(text.contains("unreadable"), "{text}");
+        assert!(text.contains("can't be read"), "{text}");
         assert!(text.contains(&path.display().to_string()), "{text}");
         assert_eq!(app.jobs.pending(), 0);
         let painted = render(&mut app, 120, 32);
-        assert!(painted.contains("undo journal unreadable"));
+        assert!(painted.contains("Undo information unreadable"));
         app.modal = None;
         app.request_undo();
         assert!(matches!(app.modal, Some(Modal::Unavailable { .. })));
@@ -1629,13 +1629,14 @@ reset = 1
     #[test]
     fn na_rows_are_shown_dimmed_with_a_reason() {
         let mut app = preview();
-        app.cursor = app
+        app.tweaks.cursor = app
+            .tweaks
             .rows()
             .iter()
             .position(|row| matches!(row, model::Row::Tweak(tweak) if *tweak == 2))
             .unwrap();
         let text = render(&mut app, 130, 32);
-        assert!(text.contains("n/a: Win10 only"));
+        assert!(text.contains("n/a: Windows 10 only"));
     }
 
     #[test]
@@ -1643,9 +1644,9 @@ reset = 1
         let mut app = preview();
         app.set_screen(Screen::Apps);
         let text = render(&mut app, 120, 32);
-        assert!(text.contains("apps"));
+        assert!(text.contains("Apps"));
         assert!(text.contains("winget"));
-        assert!(text.contains("Essentials"));
+        assert!(text.contains("Microsoft / Windows"));
     }
 
     #[test]
@@ -1653,17 +1654,17 @@ reset = 1
         let mut app = preview();
         app.modal = Some(Modal::Help);
         let text = render(&mut app, 120, 40);
-        assert!(text.contains("keys"));
-        assert!(text.contains("jump search"));
+        assert!(text.contains("Keys"));
+        assert!(text.contains("Search names, IDs and descriptions"));
     }
 
     #[test]
     fn confirm_modal_shows_the_summary() {
         let mut app = preview();
-        app.selection.select_tweak("telemetry-policy", true);
+        app.tweaks.selection.select_tweak("telemetry-policy", true);
         app.request_apply();
         let text = render(&mut app, 120, 32);
-        assert!(text.contains("apply 1 tweak"));
+        assert!(text.contains("Apply 1 tweak"));
         assert!(text.contains("categories"));
         assert!(text.contains("needs"));
     }
@@ -1671,29 +1672,29 @@ reset = 1
     #[test]
     fn preset_buttons_track_the_selection() {
         let mut app = preview();
-        app.selection.select_tweak("telemetry-policy", true);
+        app.tweaks.selection.select_tweak("telemetry-policy", true);
         assert_eq!(
-            model::active_tier(&app.packs, &app.selection, app.os, app.build),
+            model::active_tier(&app.tweaks.packs, &app.tweaks.selection, app.tweaks.os, app.tweaks.build),
             Some(Tier::Min)
         );
-        app.apply_preset(Tier::Std);
+        app.tweaks.apply_preset(Tier::Std);
         assert_eq!(
-            model::active_tier(&app.packs, &app.selection, app.os, app.build),
+            model::active_tier(&app.tweaks.packs, &app.tweaks.selection, app.tweaks.os, app.tweaks.build),
             Some(Tier::Std)
         );
-        assert!(!app.selection.contains("ten-only"));
+        assert!(!app.tweaks.selection.contains("ten-only"));
     }
 
     #[test]
     fn mouse_click_on_a_row_moves_the_cursor() {
         let mut app = preview();
-        app.selection = Selection::new();
+        app.tweaks.selection = Selection::new();
         let _ = render(&mut app, 120, 32);
         let list = app.regions.list;
         let clicked_row = 2u16;
         let y = list.y + clicked_row;
         app.click(list.x + 10, y);
-        assert_eq!(app.cursor, app.regions.list_offset + clicked_row as usize);
+        assert_eq!(app.tweaks.cursor, app.regions.list_offset + clicked_row as usize);
     }
 
     #[test]
@@ -1702,9 +1703,60 @@ reset = 1
         let _ = render(&mut app, 120, 32);
         let list = app.regions.list;
         app.click(list.x + 1, list.y + 1);
-        assert!(app.selection.contains("telemetry-policy"));
+        assert!(app.tweaks.selection.contains("telemetry-policy"));
         app.click(list.x + 1, list.y + 1);
-        assert!(!app.selection.contains("telemetry-policy"));
+        assert!(!app.tweaks.selection.contains("telemetry-policy"));
+    }
+
+    #[test]
+    fn mouse_toggle_swaps_conflicting_selection() {
+        let pack: Pack = toml::from_str(
+            r#"
+meta = { id = "shell", title = "Shell", description = "shell" }
+
+[[tweak]]
+id = "taskbar-search-box"
+name = "Taskbar search box hidden"
+group = "Taskbar"
+desc = "d"
+preset = "manual"
+conflicts = ["taskbar-search-icon"]
+
+[[tweak]]
+id = "taskbar-search-icon"
+name = "Taskbar: search as icon only"
+group = "Taskbar"
+desc = "d"
+preset = "manual"
+conflicts = ["taskbar-search-box"]
+"#,
+        )
+        .unwrap();
+        let mut app = App::assemble(
+            Arc::new(vec![pack]),
+            Arc::new(Noop),
+            Some(Os::Win11),
+            Build::parse("26100.1000"),
+            Jobs::headless(),
+        );
+        app.tweaks.selection.select_tweak("taskbar-search-icon", true);
+        let _ = render(&mut app, 120, 32);
+        let list = app.regions.list;
+        let click = |column: u16, row: u16| MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        app.handle_mouse(click(list.x + 1, list.y + 1));
+        assert_eq!(app.tweaks.selection.ids(), vec![String::from("taskbar-search-box")]);
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Selected taskbar-search-box and turned off taskbar-search-icon.")
+        );
+        app.handle_mouse(click(list.x + 1, list.y + 1));
+        assert!(app.tweaks.selection.is_empty());
+        assert!(app.notice.is_none());
     }
 
     #[test]
@@ -1723,7 +1775,7 @@ reset = 1
         let (rect, tier) = app.regions.presets[0];
         app.click(rect.x + 1, rect.y);
         assert_eq!(tier, Tier::Min);
-        assert!(app.selection.contains("telemetry-policy"));
+        assert!(app.tweaks.selection.contains("telemetry-policy"));
     }
 
     #[test]
@@ -1736,7 +1788,7 @@ reset = 1
     #[test]
     fn quit_asks_when_the_selection_is_not_empty() {
         let mut app = preview();
-        app.selection.select_tweak("telemetry-policy", true);
+        app.tweaks.selection.select_tweak("telemetry-policy", true);
         app.command(Command::Quit);
         assert!(!app.should_quit);
         assert!(matches!(app.modal, Some(Modal::Quit)));
@@ -1745,7 +1797,7 @@ reset = 1
     #[test]
     fn confirm_twice_for_oneway_items() {
         let mut app = preview();
-        app.selection.select_tweak("telemetry-policy", true);
+        app.tweaks.selection.select_tweak("telemetry-policy", true);
         app.request_apply();
         let Some(Modal::Confirm { armed, .. }) = app.modal.as_ref() else {
             panic!("expected a confirm modal");
@@ -1772,6 +1824,30 @@ reset = 1
     }
 
     #[test]
+    fn failed_winget_install_prompts_for_fallback() {
+        let app = preview();
+        let prompt = app
+            .fallback_prompt("Microsoft.Sysinternals.Suite", "FAILED (installer hash mismatch)")
+            .expect("prompt");
+        let Modal::Confirm { lines, plan, .. } = prompt else {
+            panic!("expected a confirm modal");
+        };
+        let Plan::App { apps, task, .. } = plan else {
+            panic!("expected an app plan");
+        };
+        assert_eq!(task, AppTask::Install);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].package_id(), "9P7KNL5RWT25");
+        assert_eq!(apps[0].source, Some(AppSource::Msstore));
+        assert!(apps[0].via_fallback);
+        let text = lines.join(" ");
+        assert!(
+            text.contains("Retry Sysinternals Suite from Microsoft Store?"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn status_results_land_on_the_right_tweak() {
         let mut app = preview();
         app.poll();
@@ -1791,30 +1867,49 @@ reset = 1
         };
         app.poll();
         assert!(app.status_idle);
-        let tweak = &app.packs[0].tweak[1];
+        let tweak = &app.tweaks.packs[0].tweak[1];
         assert_eq!(app.eval(tweak).unwrap().status, Status::Applied);
+    }
+
+    #[test]
+    fn braces_jump_between_groups_in_both_directions() {
+        let mut app = preview();
+        assert_eq!(app.tweaks.cursor, 1);
+        app.handle_key(key_of(KeyCode::Char('}'), KeyEventKind::Press));
+        assert_eq!(app.tweaks.cursor, 4);
+        app.handle_key(key_of(KeyCode::Char('{'), KeyEventKind::Press));
+        assert_eq!(app.tweaks.cursor, 1);
+        app.handle_key(key_of(KeyCode::Char('{'), KeyEventKind::Press));
+        assert_eq!(app.tweaks.cursor, 1);
     }
 
     #[test]
     fn search_moves_the_cursor_across_categories() {
         let mut app = preview();
-        app.search_open();
+        app.handle_key(key_of(KeyCode::Char('/'), KeyEventKind::Press));
+        assert!(app.search.as_ref().is_some_and(|search| search.is_editing()));
         for ch in "animations".chars() {
-            app.handle_search_key(KeyEvent::new(
-                KeyCode::Char(ch),
-                KeyModifiers::NONE,
-            ));
+            app.handle_key(key_of(KeyCode::Char(ch), KeyEventKind::Press));
         }
         assert_eq!(app.screen, Screen::Category(1));
-        assert!(app.search.is_some());
-        assert!(app.hovered_tweak().is_some());
+        let search = app.search.as_ref().expect("search stays open");
+        assert_eq!(search.query(), "animations");
+        assert!(!search.hits().is_empty());
+        assert!(app.tweaks.hovered().is_some());
+        app.handle_key(key_of(KeyCode::Enter, KeyEventKind::Press));
+        let search = app.search.as_ref().expect("accepted search stays active");
+        assert!(!search.is_editing());
+        assert_eq!(search.query(), "animations");
+        app.handle_key(key_of(KeyCode::Esc, KeyEventKind::Press));
+        assert!(app.search.is_none());
     }
 
     #[test]
     fn undo_skips_oneway_rows_and_says_so() {
         let mut app = preview();
-        app.selection = Selection::new();
-        app.cursor = app
+        app.tweaks.selection = Selection::new();
+        app.tweaks.cursor = app
+            .tweaks
             .rows()
             .iter()
             .position(|row| matches!(row, model::Row::Tweak(tweak) if *tweak == 2))
@@ -1850,9 +1945,9 @@ reset = 1
     fn non_press_key_events_are_ignored() {
         for kind in [KeyEventKind::Release, KeyEventKind::Repeat] {
             let mut app = preview();
-            let before = app.cursor;
+            let before = app.tweaks.cursor;
             app.handle_key(key_of(KeyCode::Char('j'), kind));
-            assert_eq!(app.cursor, before);
+            assert_eq!(app.tweaks.cursor, before);
             app.search_open();
             app.handle_search_key(key_of(KeyCode::Char('a'), kind));
             assert!(app.search.as_ref().unwrap().query().is_empty());
@@ -1868,16 +1963,16 @@ reset = 1
             assert!(matches!(app.modal, Some(Modal::Quit)));
         }
         let mut app = preview();
-        let before = app.cursor;
+        let before = app.tweaks.cursor;
         app.handle_key(key_of(KeyCode::Char('j'), KeyEventKind::Press));
-        assert_ne!(app.cursor, before);
+        assert_ne!(app.tweaks.cursor, before);
     }
 
     #[test]
     fn sidebar_skips_the_blank_separator() {
         let mut app = preview();
         assert_eq!(app.sidebar_entries(), vec![0, 1, 3, 4]);
-        assert_eq!(app.screen_at(app.packs.len()), None);
+        assert_eq!(app.screen_at(app.tweaks.packs.len()), None);
         app.focus = Focus::Sidebar;
         app.command(Command::Move(1));
         assert_eq!(app.screen, Screen::Category(1));
@@ -1908,33 +2003,33 @@ reset = 1
         let _ = render(&mut app, 120, 32);
         let sidebar = app.regions.sidebar;
         app.focus = Focus::Sidebar;
-        app.click(sidebar.x + 2, sidebar.y + app.packs.len() as u16);
+        app.click(sidebar.x + 2, sidebar.y + app.tweaks.packs.len() as u16);
         assert_eq!(app.screen, Screen::Category(0));
         app.click(sidebar.x + 2, sidebar.y + 1);
         assert_eq!(app.screen, Screen::Category(1));
-        app.click(sidebar.x + 2, sidebar.y + app.packs.len() as u16);
+        app.click(sidebar.x + 2, sidebar.y + app.tweaks.packs.len() as u16);
         assert_eq!(app.screen, Screen::Category(1));
-        app.click(sidebar.x + 2, sidebar.y + app.packs.len() as u16 + 1);
+        app.click(sidebar.x + 2, sidebar.y + app.tweaks.packs.len() as u16 + 1);
         assert_eq!(app.screen, Screen::Apps);
     }
 
     #[test]
     fn confirm_prompt_and_buttons_use_separate_rows() {
         let mut app = preview();
-        app.selection.select_tweak("telemetry-policy", true);
+        app.tweaks.selection.select_tweak("telemetry-policy", true);
         app.request_apply();
         let rows = render_rows(&mut app, 120, 32);
         let prompt_row = rows
             .iter()
-            .position(|row| row.contains("nothing is changed until you confirm"))
+            .position(|row| row.contains("Nothing is changed until you confirm."))
             .expect("prompt row is painted");
         let confirm_row = rows
             .iter()
-            .position(|row| row.contains("( y confirm )"))
+            .position(|row| row.contains("( Y confirm )"))
             .expect("confirm button is painted");
         let cancel_row = rows
             .iter()
-            .position(|row| row.contains("( n cancel )"))
+            .position(|row| row.contains("( N cancel )"))
             .expect("cancel button is painted");
         assert_eq!(confirm_row, cancel_row);
         assert_ne!(prompt_row, confirm_row);
@@ -1944,13 +2039,13 @@ reset = 1
         assert_ne!(buttons[0].0.y as usize, prompt_row);
         app.click(buttons[0].0.x + 1, buttons[0].0.y);
         assert!(app.modal.is_none());
-        app.selection.select_tweak("telemetry-policy", true);
+        app.tweaks.selection.select_tweak("telemetry-policy", true);
         app.request_apply();
         let rows = render_rows(&mut app, 120, 32);
         let buttons = app.regions.modal_buttons.clone();
         app.click(buttons[1].0.x + 1, buttons[1].0.y);
         assert!(app.modal.is_none());
-        assert!(rows.iter().any(|row| row.contains("( n cancel )")));
+        assert!(rows.iter().any(|row| row.contains("( N cancel )")));
     }
 
     #[test]
@@ -1963,8 +2058,8 @@ reset = 1
             for word in ["on", "off", "partly", "unknown", "n/a", "needs", "risky"] {
                 assert!(joined.contains(word), "width {width} missing {word}");
             }
-            assert!(joined.contains("Ctrl-e"), "width {width} missing Ctrl-e");
-            assert!(rows.iter().any(|row| row.contains("legend")));
+            assert!(joined.contains("Ctrl+E"), "width {width} missing Ctrl+E");
+            assert!(rows.iter().any(|row| row.contains("Legend")));
         }
     }
 
@@ -1989,13 +2084,13 @@ reset = 1
         });
         assert_eq!(
             app.notice.as_deref(),
-            Some("app scan error: installed scan: timeout")
+            Some("App scan failed: installed scan: timeout")
         );
         app.handle_job_event(JobEvent::ScanFinished {
             report: None,
             failed: true,
         });
-        assert_eq!(app.notice.as_deref(), Some("app scan failed"));
+        assert_eq!(app.notice.as_deref(), Some("App scan failed."));
     }
 
     #[test]
@@ -2005,8 +2100,8 @@ reset = 1
         app.apps.winget = Some(crate::winget::WingetStatus::Missing);
         let rows = render_rows(&mut app, 120, 32);
         let text = rows.join("");
-        assert!(text.contains("winget ✗ missing"), "{text}");
-        assert!(text.contains("Install winget"));
+        assert!(text.contains("WinGet missing"), "{text}");
+        assert!(text.contains("Install WinGet"));
         let grid = app.apps.grid(app.list_height);
         assert_eq!(grid.selectable().first().copied(), Some(0));
         app.apps.cursor = 0;
@@ -2029,12 +2124,44 @@ reset = 1
         app.apps.winget = Some(crate::winget::WingetStatus::Broken);
         let rows = render_rows(&mut app, 120, 32);
         let text = rows.join("");
-        assert!(text.contains("winget ✗ broken"), "{text}");
-        assert!(text.contains("Repair winget"));
+        assert!(text.contains("WinGet broken"), "{text}");
+        assert!(text.contains("Repair WinGet"));
         app.apps.cursor = 0;
         app.command(Command::Apply);
         assert!(app.apps.winget_busy);
         assert_eq!(app.jobs.pending(), 1);
+    }
+
+    #[test]
+    fn full_about_opens_scrolls_and_closes() {
+        let mut app = preview();
+        app.handle_key(key_of(KeyCode::Char('I'), KeyEventKind::Press));
+        assert!(matches!(app.modal, Some(Modal::FullAbout)));
+        assert_eq!(app.about_full_scroll, 0);
+        let rows = render_rows(&mut app, 100, 8);
+        let text = rows.join("");
+        assert!(text.contains("Telemetry: policy values"), "{text}");
+        assert!(text.contains("About"), "{text}");
+        app.handle_key(key_of(KeyCode::Char('j'), KeyEventKind::Press));
+        assert_eq!(app.about_full_scroll, 1);
+        app.handle_key(key_of(KeyCode::Char('k'), KeyEventKind::Press));
+        assert_eq!(app.about_full_scroll, 0);
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 2,
+            row: 2,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.about_full_scroll, 1);
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 2,
+            row: 2,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.about_full_scroll, 0);
+        app.handle_key(key_of(KeyCode::Esc, KeyEventKind::Press));
+        assert!(app.modal.is_none());
     }
 
     #[test]
@@ -2078,21 +2205,21 @@ reset = 1
         let _ = render(&mut app, 120, 32);
         assert!(!app.animating());
         let tick = app.tick;
-        app.advance_tick();
+        app.advance_ticks(1);
         assert_eq!(app.tick, tick);
         app.marquee_active = true;
         assert!(app.animating());
-        app.advance_tick();
+        app.advance_ticks(1);
         assert_eq!(app.tick, tick + 1);
         app.marquee_active = false;
         app.marks.insert(String::from("x"), Mark::Running);
         assert!(app.animating());
-        app.advance_tick();
+        app.advance_ticks(1);
         assert_eq!(app.tick, tick + 2);
         app.marks.insert(String::from("x"), Mark::Done);
         app.apps.winget_busy = true;
         assert!(app.animating());
-        app.advance_tick();
+        app.advance_ticks(1);
         assert_eq!(app.tick, tick + 3);
     }
 

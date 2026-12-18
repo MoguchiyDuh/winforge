@@ -172,12 +172,14 @@ pub enum Event {
         job: JobId,
         id: String,
         task: AppTask,
+        fallback: bool,
     },
     AppFinished {
         job: JobId,
         id: String,
         task: AppTask,
         result: OpResult,
+        fallback: bool,
     },
     AppCancelled {
         job: JobId,
@@ -376,18 +378,18 @@ impl Post for Refresh {
         }];
         match sys::run_script(script, sys::TIMEOUT_SCRIPT) {
             Ok(out) if out.status.success() => {
-                sys::log("refresh.ps1 done");
+                sys::info("refresh", "refresh.ps1 done");
             }
             Ok(out) => {
                 let code = out.status.code().unwrap_or(-1);
-                sys::log(&format!("refresh.ps1 exit {code}"));
+                sys::error("refresh", &format!("refresh.ps1 exit {code}"));
                 lines.push(PostLine {
                     text: format!("winforge: refresh exited {code}"),
                     warn: true,
                 });
             }
             Err(message) => {
-                sys::log(&format!("refresh.ps1 failed: {message}"));
+                sys::error("refresh", &format!("refresh.ps1 failed: {message}"));
                 lines.push(PostLine {
                     text: format!("winforge: refresh failed: {message}"),
                     warn: true,
@@ -407,6 +409,8 @@ pub struct AppOp {
 pub struct Options {
     pub jobs: usize,
     pub journal: Option<PathBuf>,
+    pub user_journal: Option<PathBuf>,
+    pub elevated: Option<bool>,
     pub backend: Arc<dyn Backend>,
     pub post: Arc<dyn Post>,
     pub elevation: Arc<dyn Elevator>,
@@ -417,6 +421,8 @@ impl Default for Options {
         return Options {
             jobs: DEFAULT_JOBS,
             journal: None,
+            user_journal: None,
+            elevated: None,
             backend: Arc::new(Real),
             post: Arc::new(NoPost),
             elevation: Arc::new(TrustedInstaller),
@@ -500,8 +506,19 @@ pub struct Executor {
 
 impl Executor {
     pub fn start(packs: Arc<Vec<Pack>>, options: Options) -> Result<Executor, String> {
-        let path = options.journal.unwrap_or_else(journal::default_path);
-        let (store, writer) = Store::open(path)?;
+        let (store, writer) = match (&options.journal, &options.user_journal) {
+            (Some(path), None) => Store::open_single(path.clone())?,
+            (shared, user) => {
+                let elevated = options.elevated.unwrap_or_else(sys::is_admin);
+                let shared_path = shared.clone().unwrap_or_else(journal::default_path);
+                let user_path = match user {
+                    Some(path) => Some(path.clone()),
+                    None if elevated => elevated_user_path(),
+                    None => Some(journal::user_path()),
+                };
+                Store::open(shared_path, user_path, elevated)?
+            }
+        };
         let (tx, events) = mpsc::channel();
         let shared = Arc::new(Shared {
             state: Mutex::new(Sched {
@@ -830,6 +847,7 @@ pub fn plan_units(
             }
             let mut ordered = owners;
             ordered.extend(guarded);
+            let ordered = order_by_waits(ordered, &mut wait_for);
             (ordered, wait_for)
         }
         Mode::Reset => {
@@ -850,9 +868,36 @@ pub fn plan_units(
             }
             let mut ordered = guarded;
             ordered.extend(owners);
+            let ordered = order_by_waits(ordered, &mut wait_for);
             (ordered, wait_for)
         }
     };
+}
+
+fn order_by_waits(
+    pending: Vec<Target>,
+    wait_for: &mut BTreeMap<Target, Vec<Target>>,
+) -> Vec<Target> {
+    let mut pending = pending;
+    let mut ordered: Vec<Target> = Vec::with_capacity(pending.len());
+    while !pending.is_empty() {
+        let ready = pending.iter().position(|target| {
+            wait_for
+                .get(target)
+                .is_none_or(|waits| waits.iter().all(|item| !pending.contains(item)))
+        });
+        let index = match ready {
+            Some(index) => index,
+            None => {
+                if let Some(waits) = wait_for.get_mut(&pending[0]) {
+                    waits.retain(|item| ordered.contains(item));
+                }
+                0
+            }
+        };
+        ordered.push(pending.remove(index));
+    }
+    return ordered;
 }
 
 fn shares_prefix(left: &[String], right: &[String]) -> bool {
@@ -1057,7 +1102,7 @@ fn submit_tweaks(shared: &Shared, mode: Mode, targets: &[Target]) -> JobId {
     send(&shared.tx, Event::JobQueued { job, mode });
     for pack in involved(&valid) {
         if let Some(entry) = shared.packs.get(pack) {
-            sys::log(&format!("== {} {} begin", mode.verb(), entry.meta.id));
+            sys::info("executor", &format!("== {} {} begin", mode.verb(), entry.meta.id));
         }
     }
     for target in &valid {
@@ -1197,14 +1242,14 @@ fn did_work(meta: &JobMeta) -> bool {
 fn finish_job(shared: &Shared, job: JobId, meta: &JobMeta) {
     if meta.mode == Mode::Reset && !meta.created.is_empty() {
         for path in shared.backend.sweep_created(&meta.created) {
-            sys::log(&format!("removed empty registry key {path}"));
+            sys::info("executor", &format!("removed empty registry key {path}"));
         }
     }
     for (pack, counts) in &meta.counts {
         let Some(entry) = shared.packs.get(*pack) else {
             continue;
         };
-        sys::log(&format!(
+        sys::info("executor", &format!(
             "== {} {} done: {} done, {} skipped, {} failed",
             meta.mode.verb(),
             entry.meta.id,
@@ -1627,7 +1672,7 @@ fn record_capture(
         Ok(Some(state)) => state,
         Ok(None) => return,
         Err(err) => {
-            sys::log(&format!("capture {} failed: {err}", tweak.id));
+            sys::error("capture", &format!("capture {} failed: {err}", tweak.id));
             return;
         }
     };
@@ -1641,7 +1686,7 @@ fn record_capture(
                 }
             }
             Ok(None) => {}
-            Err(err) => sys::log(&format!("capture {} failed: {err}", tweak.id)),
+            Err(err) => sys::error("capture", &format!("capture {} failed: {err}", tweak.id)),
         }
     }
     shared.store.capture(key.to_owned(), &tweak.id, state);
@@ -1654,6 +1699,7 @@ fn run_app(shared: &Shared, job: JobId, op: AppOp) {
             job,
             id: op.app.id.clone(),
             task: op.task,
+            fallback: op.app.via_fallback,
         },
     );
     let result = winget::run(&op.app, op.task, &mut |_| {});
@@ -1664,6 +1710,7 @@ fn run_app(shared: &Shared, job: JobId, op: AppOp) {
             id: op.app.id.clone(),
             task: op.task,
             result,
+            fallback: op.app.via_fallback,
         },
     );
     finish_unit(shared, job);
@@ -1672,16 +1719,129 @@ fn run_app(shared: &Shared, job: JobId, op: AppOp) {
 struct Store {
     sid: Option<String>,
     entries: Mutex<BTreeMap<String, Entry>>,
+    owned: Mutex<BTreeSet<String>>,
     tx: Mutex<Option<Sender<journal::Msg>>>,
 }
 
+fn elevated_user_path() -> Option<PathBuf> {
+    let sid = sys::origin_sid().or_else(journal::current_user_sid)?;
+    return journal::user_path_for_sid(&sid);
+}
+
+fn adopt_user_journal(
+    shared: &mut journal::Journal,
+    user_path: &std::path::Path,
+) -> Result<(), String> {
+    if !user_path.exists() {
+        return Ok(());
+    }
+    let mut user = journal::Journal::open(user_path.to_path_buf())?;
+    let moved: Vec<String> = user
+        .entries()
+        .keys()
+        .filter(|key| !shared.contains(key))
+        .cloned()
+        .collect();
+    let mut inserted: Vec<String> = Vec::new();
+    for key in &moved {
+        let Some(entry) = user.take(key) else {
+            continue;
+        };
+        if shared.insert_entry(key.clone(), entry) {
+            inserted.push(key.clone());
+        }
+    }
+    if !moved.is_empty()
+        && let Err(err) = shared.save()
+    {
+        for key in &inserted {
+            let _ = shared.take(key);
+        }
+        return Err(err);
+    }
+    if user.is_empty() {
+        match std::fs::remove_file(user_path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(format!(
+                    "cannot remove journal {}: {err}",
+                    user_path.display()
+                ));
+            }
+        }
+    } else if !moved.is_empty() {
+        user.save()?;
+    }
+    return Ok(());
+}
+
 impl Store {
-    fn open(path: PathBuf) -> Result<(Arc<Store>, journal::Writer), String> {
-        let journal = journal::Journal::open(path.clone())?;
+    fn open_single(path: PathBuf) -> Result<(Arc<Store>, journal::Writer), String> {
+        let mut shared = journal::Journal::open(path.clone())?;
+        let sid = journal::current_user_sid();
+        if let Some(sid) = sid.as_deref()
+            && shared.adopt_default_user(sid)
+        {
+            shared.save()?;
+        }
+        let owned = shared.entries().keys().cloned().collect();
         let writer = journal::Writer::spawn(path)?;
         let store = Store {
-            sid: journal::current_user_sid(),
-            entries: Mutex::new(journal.entries().clone()),
+            sid,
+            entries: Mutex::new(shared.entries().clone()),
+            owned: Mutex::new(owned),
+            tx: Mutex::new(Some(writer.sender())),
+        };
+        return Ok((Arc::new(store), writer));
+    }
+
+    fn open(
+        shared_path: PathBuf,
+        user_path: Option<PathBuf>,
+        elevated: bool,
+    ) -> Result<(Arc<Store>, journal::Writer), String> {
+        let sid = journal::current_user_sid();
+        if elevated {
+            let mut shared = journal::Journal::open(shared_path.clone())?;
+            if let Some(sid) = sid.as_deref()
+                && shared.adopt_default_user(sid)
+            {
+                shared.save()?;
+            }
+            if let Some(user_path) = user_path.as_deref()
+                && let Err(err) = adopt_user_journal(&mut shared, user_path)
+            {
+                sys::warn(
+                    "journal",
+                    &format!("per-user journal {}: {err}", user_path.display()),
+                );
+            }
+            let owned = shared.entries().keys().cloned().collect();
+            let writer = journal::Writer::spawn(shared_path)?;
+            let store = Store {
+                sid,
+                entries: Mutex::new(shared.entries().clone()),
+                owned: Mutex::new(owned),
+                tx: Mutex::new(Some(writer.sender())),
+            };
+            return Ok((Arc::new(store), writer));
+        }
+        let shared_entries = journal::Journal::open(shared_path)
+            .map(|journal| journal.entries().clone())
+            .unwrap_or_default();
+        let user_path = user_path.unwrap_or_else(journal::user_path);
+        let user = journal::Journal::open(user_path.clone())?;
+        let owned: BTreeSet<String> = user.entries().keys().cloned().collect();
+        let mut entries = shared_entries;
+        for (key, entry) in user.entries() {
+            entries.entry(key.clone()).or_insert_with(|| entry.clone());
+        }
+        let writer = journal::Writer::spawn(user_path)?;
+        let store = Store {
+            sid,
+            entries: Mutex::new(entries),
+            owned: Mutex::new(owned),
             tx: Mutex::new(Some(writer.sender())),
         };
         return Ok((Arc::new(store), writer));
@@ -1719,6 +1879,7 @@ impl Store {
             }
         };
         if inserted {
+            lock(&self.owned).insert(key.clone());
             self.send(journal::Msg::Capture {
                 key,
                 tweak: tweak.to_owned(),
@@ -1729,7 +1890,7 @@ impl Store {
 
     fn restored(&self, key: &str) {
         let removed = lock(&self.entries).remove(key).is_some();
-        if removed {
+        if removed && lock(&self.owned).remove(key) {
             self.send(journal::Msg::Restored {
                 key: key.to_owned(),
             });
@@ -2128,6 +2289,125 @@ mod tests {
             .unwrap()
             .entries()
             .clone();
+    }
+
+    fn seed_journal(path: &std::path::Path, rows: &[(&str, &str, u32)]) {
+        let mut journal = journal::Journal::open(path.to_path_buf()).unwrap();
+        for (key, tweak, data) in rows {
+            journal.capture_at(
+                (*key).to_owned(),
+                tweak,
+                State::Registry(RegistryState::Dword { data: *data }),
+                String::from("2026-12-18T00:00:00Z"),
+            );
+        }
+        journal.save().unwrap();
+        return;
+    }
+
+    #[test]
+    fn non_elevated_journal_merges_shared_and_writes_only_user_file() {
+        let shared_path = unique("nonadmin-shared");
+        let user_path = unique("nonadmin-user");
+        seed_journal(
+            &shared_path,
+            &[("reg:both", "tweak-shared", 1), ("reg:shared", "tweak-shared", 2)],
+        );
+        seed_journal(
+            &user_path,
+            &[("reg:both", "tweak-user", 3), ("reg:user", "tweak-user", 4)],
+        );
+        let (store, writer) = Store::open(shared_path.clone(), Some(user_path.clone()), false).unwrap();
+        assert!(store.contains("reg:shared"));
+        assert!(store.contains("reg:user"));
+        assert_eq!(
+            store.state("reg:both"),
+            Some(State::Registry(RegistryState::Dword { data: 1 }))
+        );
+        store.capture(
+            String::from("reg:new"),
+            "tweak-new",
+            State::Registry(RegistryState::Dword { data: 5 }),
+        );
+        store.restored("reg:shared");
+        store.close();
+        drop(store);
+        writer.finish().unwrap();
+        let shared = read_journal(&shared_path);
+        assert_eq!(shared.len(), 2);
+        assert!(!shared.contains_key("reg:new"));
+        assert_eq!(
+            shared["reg:shared"].state,
+            State::Registry(RegistryState::Dword { data: 2 })
+        );
+        let user = read_journal(&user_path);
+        assert_eq!(
+            user["reg:new"].state,
+            State::Registry(RegistryState::Dword { data: 5 })
+        );
+        assert!(user.contains_key("reg:user"));
+        assert!(!user.contains_key("reg:shared"));
+        let _ = std::fs::remove_file(&shared_path);
+        let _ = std::fs::remove_file(&user_path);
+        return;
+    }
+
+    #[test]
+    fn elevated_journal_moves_user_entries_into_shared() {
+        let shared_path = unique("admin-shared");
+        let user_path = unique("admin-user");
+        seed_journal(
+            &shared_path,
+            &[
+                ("reg:conflict", "tweak-shared", 1),
+                ("reg:shared", "tweak-shared", 2),
+            ],
+        );
+        seed_journal(
+            &user_path,
+            &[
+                ("reg:conflict", "tweak-user", 9),
+                ("reg:user", "tweak-user", 3),
+            ],
+        );
+        let (store, writer) = Store::open(shared_path.clone(), Some(user_path.clone()), true).unwrap();
+        assert_eq!(
+            store.state("reg:conflict"),
+            Some(State::Registry(RegistryState::Dword { data: 1 }))
+        );
+        assert_eq!(
+            store.state("reg:user"),
+            Some(State::Registry(RegistryState::Dword { data: 3 }))
+        );
+        store.close();
+        drop(store);
+        writer.finish().unwrap();
+        let shared = read_journal(&shared_path);
+        assert_eq!(shared["reg:conflict"].tweak, "tweak-shared");
+        assert_eq!(
+            shared["reg:conflict"].state,
+            State::Registry(RegistryState::Dword { data: 1 })
+        );
+        assert_eq!(shared["reg:user"].tweak, "tweak-user");
+        assert_eq!(
+            shared["reg:user"].state,
+            State::Registry(RegistryState::Dword { data: 3 })
+        );
+        let user = read_journal(&user_path);
+        assert!(!user.contains_key("reg:user"));
+        assert_eq!(user["reg:conflict"].tweak, "tweak-user");
+        let solo_path = unique("admin-solo");
+        seed_journal(&solo_path, &[("reg:solo", "tweak-solo", 4)]);
+        let (store, writer) = Store::open(shared_path.clone(), Some(solo_path.clone()), true).unwrap();
+        store.close();
+        drop(store);
+        writer.finish().unwrap();
+        assert!(read_journal(&shared_path).contains_key("reg:solo"));
+        assert!(!solo_path.exists());
+        let _ = std::fs::remove_file(&shared_path);
+        let _ = std::fs::remove_file(&user_path);
+        let _ = std::fs::remove_file(&solo_path);
+        return;
     }
 
     #[test]
@@ -3156,6 +3436,8 @@ mod tests {
         let options = Options {
             jobs: 1,
             journal: Some(path.clone()),
+            user_journal: None,
+            elevated: None,
             backend,
             post: Arc::new(NoPost),
             elevation: Arc::new(FakeElevator {

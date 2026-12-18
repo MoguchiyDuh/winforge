@@ -4,46 +4,55 @@ meta = { id = "cli-tools", title = "CLI tools" }
 name = "ripgrep"
 desc = "Fast recursive grep that respects .gitignore"
 id = "BurntSushi.ripgrep.MSVC"
+fallback = { source = "github", repo = "BurntSushi/ripgrep", asset = "ripgrep-*-x86_64-pc-windows-msvc.zip", portable = true, bin = "ripgrep-*-x86_64-pc-windows-msvc" }
 
 [[app]]
 name = "fd"
 desc = "Simple and fast alternative to find"
 id = "sharkdp.fd"
+fallback = { source = "github", repo = "sharkdp/fd", asset = "fd-*-x86_64-pc-windows-msvc.zip", portable = true, bin = "fd-*-x86_64-pc-windows-msvc" }
 
 [[app]]
 name = "fzf"
 desc = "Fuzzy finder for files, history and any list"
 id = "junegunn.fzf"
+fallback = { source = "github", repo = "junegunn/fzf", asset = "fzf-*-windows_amd64.zip", portable = true, bin = "." }
 
 [[app]]
 name = "zoxide"
 desc = "Smarter cd that jumps to frequent directories"
 id = "ajeetdsouza.zoxide"
+fallback = { source = "github", repo = "ajeetdsouza/zoxide", asset = "zoxide-*-x86_64-pc-windows-msvc.zip", portable = true, bin = "." }
 
 [[app]]
 name = "jq"
 desc = "Command-line JSON processor"
 id = "jqlang.jq"
+fallback = { source = "github", repo = "jqlang/jq", asset = "jq-windows-amd64.exe", portable = true, bin = ".", bin_name = "jq.exe" }
 
 [[app]]
 name = "bat"
 desc = "cat with syntax highlighting and git markers"
 id = "sharkdp.bat"
+fallback = { source = "github", repo = "sharkdp/bat", asset = "bat-*-x86_64-pc-windows-msvc.zip", portable = true, bin = "bat-*-x86_64-pc-windows-msvc" }
 
 [[app]]
 name = "eza"
 desc = "Modern ls replacement with colours and git status"
 id = "eza-community.eza"
+fallback = { source = "github", repo = "eza-community/eza", asset = "eza.exe_x86_64-pc-windows-gnu.zip", portable = true, bin = "." }
 
 [[app]]
 name = "Neovim"
 desc = "Extensible modal text editor based on Vim"
 id = "Neovim.Neovim"
+fallback = { source = "github", repo = "neovim/neovim", asset = "nvim-win64.zip", portable = true, bin = "nvim-win64/bin" }
 
 [[app]]
 name = "Zed"
 desc = "GPU-accelerated collaborative code editor"
 id = "ZedIndustries.Zed"
+fallback = { source = "github", repo = "zed-industries/zed", asset = "Zed-x86_64.exe", args = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" }
 
 [[app]]
 name = "Everything"
@@ -54,65 +63,78 @@ id = "voidtools.Everything"
 name = "7-Zip"
 desc = "Open-source archive manager (7z, zip, rar)"
 id = "7zip.7zip"
+fallback = { source = "github", repo = "ip7z/7zip", asset = "7z*-x64.msi" }
 
 [[app]]
 name = "croc"
 desc = "Encrypted file transfer between two computers"
 id = "schollz.croc"
+fallback = { source = "github", repo = "schollz/croc", asset = "croc_*_Windows-64bit.zip", portable = true, bin = "." }
 
 [[app]]
 name = "rclone"
 desc = "Sync files to and from cloud storage providers"
 id = "Rclone.Rclone"
+fallback = { source = "github", repo = "rclone/rclone", asset = "rclone-*-windows-amd64.zip", portable = true, bin = "rclone-*-windows-amd64" }
 [[app]]
 name = "yq"
 desc = "YAML, JSON and XML processor (jq syntax)"
 id = "MikeFarah.yq"
+fallback = { source = "github", repo = "mikefarah/yq", asset = "yq_windows_amd64.exe", portable = true, bin = ".", bin_name = "yq.exe" }
 
 [[app]]
 name = "duf"
 desc = "Disk usage and free space viewer"
 id = "muesli.duf"
+fallback = { source = "github", repo = "muesli/duf", asset = "duf_*_windows_x86_64.zip", portable = true, bin = "." }
 
 [[app]]
 name = "dust"
 desc = "Tree-shaped disk usage viewer"
 id = "bootandy.dust"
+fallback = { source = "github", repo = "bootandy/dust", asset = "dust-*-x86_64-pc-windows-msvc.zip", portable = true, bin = "dust-*-x86_64-pc-windows-msvc" }
 
 [[app]]
 name = "tealdeer"
 desc = "Fast tldr client with offline cache"
 id = "dbrgn.tealdeer"
+fallback = { source = "github", repo = "tealdeer-rs/tealdeer", asset = "tealdeer-windows-x86_64-msvc.exe", portable = true, bin = ".", bin_name = "tldr.exe" }
 
 [[app]]
 name = "yazi"
 desc = "Terminal file manager with previews"
 id = "sxyazi.yazi"
+fallback = { source = "github", repo = "sxyazi/yazi", asset = "yazi-x86_64-pc-windows-msvc.zip", portable = true, bin = "yazi-x86_64-pc-windows-msvc" }
 
 [[app]]
 name = "delta"
 desc = "Syntax-highlighting pager for git diffs"
 id = "dandavison.delta"
+fallback = { source = "github", repo = "dandavison/delta", asset = "delta-*-x86_64-pc-windows-msvc.zip", portable = true, bin = "delta-*-x86_64-pc-windows-msvc" }
 
 [[app]]
 name = "lazygit"
 desc = "Terminal UI for git"
 id = "JesseDuffield.lazygit"
+fallback = { source = "github", repo = "jesseduffield/lazygit", asset = "lazygit_*_windows_x86_64.zip", portable = true, bin = "." }
 
 [[app]]
 name = "aria2"
 desc = "Multi-protocol command-line downloader"
 id = "aria2.aria2"
+fallback = { source = "github", repo = "aria2/aria2", asset = "aria2-*-win-64bit-build1.zip", portable = true, bin = "aria2-*-win-64bit-build1" }
 
 [[app]]
 name = "sd"
 desc = "Intuitive find-and-replace CLI"
 id = "chmln.sd"
+fallback = { source = "github", repo = "chmln/sd", asset = "sd-*-x86_64-pc-windows-msvc.zip", portable = true, bin = "sd-*-x86_64-pc-windows-msvc" }
 
 [[app]]
 name = "ImageMagick"
 desc = "Image conversion and editing toolkit (magick)"
 id = "ImageMagick.ImageMagick"
+fallback = { source = "github", repo = "ImageMagick/ImageMagick", asset = "ImageMagick-*-Q16-HDRI-x64-dll.exe", args = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" }
 
 [[app]]
 name = "ouch"
@@ -123,4 +145,3 @@ repo = "ouch-org/ouch"
 asset = "ouch-x86_64-pc-windows-msvc.zip"
 portable = true
 bin = "ouch-x86_64-pc-windows-msvc"
-
