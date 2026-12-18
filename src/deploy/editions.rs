@@ -2,6 +2,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use crate::schema::Build;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edition {
     pub index: u32,
@@ -9,6 +11,7 @@ pub struct Edition {
     pub edition_id: String,
     pub display_name: String,
     pub description: String,
+    pub build: Option<Build>,
 }
 
 impl Edition {
@@ -30,6 +33,8 @@ struct EditionBuilder {
     edition_id: String,
     display_name: String,
     description: String,
+    build: Option<u32>,
+    spbuild: Option<u32>,
 }
 
 impl EditionBuilder {
@@ -40,6 +45,8 @@ impl EditionBuilder {
             edition_id: String::new(),
             display_name: String::new(),
             description: String::new(),
+            build: None,
+            spbuild: None,
         };
     }
 
@@ -54,12 +61,17 @@ impl EditionBuilder {
         } else {
             self.name
         };
+        let build = self.build.map(|number| Build {
+            number,
+            ubr: self.spbuild.unwrap_or(0),
+        });
         return Edition {
             index: self.index,
             name,
             edition_id: self.edition_id,
             display_name,
             description: self.description,
+            build,
         };
     }
 }
@@ -109,7 +121,7 @@ pub fn parse_wim_xml(xml: &str) -> Result<Vec<Edition>, String> {
             continue;
         }
         let Some(close) = xml[open + 1..].find('>') else {
-            return Err(String::from("WIM XML has an unterminated tag"));
+            return Err(String::from("The WIM XML is incomplete: a tag isn't closed."));
         };
         let end = open + 1 + close;
         let mut inside = xml[open + 1..end].trim();
@@ -146,7 +158,7 @@ pub fn parse_wim_xml(xml: &str) -> Result<Vec<Edition>, String> {
         cursor = end + 1;
     }
     if editions.is_empty() {
-        return Err(String::from("WIM XML has no IMAGE entries"));
+        return Err(String::from("The WIM XML has no image entries."));
     }
     return Ok(editions);
 }
@@ -171,6 +183,25 @@ fn capture_text(builder: &mut EditionBuilder, stack: &[String], text: &str) {
                 .any(|entry| entry == "WINDOWS");
             if in_windows {
                 builder.edition_id = text.to_string();
+            }
+        }
+        "BUILD" | "SPBUILD" => {
+            let ancestors = stack
+                .iter()
+                .rev()
+                .skip(1)
+                .take_while(|entry| entry.as_str() != "IMAGE");
+            let in_windows = ancestors.clone().any(|entry| entry == "WINDOWS");
+            let in_version = ancestors.clone().any(|entry| entry == "VERSION");
+            if in_windows
+                && in_version
+                && let Ok(number) = text.parse::<u32>()
+            {
+                if tag == "BUILD" {
+                    builder.build = Some(number);
+                } else {
+                    builder.spbuild = Some(number);
+                }
             }
         }
         _ => {}
@@ -268,10 +299,10 @@ pub fn picker_needed(editions: &[Edition]) -> bool {
 
 pub fn parse_xml_bounds(header: &[u8]) -> Result<(u64, u64), String> {
     if header.len() < 208 {
-        return Err(String::from("WIM header is truncated"));
+        return Err(String::from("The WIM header is incomplete."));
     }
     if &header[..8] != b"MSWIM\0\0\0" {
-        return Err(String::from("not a WIM/ESD file: missing MSWIM signature"));
+        return Err(String::from("This isn't a WIM or ESD file: the MSWIM signature is missing."));
     }
     let mut offset_bytes = [0u8; 8];
     offset_bytes.copy_from_slice(&header[80..88]);
@@ -280,10 +311,10 @@ pub fn parse_xml_bounds(header: &[u8]) -> Result<(u64, u64), String> {
     let offset = u64::from_le_bytes(offset_bytes);
     let size = u64::from_le_bytes(size_bytes);
     if offset == 0 || size == 0 {
-        return Err(String::from("WIM header has no XML metadata"));
+        return Err(String::from("The WIM header has no XML metadata."));
     }
     if size > 64 * 1024 * 1024 {
-        return Err(String::from("WIM XML metadata is unreasonably large"));
+        return Err(String::from("The WIM XML metadata is too large."));
     }
     return Ok((offset, size));
 }
@@ -340,16 +371,16 @@ fn clean_text(text: String) -> String {
 
 pub fn read_wim_xml(path: &Path) -> Result<String, String> {
     let mut file =
-        File::open(path).map_err(|err| format!("cannot open {}: {err}", path.display()))?;
+        File::open(path).map_err(|err| format!("Can't open {}: {err}.", path.display()))?;
     let mut header = [0u8; 208];
     file.read_exact(&mut header)
-        .map_err(|err| format!("cannot read WIM header from {}: {err}", path.display()))?;
+        .map_err(|err| format!("Can't read the WIM header from {}: {err}.", path.display()))?;
     let (offset, size) = parse_xml_bounds(&header)?;
     file.seek(SeekFrom::Start(offset))
-        .map_err(|err| format!("cannot seek WIM XML in {}: {err}", path.display()))?;
+        .map_err(|err| format!("Can't seek to the WIM XML in {}: {err}.", path.display()))?;
     let mut bytes = vec![0u8; size as usize];
     file.read_exact(&mut bytes)
-        .map_err(|err| format!("cannot read WIM XML from {}: {err}", path.display()))?;
+        .map_err(|err| format!("Can't read the WIM XML from {}: {err}.", path.display()))?;
     return Ok(decode_xml_bytes(&bytes));
 }
 
@@ -455,6 +486,34 @@ mod tests {
         assert_eq!(editions[2].display_name, "Windows 11 Pro");
         assert_eq!(default_edition_index(&editions), 2);
         assert!(picker_needed(&editions));
+    }
+
+    #[test]
+    fn parses_target_build_from_version_block() {
+        let editions = parse_wim_xml(
+            r#"<WIM>
+            <IMAGE INDEX="1">
+              <WINDOWS>
+                <EDITIONID>Professional</EDITIONID>
+                <VERSION>
+                  <MAJOR>10</MAJOR>
+                  <MINOR>0</MINOR>
+                  <BUILD>26300</BUILD>
+                  <SPBUILD>9457</SPBUILD>
+                  <SPLEVEL>0</SPLEVEL>
+                </VERSION>
+              </WINDOWS>
+              <NAME>Windows 11 Pro</NAME>
+            </IMAGE>
+            <IMAGE INDEX="2">
+              <WINDOWS><EDITIONID>Core</EDITIONID></WINDOWS>
+              <NAME>Windows 11 Home</NAME>
+            </IMAGE>
+            </WIM>"#,
+        )
+        .unwrap();
+        assert_eq!(editions[0].build, Some(Build { number: 26300, ubr: 9457 }));
+        assert_eq!(editions[1].build, None);
     }
 
     #[test]

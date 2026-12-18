@@ -1,154 +1,206 @@
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 
-use crate::tui::deploy::app::{DeployApp, Screen, TweaksFocus};
-use crate::tui::deploy::layout::{LayoutKind, format_size};
-use crate::tui::model;
-use crate::tui::theme;
+use crate::deploy::intl;
+use crate::tui::about::About;
+use crate::tui::deploy::app::{
+    AccountField, DeployApp, DeployModal, PickerKind, Screen, TweaksFocus, help_lines,
+};
+use crate::deploy::layout::{LayoutKind, format_size};
+use crate::deploy::plan::is_home_edition;
+use crate::tui::deploy::plan;
+use crate::tui::layout as ui_layout;
+use crate::tui::widgets::{self, block, push_about, push_wrapped};
+use crate::tui::{model, theme};
+
+const DISK_NOTE: &str =
+    "Only internal disks that aren't removable can be targeted. Other disks are never touched. You confirm the target again before erasing.";
+const WIPE_NOTE: &str =
+    "Choose a wipe method yourself. Secure erase needs drive firmware support and never falls back to another method.";
+const ACCOUNT_NOTE: &str =
+    "The answer file creates a local account, not a Microsoft account.";
+const SHELL_LINE_1: &str =
+    "Shell mode drops to a WinPE console with winforge's tools on PATH.";
+const SHELL_LINE_2: &str =
+    "winforge changes nothing in this mode. The WinPE console isn't available yet.";
+const FIRMWARE_LINE: &str = "This PC booted from a legacy BIOS. winforge only installs in UEFI/GPT mode.";
+const FIRMWARE_REBOOT: &str =
+    "Reboot in UEFI mode (turn off CSM/legacy boot), then run winforge again.";
 
 pub fn draw(frame: &mut Frame, app: &mut DeployApp) {
     let area = frame.area();
-    let [header, body, footer] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(1),
-        Constraint::Length(1),
-    ])
-    .areas(area);
-    header_line(frame, header, app);
-    match app.screen {
-        Screen::Disk => disk_pane(frame, body, app),
-        Screen::Layout => layout_pane(frame, body, app),
-        Screen::Edition => edition_pane(frame, body, app),
-        Screen::Tweaks => tweaks_pane(frame, body, app),
-        Screen::Account => account_pane(frame, body, app),
-        Screen::Wipe => wipe_pane(frame, body, app),
-        Screen::Confirm => confirm_pane(frame, body, app),
-        Screen::Shell => shell_pane(frame, body, app),
-        Screen::FirmwareBlocked => firmware_pane(frame, body, app),
+    app.marquee_active = false;
+    app.about_rect = None;
+    let shell = ui_layout::shell(area);
+    header_line(frame, shell.header, app);
+    let about_shown = ui_layout::about_visible(shell.body.width, app.about_forced);
+    let active = match app.screen {
+        Screen::Disk => framed_pane(frame, shell.body, app, about_shown, disk_pane),
+        Screen::Layout => framed_pane(frame, shell.body, app, about_shown, layout_pane),
+        Screen::Edition => framed_pane(frame, shell.body, app, about_shown, edition_pane),
+        Screen::Tweaks => tweaks_screen(frame, shell.body, app, about_shown),
+        Screen::Account => framed_pane(frame, shell.body, app, about_shown, account_pane),
+        Screen::Wipe => framed_pane(frame, shell.body, app, about_shown, wipe_pane),
+        Screen::Confirm => framed_pane(frame, shell.body, app, about_shown, confirm_pane),
+        Screen::Shell => framed_pane(frame, shell.body, app, about_shown, shell_pane),
+        Screen::FirmwareBlocked => {
+            framed_pane(frame, shell.body, app, about_shown, firmware_pane)
+        }
+    };
+    if active {
+        app.marquee_active = true;
     }
-    footer_line(frame, footer, app);
-}
-
-fn block(title: Line<'static>, focused: bool) -> Block<'static> {
-    return Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(theme::border(focused))
-        .title(title);
-}
-
-fn title_line(text: &str, color: Option<ratatui::style::Color>) -> Line<'static> {
-    let mut style = theme::title();
-    if let Some(color) = color {
-        style = style.fg(color);
+    widgets::log_pane(frame, shell.log);
+    if footer_line(frame, shell.footer, app) {
+        app.marquee_active = true;
     }
-    return Line::from(Span::styled(format!(" {text} "), style));
+    if let Some(modal) = app.modal {
+        match modal {
+            DeployModal::Help => help_overlay(frame, area),
+            DeployModal::FullLog => {
+                widgets::full_log(frame, area, &mut app.log_scroll, &mut app.log_x)
+            }
+            DeployModal::FullAbout => full_about(frame, area, app),
+        }
+    }
+    if app.picker.is_some() {
+        picker_overlay(frame, area, app);
+    }
 }
 
-fn elide(text: &str, width: usize) -> String {
-    return model::elide(text, width);
+fn framed_pane(
+    frame: &mut Frame,
+    area: Rect,
+    app: &mut DeployApp,
+    about_shown: bool,
+    render: fn(&mut Frame, Rect, &mut DeployApp) -> bool,
+) -> bool {
+    let (content, about_rect, overlay) = ui_layout::about_split(area, about_shown);
+    let active = render(frame, content, app);
+    if let Some(rect) = about_rect {
+        if overlay {
+            frame.render_widget(Clear, rect);
+        }
+        about_pane(frame, rect, app);
+    }
+    return active;
+}
+
+fn tweaks_screen(frame: &mut Frame, area: Rect, app: &mut DeployApp, about_shown: bool) -> bool {
+    let shell = ui_layout::body(area, about_shown);
+    let active = tweaks_pane(frame, shell.sidebar, shell.list, app);
+    if let Some(rect) = shell.about {
+        about_pane(frame, rect, app);
+    } else if let Some(rect) = ui_layout::about_overlay(shell.list, about_shown) {
+        frame.render_widget(Clear, rect);
+        about_pane(frame, rect, app);
+    }
+    return active;
 }
 
 fn header_line(frame: &mut Frame, area: Rect, app: &DeployApp) {
     let tier_color = match app.tier {
-        crate::tui::deploy::InteractionTier::Auto => theme::GREEN,
-        crate::tui::deploy::InteractionTier::Guided => theme::CYAN,
-        crate::tui::deploy::InteractionTier::Shell => theme::YELLOW,
+        crate::deploy::plan::InteractionTier::Auto => theme::GREEN,
+        crate::deploy::plan::InteractionTier::Guided => theme::CYAN,
+        crate::deploy::plan::InteractionTier::Shell => theme::YELLOW,
     };
-    let mut spans = vec![
-        Span::styled(" winforge ", theme::title().fg(theme::CYAN)),
-        Span::styled(
-            concat!("v", env!("CARGO_PKG_VERSION")).to_string(),
-            theme::dimmed(),
-        ),
-        Span::styled(" · deploy · ", theme::dimmed()),
-        Span::styled(
-            format!("tier: {}", app.tier_label()),
-            Style::default().fg(tier_color),
-        ),
-        Span::styled(" · firmware: ", theme::dimmed()),
-        Span::styled(
-            app.firmware.label(),
-            Style::default().fg(if app.firmware.is_uefi() {
-                theme::GREEN
-            } else {
-                theme::YELLOW
-            }),
-        ),
-    ];
+    let mut spans = widgets::brand_spans();
+    spans.push(Span::styled(" · deploy · ", theme::dimmed()));
+    spans.push(Span::styled(
+        format!("mode: {}", app.tier_label()),
+        Style::default().fg(tier_color),
+    ));
+    spans.push(Span::styled(" · firmware: ", theme::dimmed()));
+    spans.push(Span::styled(
+        app.firmware.label(),
+        Style::default().fg(if app.firmware.is_uefi() {
+            theme::GREEN
+        } else {
+            theme::YELLOW
+        }),
+    ));
     if let Some(disk) = app.selected_disk() {
         spans.push(Span::styled(" · target: ", theme::dimmed()));
         spans.push(Span::styled(
             format!(
                 "disk {} {} ({})",
                 disk.number,
-                elide(&disk.model, 24),
+                model::elide(&disk.model, 24),
                 format_size(disk.size_bytes)
             ),
             theme::text(),
         ));
     } else {
         spans.push(Span::styled(
-            " · no target disk",
+            " · no target disk selected",
             Style::default().fg(theme::RED),
         ));
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    let _ = widgets::header_bar(frame, area, spans, app.tweaks.active_tier());
 }
 
-fn footer_line(frame: &mut Frame, area: Rect, app: &DeployApp) {
-    let keys = match app.screen {
-        Screen::Disk => "j/k move · enter select · t tier · q quit",
-        Screen::Layout => "j/k move · enter choose · esc back · t tier",
-        Screen::Edition => "j/k move · enter select · esc back · t tier",
-        Screen::Tweaks => {
-            "h/l pane · j/k move · space toggle · a all · 1/2/3 preset · enter continue"
+fn footer_line(frame: &mut Frame, area: Rect, app: &DeployApp) -> bool {
+    let keys = if let Some(picker) = &app.picker {
+        match picker.kind {
+            PickerKind::Locale => "Type to search  ↑↓ move  Enter select  Esc cancel",
+            PickerKind::Keyboard => {
+                "Type to search  ↑↓ move  Tab toggle  Enter apply  Esc cancel"
+            }
         }
-        Screen::Account => "tab field · enter continue · esc back",
-        Screen::Wipe => "j/k move · enter choose · esc back",
-        Screen::Confirm => "y confirm erase · n back",
-        Screen::Shell => "enter shell stub · t tier · q cancel",
-        Screen::FirmwareBlocked => "enter or esc exit",
+    } else if app.screen == Screen::Layout && app.layout.editing_size {
+        if app.layout.kind == LayoutKind::Advanced {
+            "Type size  D data  Enter apply  Esc cancel"
+        } else {
+            "Type size  Enter apply  Esc cancel"
+        }
+    } else {
+        match app.screen {
+            Screen::Disk => {
+                "↑↓ move  Enter select  T mode  Esc/Q quit  ? help  I about  Shift+I full  L log"
+            }
+            Screen::Layout => {
+                "↑↓ move  Enter choose  Esc back  T mode  Q quit  ? help  I about  Shift+I full  L log"
+            }
+            Screen::Edition => {
+                "↑↓ move  Enter select  Esc back  T mode  Q quit  ? help  I about  Shift+I full  L log"
+            }
+            Screen::Tweaks => {
+                "↑↓ move  ←→ pane  Space toggle  A all  Shift+A everywhere  C/0 clear  1/2/3 or M/S/Shift+M preset  Enter continue  T mode  ? help  I about  Shift+I full  L log"
+            }
+            Screen::Account => "Tab next field  Enter/Space picker or continue  Esc back",
+            Screen::Wipe => {
+                "↑↓ move  Enter choose  Esc back  T mode  Q quit  ? help  I about  Shift+I full  L log"
+            }
+            Screen::Confirm => {
+                "Y/Enter erase  N/Esc back  ↑↓ scroll  ? help  I about  Shift+I full  L log"
+            }
+            Screen::Shell => {
+                "Enter choose  T mode  Esc/Q cancel  ? help  I about  Shift+I full  L log"
+            }
+            Screen::FirmwareBlocked => {
+                "Enter/Esc/Q exit  ? help  I about  Shift+I full  L log"
+            }
+        }
     };
-    let mut spans: Vec<Span> = Vec::new();
-    if app.screen == Screen::Tweaks {
-        for (text, color) in app.legend_parts() {
-            spans.push(Span::styled(text, Style::default().fg(color)));
-        }
-        spans.push(Span::styled("  ", theme::dimmed()));
-    }
-    spans.push(Span::styled(keys.to_string(), theme::dimmed()));
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
-    if let Some(notice) = app.notice.as_deref() {
-        let width = area.width as usize;
-        let text = elide(notice, width.saturating_sub(4));
-        let line = Line::from(Span::styled(
-            format!(" {text} "),
-            Style::default()
-                .fg(theme::YELLOW)
-                .add_modifier(Modifier::BOLD),
-        ));
-        let notice_width = line.width();
-        let clamped = notice_width.max(1).min(area.width as usize) as u16;
-        let rect = Rect {
-            x: area.x + area.width.saturating_sub(clamped),
-            y: area.y,
-            width: clamped,
-            height: 1,
-        };
-        frame.render_widget(Paragraph::new(line), rect);
-    }
+    let left = widgets::legend_spans();
+    let (right, style) = match app.notice.as_deref() {
+        Some(notice) => (notice.to_string(), Style::default().fg(theme::YELLOW)),
+        None => (keys.to_string(), theme::dimmed()),
+    };
+    return widgets::footer_bar(frame, area, left, right, style, app.tick);
 }
 
-fn disk_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
-    let inner = block(title_line("target disk", None), true).inner(area);
+fn disk_pane(frame: &mut Frame, area: Rect, app: &mut DeployApp) -> bool {
+    let title = widgets::pane_title("Target disk", area.width, None);
+    let inner = block(title.clone(), true).inner(area);
     let width = inner.width as usize;
     let mut lines: Vec<Line<'static>> = Vec::new();
     if app.disks.is_empty() {
         lines.push(Line::from(Span::styled(
-            "no physical disks found",
+            "No physical disks found.",
             Style::default().fg(theme::RED),
         )));
     } else {
@@ -167,10 +219,10 @@ fn disk_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
                 tags.push(String::from("removable"));
             }
             if !disk.is_candidate() {
-                tags.push(String::from("not target default"));
+                tags.push(String::from("not the default target"));
             }
-            if Some(index) == crate::tui::deploy::disks::obvious_disk(&app.disks) {
-                tags.push(String::from("obvious"));
+            if Some(index) == crate::deploy::disks::obvious_disk(&app.disks) {
+                tags.push(String::from("likely target"));
             }
             if let Some(drive) = disk.windows_drive() {
                 tags.push(format!("Windows {drive}"));
@@ -187,11 +239,11 @@ fn disk_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
                 "{} disk {}  {}  {}  {}{}  {}",
                 marker,
                 disk.number,
-                elide(&disk.model, width.saturating_sub(56).max(10)),
+                model::elide(&disk.model, width.saturating_sub(56).max(10)),
                 format_size(disk.size_bytes),
                 disk.bus.label(),
                 tag_text,
-                elide(&disk.content_label(), 40)
+                model::elide(&disk.content_label(), 40)
             );
             let style = if current {
                 theme::selected(true).add_modifier(Modifier::BOLD)
@@ -200,28 +252,24 @@ fn disk_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
             } else {
                 theme::text()
             };
-            lines.push(Line::from(Span::styled(elide(&text, width), style)));
+            lines.push(Line::from(Span::styled(model::elide(&text, width), style)));
         }
         lines.push(Line::default());
-        lines.push(Line::from(Span::styled(
-            "non-target disks are never touched; the target is confirmed again before erase",
-            theme::muted(),
-        )));
+        lines.push(Line::from(Span::styled(DISK_NOTE, theme::muted())));
     }
-    frame.render_widget(
-        Paragraph::new(lines).block(block(title_line("target disk", None), true)),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines).block(block(title, true)), area);
+    return false;
 }
 
-fn layout_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
-    let inner = block(title_line("layout", None), true).inner(area);
+fn layout_pane(frame: &mut Frame, area: Rect, app: &mut DeployApp) -> bool {
+    let title = widgets::pane_title("Layout", area.width, None);
+    let inner = block(title.clone(), true).inner(area);
     let width = inner.width as usize;
     let mut lines: Vec<Line<'static>> = Vec::new();
     let kinds = LayoutKind::ALL;
     for (index, kind) in kinds.iter().enumerate() {
-        let current = index == app.layout_cursor && !app.editing_size;
-        let selected = *kind == app.layout_kind;
+        let current = index == app.layout.cursor && !app.layout.editing_size;
+        let selected = *kind == app.layout.kind;
         let marker = if current {
             ">"
         } else if selected {
@@ -229,7 +277,7 @@ fn layout_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
         } else {
             " "
         };
-        let text = format!("{} {}  — {}", marker, kind.label(), kind.description());
+        let text = format!("{} {}", marker, kind.label());
         let style = if current {
             theme::selected(true).add_modifier(Modifier::BOLD)
         } else if selected {
@@ -237,16 +285,16 @@ fn layout_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
         } else {
             theme::text()
         };
-        lines.push(Line::from(Span::styled(elide(&text, width), style)));
+        lines.push(Line::from(Span::styled(model::elide(&text, width), style)));
     }
     lines.push(Line::default());
-    if app.editing_size {
-        let mut input = format!("C: size in GB: {}_", app.c_size_text);
-        if app.layout_kind == LayoutKind::Advanced {
-            input.push_str(if app.advanced_data {
-                "   [x] add data D: (d toggles)"
+    if app.layout.editing_size {
+        let mut input = format!("C: size in GB: {}_", app.layout.c_size_text);
+        if app.layout.kind == LayoutKind::Advanced {
+            input.push_str(if app.layout.advanced_data {
+                "   [x] add data D:"
             } else {
-                "   [ ] add data D: (d toggles)"
+                "   [ ] add data D:"
             });
         }
         lines.push(Line::from(Span::styled(
@@ -255,21 +303,17 @@ fn layout_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
                 .fg(theme::CYAN)
                 .add_modifier(Modifier::BOLD),
         )));
-        lines.push(Line::from(Span::styled(
-            "enter applies the size · esc cancels editing",
-            theme::muted(),
-        )));
     }
-    if let Some(error) = app.layout_error.as_deref() {
+    if let Some(error) = app.layout.error.as_deref() {
         lines.push(Line::from(Span::styled(
-            elide(error, width),
+            model::elide(error, width),
             Style::default().fg(theme::RED),
         )));
     }
     if let Ok(plan) = app.layout_plan() {
         lines.push(Line::default());
         lines.push(Line::from(Span::styled(
-            "partition plan (GPT)",
+            "Partition plan (GPT)",
             theme::title(),
         )));
         for part in &plan.partitions {
@@ -280,7 +324,7 @@ fn layout_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
                 format_size(part.size_bytes),
                 fs
             );
-            lines.push(Line::from(Span::styled(elide(&text, width), theme::text())));
+            lines.push(Line::from(Span::styled(model::elide(&text, width), theme::text())));
         }
         if plan.unallocated_bytes > 0 {
             lines.push(Line::from(Span::styled(
@@ -292,7 +336,7 @@ fn layout_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
             )));
         }
         let windows_size = plan
-            .partition(crate::tui::deploy::layout::Role::Windows)
+            .partition(crate::deploy::layout::Role::Windows)
             .map(|part| format_size(part.size_bytes))
             .unwrap_or_else(|| String::from("-"));
         lines.push(Line::from(Span::styled(
@@ -305,20 +349,19 @@ fn layout_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
             theme::muted(),
         )));
     }
-    frame.render_widget(
-        Paragraph::new(lines).block(block(title_line("layout", None), true)),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines).block(block(title, true)), area);
+    return false;
 }
 
-fn edition_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
-    let inner = block(title_line("edition", None), true).inner(area);
+fn edition_pane(frame: &mut Frame, area: Rect, app: &mut DeployApp) -> bool {
+    let title = widgets::pane_title("Edition", area.width, None);
+    let inner = block(title.clone(), true).inner(area);
     let width = inner.width as usize;
     let mut lines: Vec<Line<'static>> = Vec::new();
     for (index, edition) in app.editions.iter().enumerate() {
         let current = index == app.edition_cursor;
         let marker = if current { ">" } else { " " };
-        let default = if index == crate::tui::deploy::editions::default_edition_index(&app.editions)
+        let default = if index == crate::deploy::editions::default_edition_index(&app.editions)
         {
             " (Pro default)"[..].to_string()
         } else {
@@ -342,120 +385,104 @@ fn edition_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
         } else {
             theme::text()
         };
-        lines.push(Line::from(Span::styled(elide(&text, width), style)));
+        lines.push(Line::from(Span::styled(model::elide(&text, width), style)));
+    }
+    if let Some(edition) = app.editions.get(app.edition_cursor)
+        && is_home_edition(&edition.label())
+    {
+        lines.push(Line::default());
+        lines.push(Line::from(Span::styled(
+            plan::HOME_OOBE_CAVEAT,
+            Style::default().fg(theme::YELLOW),
+        )));
     }
     lines.push(Line::default());
     lines.push(Line::from(Span::styled(
-        "editions come from the WIM/ESD XML metadata (language-neutral)",
+        "Editions come from the install image metadata.",
         theme::muted(),
     )));
-    frame.render_widget(
-        Paragraph::new(lines).block(block(title_line("edition", None), true)),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines).block(block(title, true)), area);
+    return false;
 }
 
-fn tweaks_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
-    let sidebar_width = crate::tui::layout::SIDEBAR_WIDTH.min(area.width.saturating_sub(20));
-    let [sidebar, list] =
-        Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(10)]).areas(area);
+fn tweaks_pane(frame: &mut Frame, sidebar: Rect, list: Rect, app: &DeployApp) -> bool {
     let focus_categories = app.tweaks_focus == TweaksFocus::Categories;
-    let inner = block(title_line("Categories", None), focus_categories).inner(sidebar);
+    let sidebar_title = widgets::pane_title("Categories", sidebar.width, None);
+    let inner = block(sidebar_title.clone(), focus_categories).inner(sidebar);
     let width = inner.width as usize;
     let height = inner.height as usize;
-    let offset = crate::tui::layout::window(app.category_cursor, 0, height.max(1));
+    let offset = ui_layout::window(app.tweaks.category, 0, height.max(1));
     let mut sidebar_lines: Vec<Line> = Vec::new();
-    for (index, pack) in app.packs.iter().enumerate().skip(offset).take(height) {
-        let current = index == app.category_cursor;
-        let (selected, total) = app.category_selected(index);
+    for (index, pack) in app.tweaks.packs.iter().enumerate().skip(offset).take(height) {
+        let current = index == app.tweaks.category;
+        let (selected, total) = app.tweaks.category_selected(index);
         let mut label = pack.meta.title.clone();
         if pack.meta.id == "security" {
             label.push(' ');
             label.push_str(theme::g().danger);
         }
-        let style = if current && focus_categories {
-            theme::selected(true)
-        } else if current {
-            Style::default().fg(theme::TEXT).bg(theme::SELECT_BG)
-        } else {
-            theme::muted()
-        };
-        let row = model::padded(&label, &format!("{selected}/{total}"), width);
-        sidebar_lines.push(Line::from(Span::styled(row, style)));
+        let right = format!("{selected}/{total}");
+        sidebar_lines.push(widgets::category_row(
+            &label,
+            &right,
+            width,
+            current,
+            focus_categories,
+            false,
+        ));
     }
     frame.render_widget(
-        Paragraph::new(sidebar_lines)
-            .block(block(title_line("Categories", None), focus_categories)),
+        Paragraph::new(sidebar_lines).block(block(sidebar_title, focus_categories)),
         sidebar,
     );
-    let Some(pack) = app.packs.get(app.category_cursor) else {
+    let Some(pack) = app.tweaks.packs.get(app.tweaks.category) else {
         frame.render_widget(
-            Paragraph::new(Line::from(Span::styled("no tweak packs", theme::muted())))
-                .block(block(title_line("Tweaks", None), true)),
+            Paragraph::new(Line::from(Span::styled("No tweak packs.", theme::muted())))
+                .block(block(
+                    widgets::pane_title("Tweaks", list.width, None),
+                    true,
+                )),
             list,
         );
-        return;
+        return false;
     };
-    let active_tier = app.active_tier();
-    let mut right_spans: Vec<Span> = Vec::new();
-    for (index, (label, tier)) in app.preset_buttons().iter().enumerate() {
-        if index > 0 {
-            right_spans.push(Span::styled(" ", theme::dimmed()));
-        }
-        let style = if active_tier == Some(*tier) {
-            Style::default()
-                .bg(theme::SELECT_BG)
-                .fg(theme::CYAN)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme::MUTED)
-        };
-        right_spans.push(Span::styled(format!("({}) {}", index + 1, label), style));
-    }
     let selected_count = pack
         .tweak
         .iter()
-        .filter(|tweak| app.selection.contains(&tweak.id))
+        .filter(|tweak| app.tweaks.selection.contains(&tweak.id))
         .count();
     let title = Line::from(vec![
         Span::styled(format!(" {} ", pack.meta.title), theme::title()),
         Span::styled(
-            format!("{selected_count}/{} selected", pack.tweak.len()),
+            format!("{selected_count}/{} selected ", pack.tweak.len()),
             theme::muted(),
         ),
     ]);
-    let block_title_right = Line::from(right_spans).right_aligned();
-    let list_block = block(title.clone(), !focus_categories).title(block_title_right);
+    let list_block = block(title, !focus_categories);
     let inner = list_block.inner(list);
     let width = inner.width as usize;
     let height = inner.height as usize;
     let rows = model::rows(pack);
-    let offset = crate::tui::layout::window(app.tweak_cursor, 0, height.max(1));
+    let offset = ui_layout::window(app.tweaks.cursor, 0, height.max(1));
     let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut active = false;
+    let focus = !focus_categories;
     for (position, row) in rows.iter().enumerate().skip(offset).take(height) {
-        let current = position == app.tweak_cursor;
-        let focus = !focus_categories;
+        let current = position == app.tweaks.cursor;
         match row {
             model::Row::Group(name) => {
-                let style = if current && focus {
-                    theme::selected(true).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default()
-                        .fg(theme::MUTED)
-                        .add_modifier(Modifier::BOLD)
-                };
-                lines.push(Line::from(Span::styled(
-                    model::elide(&format!(" {name}"), width),
-                    style,
-                )));
+                lines.push(widgets::group_row(name, width, current && focus));
             }
             model::Row::Tweak(index) => {
                 let Some(tweak) = pack.tweak.get(*index) else {
                     continue;
                 };
-                let selected = app.selection.contains(&tweak.id);
+                let selected = app.tweaks.selection.contains(&tweak.id);
+                let na = model::gate_reason(tweak, app.tweaks.os, app.tweaks.build);
                 let base = if current && focus {
                     theme::selected(true)
+                } else if na.is_some() {
+                    theme::dimmed().add_modifier(Modifier::DIM)
                 } else {
                     theme::text()
                 };
@@ -478,212 +505,516 @@ fn tweaks_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
                 if let Some((glyph, color)) = theme::needs_glyph(tweak.needs) {
                     right.push((glyph.to_string(), Style::default().fg(color)));
                 }
-                let prefix_width: usize = spans.iter().map(|span| span.width()).sum();
-                let right_width = right
-                    .iter()
-                    .map(|(text, _)| model::width(text))
-                    .sum::<usize>()
-                    + right.len().saturating_sub(1);
-                let room = width.saturating_sub(prefix_width + right_width + 1).max(4);
-                let name = model::elide(&tweak.name, room);
-                let used = prefix_width + model::width(&name);
-                spans.push(Span::styled(name, base));
-                let gap = width.saturating_sub(used + right_width);
-                if gap > 0 {
-                    spans.push(Span::raw(" ".repeat(gap)));
+                if let Some(reason) = &na {
+                    right.push((reason.clone(), Style::default().fg(theme::DIMMED)));
                 }
-                for (index, (text, style)) in right.into_iter().enumerate() {
-                    if index > 0 {
-                        spans.push(Span::raw(" "));
-                    }
-                    spans.push(Span::styled(text, style));
-                }
-                lines.push(Line::from(spans).style(base));
+                lines.push(widgets::tweak_row_line(
+                    width,
+                    &tweak.name,
+                    spans,
+                    right,
+                    base,
+                    current && focus,
+                    app.tick,
+                    &mut active,
+                ));
             }
         }
     }
     frame.render_widget(Paragraph::new(lines).block(list_block), list);
+    return active;
 }
 
-fn account_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
-    let inner = block(title_line("local account", None), true).inner(area);
+fn account_pane(frame: &mut Frame, area: Rect, app: &mut DeployApp) -> bool {
+    let title = widgets::pane_title("Local account", area.width, None);
+    let inner = block(title.clone(), true).inner(area);
     let width = inner.width as usize;
     let mut lines: Vec<Line<'static>> = Vec::new();
-    lines.push(Line::from(Span::styled(
-        "creates a local account in the answer file; no Microsoft account and no OOBE screens",
-        theme::muted(),
-    )));
+    push_wrapped(&mut lines, ACCOUNT_NOTE, width, theme::muted());
+    push_wrapped(&mut lines, plan::HOME_OOBE_CAVEAT, width, theme::muted());
     lines.push(Line::default());
     for field in [
-        crate::tui::deploy::app::AccountField::Username,
-        crate::tui::deploy::app::AccountField::Password,
-        crate::tui::deploy::app::AccountField::Confirm,
+        AccountField::Username,
+        AccountField::Password,
+        AccountField::Confirm,
+        AccountField::Locale,
+        AccountField::Keyboard,
     ] {
         let active = field == app.field;
-        let value = match field {
-            crate::tui::deploy::app::AccountField::Username => app.username.clone(),
-            crate::tui::deploy::app::AccountField::Password => {
-                "*".repeat(app.password.chars().count())
-            }
-            crate::tui::deploy::app::AccountField::Confirm => {
-                "*".repeat(app.password_confirm.chars().count())
-            }
+        let (value, default_value) = match field {
+            AccountField::Username => (app.username.clone(), false),
+            AccountField::Password => ("*".repeat(app.password.chars().count()), false),
+            AccountField::Confirm => ("*".repeat(app.password_confirm.chars().count()), false),
+            AccountField::Locale => (app.locale_label(), app.locale.is_none()),
+            AccountField::Keyboard => (app.keyboard_label(), app.keyboard.is_empty()),
         };
         let marker = if active { ">" } else { " " };
-        let shown = if active { format!("{value}_") } else { value };
-        let text = format!("{} {:<18} {}", marker, field.label(), shown);
+        let text_field = matches!(
+            field,
+            AccountField::Username | AccountField::Password | AccountField::Confirm
+        );
+        let shown = if active && text_field {
+            format!("{value}_")
+        } else {
+            value
+        };
+        let text = format!("{} {:<20} {}", marker, field.label(), shown);
         let style = if active {
             theme::selected(true).add_modifier(Modifier::BOLD)
+        } else if default_value {
+            theme::dimmed()
         } else {
             theme::text()
         };
-        lines.push(Line::from(Span::styled(elide(&text, width), style)));
+        lines.push(Line::from(Span::styled(model::elide(&text, width), style)));
     }
-    lines.push(Line::default());
-    lines.push(Line::from(Span::styled(
-        "username: up to 20 chars, letters/digits/._- and spaces; password is written only to the protected answer file",
-        theme::dimmed(),
-    )));
-    if let Some(error) = app.notice.as_deref() {
-        lines.push(Line::from(Span::styled(
-            elide(error, width),
-            Style::default().fg(theme::RED),
-        )));
-    }
-    frame.render_widget(
-        Paragraph::new(lines).block(block(title_line("local account", None), true)),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines).block(block(title, true)), area);
+    return false;
 }
 
-fn wipe_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
-    let inner = block(title_line("existing contents found", None), true).inner(area);
+fn wipe_pane(frame: &mut Frame, area: Rect, app: &mut DeployApp) -> bool {
+    let title = widgets::pane_title("Existing contents", area.width, None);
+    let inner = block(title.clone(), true).inner(area);
     let width = inner.width as usize;
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut header: Vec<Line<'static>> = Vec::new();
     if let Some(disk) = app.selected_disk() {
-        lines.push(Line::from(Span::styled(
-            format!(
-                "disk {}: {} ({}) — {}",
+        push_wrapped(
+            &mut header,
+            &format!(
+                "Disk {}: {} ({}) — {}",
                 disk.number,
                 disk.model,
                 format_size(disk.size_bytes),
                 disk.content_label()
             ),
+            width.max(1),
             theme::text(),
-        )));
+        );
     }
-    lines.push(Line::default());
+    header.push(Line::default());
     let options = app.wipe_options();
+    let mut blocks: Vec<(usize, usize, Vec<Line<'static>>)> = Vec::new();
+    let mut line_cursor = 0usize;
     for (index, option) in options.iter().enumerate() {
         let current = index == app.wipe_cursor;
         let marker = if current { ">" } else { " " };
         let text = format!("{} {}", marker, option.label());
         let style = if current {
-            if matches!(option, crate::tui::deploy::app::WipeOption::Wipe) {
+            if option.is_destructive() {
                 theme::oneway_style().bg(theme::SELECT_BG)
             } else {
                 theme::selected(true).add_modifier(Modifier::BOLD)
             }
-        } else if matches!(option, crate::tui::deploy::app::WipeOption::Wipe) {
+        } else if option.is_destructive() {
             theme::oneway_style()
         } else {
             theme::text()
         };
-        lines.push(Line::from(Span::styled(elide(&text, width), style)));
-        lines.push(Line::from(Span::styled(
-            format!("    {}", option.detail()),
-            theme::muted(),
+        let mut block_lines: Vec<Line<'static>> = Vec::new();
+        block_lines.push(Line::from(Span::styled(
+            model::elide(&text, width),
+            style,
         )));
+        push_wrapped(
+            &mut block_lines,
+            &format!("    {}", option.detail()),
+            width.max(1),
+            theme::muted(),
+        );
+        let start = line_cursor;
+        line_cursor += block_lines.len();
+        blocks.push((start, line_cursor, block_lines));
     }
-    lines.push(Line::default());
-    lines.push(Line::from(Span::styled(
-        "wipe requires one explicit confirm that lists exactly what is erased",
-        theme::muted(),
-    )));
-    frame.render_widget(
-        Paragraph::new(lines).block(block(title_line("existing contents found", None), true)),
-        area,
-    );
+    let total = line_cursor;
+    let viewport = (inner.height as usize)
+        .saturating_sub(header.len())
+        .max(1);
+    let offset = if total <= viewport || blocks.is_empty() {
+        0
+    } else {
+        let cursor = app.wipe_cursor.min(blocks.len() - 1);
+        let (start, end, _) = &blocks[cursor];
+        let mut candidate = if *end > viewport {
+            end.saturating_sub(viewport)
+        } else {
+            0
+        };
+        if *start < candidate {
+            candidate = *start;
+        }
+        candidate.min(total.saturating_sub(viewport))
+    };
+    let mut visible = header;
+    for (start, end, block_lines) in blocks {
+        if end <= offset || start >= offset + viewport {
+            continue;
+        }
+        let skip = offset.saturating_sub(start);
+        let take = (offset + viewport).saturating_sub(start.max(offset));
+        visible.extend(block_lines.into_iter().skip(skip).take(take));
+    }
+    frame.render_widget(Paragraph::new(visible).block(block(title, true)), area);
+    return false;
 }
-
-fn confirm_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
-    let inner = block(
-        title_line("erase disk confirmation", Some(theme::RED)),
-        true,
-    )
-    .inner(area);
+fn confirm_pane(frame: &mut Frame, area: Rect, app: &mut DeployApp) -> bool {
+    let title = widgets::pane_title(
+        "Erase disk confirmation",
+        area.width,
+        Some(theme::RED),
+    );
+    let inner = block(title.clone(), true).inner(area);
     let width = inner.width as usize;
     let mut lines: Vec<Line<'static>> = Vec::new();
     for line in app.wipe_lines() {
-        let style = if line.starts_with("all data") || line.starts_with("existing content") {
+        let style = if line.starts_with("All data")
+            || line.starts_with("Only your selected")
+            || line.starts_with("Existing content")
+            || line.starts_with("Wipe method")
+        {
             theme::oneway_style()
         } else if line.starts_with("  ") {
             Style::default().fg(theme::MUTED)
         } else {
             theme::text()
         };
-        lines.push(Line::from(Span::styled(elide(&line, width), style)));
+        push_wrapped(&mut lines, &line, width.max(1), style);
     }
-    lines.push(Line::default());
+    let inner_height = inner.height as usize;
+    let body_height = inner_height.saturating_sub(1);
+    let max_scroll = lines.len().saturating_sub(body_height);
+    app.confirm_scroll = app.confirm_scroll.min(max_scroll);
+    let mut visible: Vec<Line<'static>> = Vec::new();
+    if body_height > 0 {
+        visible.extend(
+            lines
+                .into_iter()
+                .skip(app.confirm_scroll)
+                .take(body_height),
+        );
+    }
+    if inner_height > 0 {
+        visible.push(Line::from(Span::styled(
+            if max_scroll > 0 {
+                "Y/Enter erase this disk    N/Esc back    ↑↓ scroll"
+            } else {
+                "Y/Enter erase this disk    N/Esc back"
+            },
+            Style::default()
+                .fg(theme::YELLOW)
+                .add_modifier(Modifier::BOLD),
+        )));
+    }
+    frame.render_widget(Paragraph::new(visible).block(block(title, true)), area);
+    return false;
+}
+fn shell_pane(frame: &mut Frame, area: Rect, _app: &mut DeployApp) -> bool {
+    let title = widgets::pane_title("WinPE console", area.width, None);
+    let lines = vec![
+        Line::from(Span::styled(SHELL_LINE_1, theme::text())),
+        Line::default(),
+        Line::from(Span::styled(SHELL_LINE_2, theme::muted())),
+    ];
+    frame.render_widget(Paragraph::new(lines).block(block(title, true)), area);
+    return false;
+}
+
+fn firmware_pane(frame: &mut Frame, area: Rect, _app: &mut DeployApp) -> bool {
+    let title = widgets::pane_title(
+        "Unsupported firmware",
+        area.width,
+        Some(theme::RED),
+    );
+    let lines = vec![
+        Line::from(Span::styled(FIRMWARE_LINE, theme::oneway_style())),
+        Line::default(),
+        Line::from(Span::styled(FIRMWARE_REBOOT, theme::text())),
+    ];
+    frame.render_widget(Paragraph::new(lines).block(block(title, true)), area);
+    return false;
+}
+
+fn about_content(app: &DeployApp, width: usize) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    match app.screen {
+        Screen::Tweaks => {
+            if let Some((category, tweak_index)) = app.tweaks.hovered()
+                && let Some(pack) = app.tweaks.packs.get(category)
+                && let Some(tweak) = pack.tweak.get(tweak_index)
+            {
+                let about = About {
+                    pack,
+                    tweak,
+                    eval: None,
+                    os: app.tweaks.os,
+                    build: app.tweaks.build,
+                };
+                push_about(&mut lines, &about, width);
+            } else {
+                lines.push(Line::from(Span::styled(
+                    "Select a tweak to read about it.",
+                    theme::dimmed(),
+                )));
+            }
+        }
+        Screen::Disk => {
+            push_wrapped(&mut lines, "Target disk", width, theme::title());
+            if let Some(disk) = app.disks.get(app.disk_cursor) {
+                push_wrapped(
+                    &mut lines,
+                    &format!("Disk {}: {}", disk.number, disk.model),
+                    width,
+                    theme::text(),
+                );
+                push_wrapped(
+                    &mut lines,
+                    &format!(
+                        "{} · {} · {}",
+                        format_size(disk.size_bytes),
+                        disk.bus.label(),
+                        if disk.removable {
+                            "removable"
+                        } else {
+                            "fixed"
+                        }
+                    ),
+                    width,
+                    theme::muted(),
+                );
+                push_wrapped(
+                    &mut lines,
+                    &disk.content_label(),
+                    width,
+                    theme::muted(),
+                );
+            } else {
+                push_wrapped(
+                    &mut lines,
+                    "No physical disks found.",
+                    width,
+                    Style::default().fg(theme::RED),
+                );
+            }
+        }
+        Screen::Layout => {
+            let kinds = LayoutKind::ALL;
+            if let Some(kind) = kinds.get(app.layout.cursor) {
+                push_wrapped(&mut lines, kind.label(), width, theme::title());
+                push_wrapped(&mut lines, kind.description(), width, theme::text());
+            }
+        }
+        Screen::Edition => {
+            if let Some(edition) = app.editions.get(app.edition_cursor) {
+                push_wrapped(&mut lines, &edition.label(), width, theme::title());
+                if !edition.edition_id.is_empty() {
+                    push_wrapped(
+                        &mut lines,
+                        &format!("Edition ID: {}", edition.edition_id),
+                        width,
+                        theme::muted(),
+                    );
+                }
+                if let Some(build) = edition.build {
+                    push_wrapped(
+                        &mut lines,
+                        &format!("Build: {}", model::build_label(build)),
+                        width,
+                        theme::muted(),
+                    );
+                }
+                lines.push(Line::default());
+                let description = if edition.description.trim().is_empty() {
+                    "No description in image metadata."
+                } else {
+                    edition.description.as_str()
+                };
+                push_wrapped(&mut lines, description, width, theme::text());
+                if is_home_edition(&edition.label()) {
+                    lines.push(Line::default());
+                    push_wrapped(
+                        &mut lines,
+                        plan::HOME_OOBE_CAVEAT,
+                        width,
+                        Style::default().fg(theme::YELLOW),
+                    );
+                }
+            } else {
+                push_wrapped(
+                    &mut lines,
+                    plan::NO_EDITIONS_MESSAGE,
+                    width,
+                    Style::default().fg(theme::RED),
+                );
+            }
+        }
+        Screen::Account => {
+            push_wrapped(&mut lines, "Local account", width, theme::title());
+            push_wrapped(
+                &mut lines,
+                "Username: up to 20 characters. Letters, digits, . _ - and spaces are allowed. It can't end with a period or use a reserved device name.",
+                width,
+                theme::muted(),
+            );
+            push_wrapped(
+                &mut lines,
+                "Password: up to 127 characters and no control characters. Both entries must match. It is stored only in the protected answer file.",
+                width,
+                theme::muted(),
+            );
+            push_wrapped(
+                &mut lines,
+                &format!(
+                    "Locale/region: {} — picked from a searchable list of names. If not set, Windows uses its default.",
+                    app.locale_label()
+                ),
+                width,
+                theme::muted(),
+            );
+            push_wrapped(
+                &mut lines,
+                &format!(
+                    "Keyboard layout: {} — picked from a searchable list of names (Tab toggles multiple layouts). If not set, Windows uses its default.",
+                    app.keyboard_label()
+                ),
+                width,
+                theme::muted(),
+            );
+            push_wrapped(
+                &mut lines,
+                plan::HOME_OOBE_CAVEAT,
+                width,
+                Style::default().fg(theme::YELLOW),
+            );
+        }
+        Screen::Wipe => {
+            push_wrapped(&mut lines, "Existing contents", width, theme::title());
+            push_wrapped(&mut lines, WIPE_NOTE, width, theme::muted());
+        }
+        Screen::Confirm => {
+            push_wrapped(&mut lines, "Erase disk confirmation", width, theme::title());
+            push_wrapped(
+                &mut lines,
+                "Nothing is changed until you confirm.",
+                width,
+                theme::muted(),
+            );
+        }
+        Screen::Shell => {
+            push_wrapped(&mut lines, "WinPE console", width, theme::title());
+            push_wrapped(
+                &mut lines,
+                "No disk changes are made in Shell mode.",
+                width,
+                theme::muted(),
+            );
+        }
+        Screen::FirmwareBlocked => {
+            push_wrapped(
+                &mut lines,
+                "Unsupported firmware",
+                width,
+                theme::title().fg(theme::RED),
+            );
+            push_wrapped(&mut lines, "No disk was touched.", width, theme::muted());
+        }
+    }
+    return lines;
+}
+
+fn about_pane(frame: &mut Frame, area: Rect, app: &mut DeployApp) {
+    let key = app.about_cursor_key();
+    if app.about_key != Some(key) {
+        app.about_key = Some(key);
+        app.about_scroll = 0;
+    }
+    let mut scroll = app.about_scroll;
+    let inner = widgets::about_pane(frame, area, &mut scroll, |width| about_content(app, width));
+    app.about_scroll = scroll;
+    app.about_rect = Some(inner);
+}
+
+fn full_about(frame: &mut Frame, area: Rect, app: &mut DeployApp) {
+    let mut scroll = app.about_full_scroll;
+    widgets::full_about(frame, area, &mut scroll, |width| about_content(app, width));
+    app.about_full_scroll = scroll;
+}
+
+fn help_overlay(frame: &mut Frame, area: Rect) {
+    let help = help_lines();
+    widgets::help_overlay(frame, area, &help);
+}
+
+fn picker_overlay(frame: &mut Frame, area: Rect, app: &mut DeployApp) {
+    let Some(picker) = &mut app.picker else {
+        return;
+    };
+    let rect = ui_layout::overlay(area, 76, 20);
+    let title = match picker.kind {
+        PickerKind::Locale => format!(" {} · {} ", picker.kind.title(), picker.matches.len()),
+        PickerKind::Keyboard => format!(
+            " {} · {} selected · {} ",
+            picker.kind.title(),
+            picker.selected.len(),
+            picker.matches.len()
+        ),
+    };
+    let hint = match picker.kind {
+        PickerKind::Locale => " Type to search · ↑↓ move · Enter select · Esc cancel ",
+        PickerKind::Keyboard => {
+            " Type to search · ↑↓ move · Tab toggle · Enter apply · Esc cancel "
+        }
+    };
+    let picker_block = block(Line::from(Span::styled(title, theme::title())), true).title(
+        Line::from(Span::styled(hint, theme::dimmed())).right_aligned(),
+    );
+    let inner = picker_block.inner(rect);
+    let width = inner.width as usize;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let query = format!("Search: {}_", picker.query);
     lines.push(Line::from(Span::styled(
-        "( y / enter: erase this disk )    ( n / esc: back )",
-        Style::default()
-            .fg(theme::YELLOW)
-            .add_modifier(Modifier::BOLD),
+        model::elide(&query, width),
+        theme::text(),
     )));
-    frame.render_widget(
-        Paragraph::new(lines).block(block(
-            title_line("erase disk confirmation", Some(theme::RED)),
-            true,
-        )),
-        area,
-    );
-}
-
-fn shell_pane(frame: &mut Frame, area: Rect, app: &DeployApp) {
-    let processor = app.firmware.label();
-    let lines = vec![
-        Line::from(Span::styled(
-            "Shell tier: drop to a WinPE console with winforge's tools on PATH",
-            theme::text(),
-        )),
-        Line::default(),
-        Line::from(Span::styled(
-            "winforge does nothing on its own in this tier; the console handoff is a stub entry point.",
-            theme::muted(),
-        )),
-        Line::default(),
-        Line::from(Span::styled(
-            format!("firmware: {processor}; press enter to request the shell handoff, q to cancel"),
-            theme::dimmed(),
-        )),
-    ];
-    frame.render_widget(
-        Paragraph::new(lines).block(block(title_line("WinPE shell", None), true)),
-        area,
-    );
-}
-
-fn firmware_pane(frame: &mut Frame, area: Rect, _app: &DeployApp) {
-    let lines = vec![
-        Line::from(Span::styled(
-            "legacy BIOS boot detected; winforge deploys UEFI/GPT only.",
-            theme::oneway_style(),
-        )),
-        Line::default(),
-        Line::from(Span::styled(
-            "reboot the machine in UEFI mode (disable CSM/legacy boot) and run winforge again.",
-            theme::text(),
-        )),
-        Line::from(Span::styled("no disk was touched.", theme::muted())),
-    ];
-    frame.render_widget(
-        Paragraph::new(lines).block(block(
-            title_line("unsupported firmware", Some(theme::RED)),
-            true,
-        )),
-        area,
-    );
+    lines.push(Line::default());
+    let list_height = (inner.height as usize).saturating_sub(2).max(1);
+    picker.offset = ui_layout::window(picker.cursor, picker.offset, list_height);
+    if picker.matches.is_empty() {
+        lines.push(Line::from(Span::styled("No matches.", theme::dimmed())));
+    } else {
+        for (row, index) in picker
+            .matches
+            .iter()
+            .enumerate()
+            .skip(picker.offset)
+            .take(list_height)
+        {
+            let name = match picker.kind {
+                PickerKind::Locale => intl::LOCALES.get(*index).map(|entry| entry.name),
+                PickerKind::Keyboard => intl::KEYBOARDS.get(*index).map(|entry| entry.name),
+            }
+            .unwrap_or("");
+            let current = row == picker.cursor;
+            let marker = if current { ">" } else { " " };
+            let checkbox = match picker.kind {
+                PickerKind::Locale => "",
+                PickerKind::Keyboard => {
+                    if picker.selected.contains(index) {
+                        "[x] "
+                    } else {
+                        "[ ] "
+                    }
+                }
+            };
+            let text = format!("{marker} {checkbox}{name}");
+            let style = if current {
+                theme::selected(true).add_modifier(Modifier::BOLD)
+            } else {
+                theme::text()
+            };
+            lines.push(Line::from(Span::styled(model::elide(&text, width), style)));
+        }
+    }
+    frame.render_widget(Clear, rect);
+    frame.render_widget(Paragraph::new(lines).block(picker_block), rect);
 }
 
 #[cfg(test)]
@@ -691,11 +1022,11 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use crate::tui::deploy::app::{DeployApp, Screen};
-    use crate::tui::deploy::detect::FirmwareMode;
-    use crate::tui::deploy::disks::{Bus, Disk, Volume};
-    use crate::tui::deploy::editions::Edition;
-    use crate::tui::deploy::plan::InteractionTier;
+    use crate::tui::deploy::app::{AccountField, DeployApp, DeployModal, Screen};
+    use crate::deploy::detect::FirmwareMode;
+    use crate::deploy::disks::{Bus, Disk, Volume};
+    use crate::deploy::editions::Edition;
+    use crate::deploy::plan::InteractionTier;
 
     fn app() -> DeployApp {
         let text = r#"
@@ -720,9 +1051,10 @@ reset = 1
         let disk = Disk {
             number: 0,
             model: String::from("Test NVMe"),
-            size_bytes: 500 * crate::tui::deploy::layout::GIB,
+            size_bytes: 500 * crate::deploy::layout::GIB,
             bus: Bus::Nvme,
             removable: false,
+            partitioned: true,
             volumes: vec![Volume {
                 drive: String::from("C:"),
                 label: String::from("Windows"),
@@ -737,6 +1069,7 @@ reset = 1
                 edition_id: String::from("Core"),
                 display_name: String::from("Windows 11 Home"),
                 description: String::new(),
+                build: None,
             },
             Edition {
                 index: 2,
@@ -744,6 +1077,7 @@ reset = 1
                 edition_id: String::from("Professional"),
                 display_name: String::from("Windows 11 Pro"),
                 description: String::new(),
+                build: None,
             },
         ];
         return DeployApp::new(
@@ -751,6 +1085,7 @@ reset = 1
             vec![disk],
             editions,
             Some(InteractionTier::Guided),
+            None,
             None,
             FirmwareMode::Uefi,
             None,
@@ -776,9 +1111,9 @@ reset = 1
         let mut app = app();
         let text = render(&mut app, 120, 32);
         assert!(text.contains("winforge"));
-        assert!(text.contains("tier: Guided"));
+        assert!(text.contains("mode: Guided"));
         assert!(text.contains("Test NVMe"));
-        assert!(text.contains("target disk"));
+        assert!(text.contains("Target disk"));
         assert!(text.contains("Windows C:"));
     }
 
@@ -803,25 +1138,89 @@ reset = 1
         let text = render(&mut app, 120, 32);
         assert!(text.contains("Whole disk"));
         assert!(text.contains("C: + data D:"));
-        assert!(text.contains("partition plan"));
+        assert!(text.contains("Partition plan"));
         app.screen = Screen::Account;
         let text = render(&mut app, 120, 32);
-        assert!(text.contains("local account"));
-        assert!(text.contains("username"));
+        assert!(text.contains("Local account"));
+        assert!(text.contains("Username"));
+        assert!(text.contains("Locale/region"));
+        assert!(text.contains("Keyboard layout"));
+        assert!(text.contains("Windows default"));
+        assert!(text.contains("Windows Home still"));
+        assert!(text.contains("Locale/region: Windows default"), "{text}");
+        assert!(text.contains("Keyboard layout: Windows"), "{text}");
+        app.about_forced = true;
+        let wide_account = render(&mut app, 240, 40);
+        assert!(wide_account.contains(
+            "Windows Home still needs internet access to finish setup."
+        ));
+        app.about_forced = false;
         app.screen = Screen::Wipe;
-        let text = render(&mut app, 120, 32);
-        assert!(text.contains("Wipe clean"));
-        assert!(text.contains("Windows.old"));
+        let text = render(&mut app, 140, 40);
+        assert!(text.contains("Quick — remove partitions"));
+        assert!(text.contains("Overwrite — zero every sector"));
+        assert!(text.contains("Secure erase — drive firmware erase"));
+        assert!(text.contains("Preserve — keep your selected old files"));
+        assert!(text.contains("Cancel deploy"));
+        assert!(text.contains("never falls back to"));
         app.screen = Screen::Confirm;
-        let text = render(&mut app, 120, 32);
-        assert!(text.contains("erase disk confirmation"));
-        assert!(text.contains("other disks are not touched"));
+        let text = render(&mut app, 140, 40);
+        assert!(text.contains("Erase disk confirmation"));
+        assert!(text.contains("Wipe method: Secure erase"));
+        assert!(text.contains("Other disks are not touched"));
         app.screen = Screen::Shell;
         let text = render(&mut app, 100, 24);
-        assert!(text.contains("WinPE shell"));
+        assert!(text.contains("WinPE console"));
         app.screen = Screen::FirmwareBlocked;
         let text = render(&mut app, 100, 24);
-        assert!(text.contains("UEFI/GPT only"));
+        assert!(text.contains("UEFI/GPT mode"));
+    }
+
+    #[test]
+    fn wipe_screen_scrolls_to_keep_cursor_and_details_visible() {
+        let mut app = app();
+        app.screen = Screen::Wipe;
+        app.wipe_cursor = 0;
+        let top = render(&mut app, 80, 24);
+        assert!(top.contains("Quick — remove partitions"), "{top}");
+        assert!(!top.contains("Cancel deploy"), "{top}");
+        app.wipe_cursor = app.wipe_options().len() - 1;
+        let bottom = render(&mut app, 80, 24);
+        assert!(bottom.contains("Cancel deploy"), "{bottom}");
+        assert!(bottom.contains("Stop and change nothing."), "{bottom}");
+        return;
+    }
+
+    #[test]
+    fn confirm_screen_wraps_scrolls_and_keeps_prompt_visible() {
+        let mut app = app();
+        app.screen = Screen::Wipe;
+        app.wipe_cursor = 2;
+        app.confirm_wipe();
+        assert_eq!(app.screen, Screen::Confirm);
+        let wide = render(&mut app, 200, 40);
+        assert!(wide.contains("firmware support"), "{wide}");
+        assert!(wide.contains("nothing falls back"), "{wide}");
+        assert!(wide.contains("Y/Enter erase this disk"), "{wide}");
+        let narrow = render(&mut app, 80, 24);
+        assert!(narrow.contains("Y/Enter erase this disk"), "{narrow}");
+        assert!(narrow.contains("↑↓ scroll"), "{narrow}");
+        app.confirm_scroll = 999;
+        let scrolled = render(&mut app, 80, 24);
+        assert!(scrolled.contains("All data on this disk is erased."), "{scrolled}");
+        assert!(scrolled.contains("Y/Enter erase this disk"), "{scrolled}");
+        app.confirm_scroll = 0;
+        app.handle_key(ratatui::crossterm::event::KeyEvent::new(
+            ratatui::crossterm::event::KeyCode::Char('j'),
+            ratatui::crossterm::event::KeyModifiers::NONE,
+        ));
+        assert_eq!(app.confirm_scroll, 1);
+        app.handle_key(ratatui::crossterm::event::KeyEvent::new(
+            ratatui::crossterm::event::KeyCode::Char('k'),
+            ratatui::crossterm::event::KeyModifiers::NONE,
+        ));
+        assert_eq!(app.confirm_scroll, 0);
+        return;
     }
 
     #[test]
@@ -843,5 +1242,204 @@ reset = 1
                 let _ = render(&mut app, width, height);
             }
         }
+        app.about_forced = true;
+        for screen in [
+            Screen::Disk,
+            Screen::Layout,
+            Screen::Edition,
+            Screen::Tweaks,
+            Screen::Account,
+            Screen::Wipe,
+            Screen::Confirm,
+            Screen::Shell,
+            Screen::FirmwareBlocked,
+        ] {
+            app.screen = screen;
+            for (width, height) in [(40u16, 12u16), (24, 10), (12, 6)] {
+                let _ = render(&mut app, width, height);
+            }
+        }
+        app.modal = Some(DeployModal::Help);
+        let _ = render(&mut app, 40, 12);
+        let _ = render(&mut app, 12, 6);
+        app.modal = Some(DeployModal::FullAbout);
+        let _ = render(&mut app, 40, 12);
+        let _ = render(&mut app, 12, 6);
+        app.modal = Some(DeployModal::FullLog);
+        let _ = render(&mut app, 40, 12);
+        let _ = render(&mut app, 12, 6);
+        app.modal = None;
+        app.screen = Screen::Account;
+        app.field = AccountField::Locale;
+        app.handle_key(ratatui::crossterm::event::KeyEvent::new(
+            ratatui::crossterm::event::KeyCode::Enter,
+            ratatui::crossterm::event::KeyModifiers::NONE,
+        ));
+        assert!(app.picker.is_some());
+        let _ = render(&mut app, 40, 12);
+        let _ = render(&mut app, 24, 10);
+        let _ = render(&mut app, 12, 6);
+    }
+
+    #[test]
+    fn about_pane_toggles_and_full_about_has_scroll_hint() {
+        let mut wide_app = app();
+        wide_app.screen = Screen::Tweaks;
+        let wide = render(&mut wide_app, 140, 30);
+        assert!(wide.contains("About"));
+        assert!(wide.contains("I about  Shift+I full"));
+        let mut narrow = app();
+        narrow.screen = Screen::Tweaks;
+        let hidden = render(&mut narrow, 80, 24);
+        assert!(!hidden.contains("I about  Shift+I full"));
+        narrow.about_forced = true;
+        let shown = render(&mut narrow, 80, 24);
+        assert!(shown.contains("I about  Shift+I full"));
+        assert!(shown.contains("Telemetry off"));
+        wide_app.modal = Some(DeployModal::FullAbout);
+        let full = render(&mut wide_app, 80, 24);
+        assert!(full.contains("↑↓ scroll"));
+        assert!(full.contains("Telemetry off"));
+        wide_app.modal = Some(DeployModal::Help);
+        let help = render(&mut wide_app, 120, 40);
+        assert!(help.contains("Show or hide the About pane"));
+        assert!(help.contains("full-screen About pane"));
+    }
+
+    #[test]
+    fn wipe_screen_omits_preserve_without_windows_and_confirm_warns_home() {
+        let mut home = app();
+        home.disk_index = 0;
+        home.editions[0].display_name = String::from("Windows 11 Home");
+        home.edition_index = 0;
+        home.screen = Screen::Edition;
+        home.edition_cursor = 0;
+        let edition_text = render(&mut home, 140, 32);
+        assert!(edition_text.contains("Windows Home still needs internet"));
+        home.screen = Screen::Confirm;
+        let confirm_text = render(&mut home, 140, 40);
+        assert!(confirm_text.contains("Windows Home still needs internet"));
+        let mut data_only = app();
+        data_only.disk_index = 0;
+        data_only.disks[0].volumes.clear();
+        data_only.disks[0].partitioned = true;
+        data_only.screen = Screen::Wipe;
+        let wipe_text = render(&mut data_only, 140, 40);
+        assert!(wipe_text.contains("Quick — remove partitions"));
+        assert!(!wipe_text.contains("Preserve — keep your selected old files"));
+        assert!(wipe_text.contains("Cancel deploy"));
+    }
+
+    #[test]
+    fn footer_and_help_hints_list_shared_keys() {
+        let mut app = app();
+        app.screen = Screen::Wipe;
+        let footer = render(&mut app, 160, 32);
+        assert!(footer.contains("? help"));
+        assert!(footer.contains("I about"));
+        assert!(footer.contains("I full"));
+        assert!(footer.contains("L log"));
+        app.modal = Some(DeployModal::Help);
+        let help = render(&mut app, 140, 40);
+        assert!(help.contains("locale/region"));
+        assert!(help.contains("keyboard layout"));
+        assert!(help.contains("toggle the highlighted layout"));
+        assert!(help.contains("clear marked layouts"));
+        assert!(help.contains("Quick / Overwrite / Secure erase"));
+    }
+
+    #[test]
+    fn overflowing_tweak_name_scrolls_while_hovered() {
+        let mut app = app();
+        app.screen = Screen::Tweaks;
+        let pack = std::sync::Arc::make_mut(&mut app.tweaks.packs);
+        pack[0].tweak[0].name = String::from(
+            "Telemetry: an extremely long tweak name that cannot possibly fit in the list column",
+        );
+        app.notice = Some(String::from("ok"));
+        app.tick = 0;
+        let start = render(&mut app, 140, 30);
+        assert!(app.marquee_active);
+        app.tick = crate::tui::marquee::PAUSE_TICKS + 10;
+        let moved = render(&mut app, 140, 30);
+        assert_ne!(start, moved);
+    }
+
+    #[test]
+    fn overflowing_footer_notice_scrolls() {
+        let mut app = app();
+        app.notice = Some(String::from(
+            "this notice is deliberately longer than the terminal width so the footer has to scroll",
+        ));
+        app.tick = 0;
+        let start = render(&mut app, 80, 24);
+        assert!(app.marquee_active);
+        app.tick = crate::tui::marquee::PAUSE_TICKS + 10;
+        let moved = render(&mut app, 80, 24);
+        assert_ne!(start, moved);
+    }
+
+    fn key(code: ratatui::crossterm::event::KeyCode) -> ratatui::crossterm::event::KeyEvent {
+        return ratatui::crossterm::event::KeyEvent::new(
+            code,
+            ratatui::crossterm::event::KeyModifiers::NONE,
+        );
+    }
+
+    #[test]
+    fn account_screen_lists_credentials_locale_and_keyboard() {
+        let mut app = app();
+        app.screen = Screen::Account;
+        app.field = AccountField::Confirm;
+        let text = render(&mut app, 120, 32);
+        assert!(text.contains("Username"), "{text}");
+        assert!(text.contains("Password"), "{text}");
+        assert!(text.contains("Confirm password"), "{text}");
+        assert!(text.contains("Locale/region"), "{text}");
+        assert!(text.contains("Keyboard layout"), "{text}");
+        assert!(text.contains("Windows default"), "{text}");
+        assert!(text.contains("Enter/Space picker or continue"), "{text}");
+        let narrow = render(&mut app, 24, 10);
+        assert!(!narrow.is_empty());
+    }
+
+    #[test]
+    fn picker_overlay_searches_human_names_and_updates_account_rows() {
+        let mut app = app();
+        app.screen = Screen::Account;
+        app.field = AccountField::Locale;
+        app.handle_key(key(ratatui::crossterm::event::KeyCode::Enter));
+        let text = render(&mut app, 120, 32);
+        assert!(text.contains("Locale/region"), "{text}");
+        assert!(text.contains("Search:"), "{text}");
+        assert!(text.contains("Afrikaans (South Africa)"), "{text}");
+        assert!(text.contains("Type to search"), "{text}");
+        for ch in "german".chars() {
+            app.handle_key(key(ratatui::crossterm::event::KeyCode::Char(ch)));
+        }
+        let filtered = render(&mut app, 120, 32);
+        assert!(filtered.contains("German (Germany)"), "{filtered}");
+        assert!(!filtered.contains("Afrikaans (South Africa)"), "{filtered}");
+        assert!(!filtered.contains("de-DE"), "{filtered}");
+        assert!(!filtered.contains("0407"), "{filtered}");
+        app.handle_key(key(ratatui::crossterm::event::KeyCode::Enter));
+        let selected = render(&mut app, 120, 32);
+        assert!(selected.contains("German (Germany)"), "{selected}");
+        assert_eq!(app.field, AccountField::Keyboard);
+
+        app.handle_key(key(ratatui::crossterm::event::KeyCode::Char(' ')));
+        for ch in "dvorak".chars() {
+            app.handle_key(key(ratatui::crossterm::event::KeyCode::Char(ch)));
+        }
+        let keyboard = render(&mut app, 120, 32);
+        assert!(keyboard.contains("[ ] United States-Dvorak"), "{keyboard}");
+        assert!(!keyboard.contains("0409"), "{keyboard}");
+        app.handle_key(key(ratatui::crossterm::event::KeyCode::Tab));
+        let marked = render(&mut app, 120, 32);
+        assert!(marked.contains("[x] United States-Dvorak"), "{marked}");
+        app.handle_key(key(ratatui::crossterm::event::KeyCode::Enter));
+        let done = render(&mut app, 120, 32);
+        assert!(done.contains("German (Germany)"), "{done}");
+        assert!(done.contains("United States-Dvorak"), "{done}");
     }
 }

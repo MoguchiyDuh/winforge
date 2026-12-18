@@ -3,14 +3,14 @@ use std::process::Output;
 use std::time::Duration;
 
 use crate::action::Which;
-use crate::schema::{AppxAction, RegistryAction, ServiceAction};
+use crate::schema::{CapabilityOp, FeatureOp, RegistryAction, ServiceAction};
 use crate::sys;
 
 use super::command::{CommandSpec, Tool};
-use super::deploy::{PartitionPlan, bcdboot_command, diskpart_script};
+use super::deploy::{PartitionPlan, VolumeLetters, bcdboot_command, diskpart_script};
 use super::dism::{
-    self, CapabilityOp, FeatureOp, ProvisionedAppx, appx_commands, apply_image_command,
-    capability_command, feature_command, get_provisioned_appx_command, parse_provisioned_appx,
+    ProvisionedAppx, apply_image_command, capability_command, feature_command,
+    get_provisioned_appx_command, parse_provisioned_appx,
 };
 use super::hive::{OfflineHive, OfflineImage, map_offline_path};
 use super::reg::{load_hive_command, registry_commands, service_commands, unload_hive_command};
@@ -32,14 +32,61 @@ pub fn run_command(spec: &CommandSpec, timeout: Duration) -> Result<Output, Stri
 
 pub fn execute_command(spec: &CommandSpec, timeout: Duration) -> Result<(), String> {
     let out = run_command(spec, timeout)?;
+    check_output(&out, &spec.render())?;
+    return Ok(());
+}
+
+fn check_output(out: &Output, label: &str) -> Result<(), String> {
     if !out.status.success() {
-        return Err(format!(
-            "{} failed: {}",
-            spec.render(),
-            sys::output_text(&out)
-        ));
+        return Err(format!("{label} failed: {}", sys::output_text(out)));
     }
     return Ok(());
+}
+
+fn run_with_hives(
+    image: &OfflineImage,
+    hives: &[OfflineHive],
+    commands: &[CommandSpec],
+    timeout: Duration,
+) -> Result<(), String> {
+    load_hives(image, hives, timeout)?;
+    let mut first_error: Option<String> = None;
+    for command in commands {
+        if let Err(err) = execute_command(command, timeout) {
+            if already_absent(command, timeout) {
+                continue;
+            }
+            first_error = Some(err);
+            break;
+        }
+    }
+    let unload_error = unload_hives(hives, timeout);
+    if let Some(err) = first_error {
+        return Err(err);
+    }
+    unload_error?;
+    return Ok(());
+}
+
+fn already_absent(command: &CommandSpec, timeout: Duration) -> bool {
+    let Some(query) = delete_query(command) else {
+        return false;
+    };
+    return run_command(&query, timeout).is_ok_and(|out| !out.status.success());
+}
+
+fn delete_query(command: &CommandSpec) -> Option<CommandSpec> {
+    if command.tool != Tool::Reg || command.args.first().map(String::as_str) != Some("delete") {
+        return None;
+    }
+    let args: Vec<String> = command.args[1..]
+        .iter()
+        .filter(|arg| !arg.eq_ignore_ascii_case("/f"))
+        .cloned()
+        .collect();
+    let mut query = vec![String::from("query")];
+    query.extend(args);
+    return Some(CommandSpec::new(Tool::Reg, query));
 }
 
 pub fn apply_registry_actions(
@@ -58,20 +105,7 @@ pub fn apply_registry_actions(
         return Ok(());
     }
     let hives: Vec<OfflineHive> = hives.into_iter().collect();
-    load_hives(image, &hives, timeout)?;
-    let mut first_error: Option<String> = None;
-    for command in &commands {
-        if let Err(err) = execute_command(command, timeout) {
-            first_error = Some(err);
-            break;
-        }
-    }
-    let unload_error = unload_hives(&hives, timeout);
-    if let Some(err) = first_error {
-        return Err(err);
-    }
-    unload_error?;
-    return Ok(());
+    return run_with_hives(image, &hives, &commands, timeout);
 }
 
 pub fn apply_service_actions(
@@ -86,20 +120,7 @@ pub fn apply_service_actions(
     if commands.is_empty() {
         return Ok(());
     }
-    load_hives(image, &[OfflineHive::System], timeout)?;
-    let mut first_error: Option<String> = None;
-    for command in &commands {
-        if let Err(err) = execute_command(command, timeout) {
-            first_error = Some(err);
-            break;
-        }
-    }
-    let unload_error = unload_hives(&[OfflineHive::System], timeout);
-    if let Some(err) = first_error {
-        return Err(err);
-    }
-    unload_error?;
-    return Ok(());
+    return run_with_hives(image, &[OfflineHive::System], &commands, timeout);
 }
 
 pub fn query_provisioned_appx(
@@ -108,33 +129,8 @@ pub fn query_provisioned_appx(
 ) -> Result<Vec<ProvisionedAppx>, String> {
     let spec = get_provisioned_appx_command(image);
     let out = run_command(&spec, timeout)?;
-    if !out.status.success() {
-        return Err(format!(
-            "{} failed: {}",
-            spec.render(),
-            sys::output_text(&out)
-        ));
-    }
+    check_output(&out, &spec.render())?;
     return Ok(parse_provisioned_appx(&sys::output_text(&out)));
-}
-
-pub fn apply_appx_actions(
-    image: &OfflineImage,
-    actions: &[&AppxAction],
-    timeout: Duration,
-) -> Result<(), String> {
-    if actions.is_empty() {
-        return Ok(());
-    }
-    let provisioned = query_provisioned_appx(image, timeout)?;
-    let mut commands: Vec<CommandSpec> = Vec::new();
-    for act in actions {
-        commands.extend(appx_commands(image, act, &provisioned)?);
-    }
-    for command in &commands {
-        execute_command(command, timeout)?;
-    }
-    return Ok(());
 }
 
 pub fn apply_feature(
@@ -167,20 +163,23 @@ pub fn apply_image(
     return execute_command(&command, timeout);
 }
 
+pub fn run_diskpart_script(
+    script: &str,
+    timeout: Duration,
+) -> Result<(), String> {
+    let out = sys::run_diskpart_script(script, timeout)?;
+    check_output(&out, "Diskpart")?;
+    return Ok(());
+}
+
 pub fn partition_disk(
     disk: u32,
     plan: &PartitionPlan,
+    letters: &VolumeLetters,
     timeout: Duration,
 ) -> Result<(), String> {
-    let script = diskpart_script(disk, plan);
-    let out = sys::run_diskpart_script(&script, timeout)?;
-    if !out.status.success() {
-        return Err(format!(
-            "diskpart failed: {}",
-            sys::output_text(&out)
-        ));
-    }
-    return Ok(());
+    let script = diskpart_script(disk, plan, letters)?;
+    return run_diskpart_script(&script, timeout);
 }
 
 pub fn install_boot_files(
@@ -189,15 +188,6 @@ pub fn install_boot_files(
     timeout: Duration,
 ) -> Result<(), String> {
     let command = bcdboot_command(windows_root, esp)?;
-    return execute_command(&command, timeout);
-}
-
-pub fn remove_provisioned_appx(
-    image: &OfflineImage,
-    package_name: &str,
-    timeout: Duration,
-) -> Result<(), String> {
-    let command = dism::remove_provisioned_appx_command(image, package_name)?;
     return execute_command(&command, timeout);
 }
 

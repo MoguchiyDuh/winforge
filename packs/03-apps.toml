@@ -277,7 +277,7 @@ name = "Edge: forced uninstall"
 group = "Edge updates & removal"
 desc = "Force-uninstalls Microsoft Edge, its shortcuts and its startup entries but keeps your profile, bookmarks and passwords. WebView2 and the apps that embed it keep working; PWAs and widgets hosted by the Edge browser stop working. Getting Edge back means downloading it again. Cannot be undone."
 preset = "std"
-stage = "firstboot"
+stage = "user"
 oneway = true
 
 [[tweak.action]]
@@ -435,10 +435,10 @@ reset = { delete = true }
 id = "onedrive-remove"
 name = "OneDrive: uninstall client"
 group = "OneDrive"
-desc = "Uninstalls the OneDrive client, removes its leftover folders, startup entry and environment variable and disables its sync service. It refuses to run while Desktop, Documents or Pictures are redirected into OneDrive or the OneDrive folder is not empty. Reinstall from onedrive.com. Cannot be undone."
+desc = "Uninstalls OneDrive and its leftovers, startup entry and Start menu shortcut, and stops a fresh install from setting it up at first sign-in. Refuses while OneDrive backs up Desktop, Documents or Pictures, or its folder is not empty. Cannot be undone."
 needs = "reboot"
 preset = "std"
-stage = "firstboot"
+stage = "offline"
 oneway = true
 
 [[tweak.action]]
@@ -486,6 +486,8 @@ try {
   if ($folder) { icacls $od /remove:d '*S-1-5-32-544' | Out-Null }
 }
 Remove-ItemProperty -Path 'HKCU:\Environment' -Name OneDrive -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name OneDriveSetup -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $Env:AppData 'Microsoft\Windows\Start Menu\Programs\OneDrive.lnk') -Force -ErrorAction SilentlyContinue
 Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services' | Where-Object { $_.PSChildName -like 'OneSyncSvc*' } | ForEach-Object { Set-ItemProperty -LiteralPath $_.PSPath -Name Start -Value 4 -ErrorAction SilentlyContinue }
 if (Test-Path -LiteralPath (Join-Path $Env:LocalAppData 'Microsoft\OneDrive\OneDrive.exe')) {
   Write-Host 'OneDrive is still installed'
@@ -499,6 +501,13 @@ $leftover = Join-Path $Env:ProgramData 'Microsoft OneDrive'
 if ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $leftover)) { exit 1 }
 exit 0
 '''
+
+[[tweak.offline]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
+name = "OneDriveSetup"
+regtype = "sz"
+apply = { delete = true }
 
 [[tweak]]
 id = "chat-icon-hide"
@@ -1257,7 +1266,7 @@ group = "Legacy fallbacks"
 desc = "Makes Windows' own classic Notepad the handler for text files and makes sure the Notepad system component is installed, so .txt files open without the Store Notepad app. If Windows still asks which app to use, pick Notepad once under Open with."
 needs = "logoff"
 preset = "max"
-stage = "offline"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "registry"
@@ -1303,21 +1312,6 @@ if ([int]$cb -ge 22000) {
 }
 exit 0
 '''
-
-[[tweak.offline]]
-type = "registry"
-os = "11"
-path = 'HKLM\SOFTWARE\Classes\txtfilelegacy\shell\open\command'
-name = ""
-regtype = "expandsz"
-apply = '%SystemRoot%\system32\NOTEPAD.EXE %1'
-reset = { delete = true }
-
-[[tweak.offline]]
-type = "capability"
-name = "Microsoft.Windows.Notepad.System~~~~0.0.1.0"
-apply = "add"
-reset = "add"
 
 [[tweak]]
 id = "legacy-photo-viewer"
@@ -1406,7 +1400,7 @@ name = "Media: Windows Media Player"
 group = "Legacy fallbacks"
 desc = "Makes sure the legacy Windows Media Player component is installed, so audio and video files still have a player once the Media Player app is gone. Windows Media Player already handles most audio and video formats for every user by default."
 preset = "max"
-stage = "offline"
+stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
@@ -1431,12 +1425,6 @@ $cap = Get-WindowsCapability -Online -Name 'Media.WindowsMediaPlayer~~~~0.0.12.0
 if ($cap -and $cap.State -eq 'Installed') { exit 0 }
 exit 1
 '''
-
-[[tweak.offline]]
-type = "capability"
-name = "Media.WindowsMediaPlayer~~~~0.0.12.0"
-apply = "add"
-reset = "add"
 
 [[tweak]]
 id = "widgets-off"

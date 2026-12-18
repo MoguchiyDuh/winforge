@@ -29,12 +29,13 @@ pub enum Command {
     ToggleAbout,
     Help,
     FullLog,
+    FullAbout,
     Quit,
     ForceQuit,
     RepairWinget,
     UpdateApps,
     UninstallApps,
-    Essentials,
+    InstallFallback,
 }
 
 #[derive(Default)]
@@ -93,10 +94,10 @@ impl Keymap {
             KeyCode::Char(' ') => Some(Command::Toggle),
             KeyCode::Char('a') => Some(Command::SelectCategory),
             KeyCode::Char('A') => Some(Command::SelectAll),
-            KeyCode::Char('c') => Some(Command::Clear),
-            KeyCode::Char('1') => Some(Command::Preset(Tier::Min)),
-            KeyCode::Char('2') => Some(Command::Preset(Tier::Std)),
-            KeyCode::Char('3') => Some(Command::Preset(Tier::Max)),
+            KeyCode::Char('c') | KeyCode::Char('0') => Some(Command::Clear),
+            KeyCode::Char('1') | KeyCode::Char('m') => Some(Command::Preset(Tier::Min)),
+            KeyCode::Char('2') | KeyCode::Char('s') => Some(Command::Preset(Tier::Std)),
+            KeyCode::Char('3') | KeyCode::Char('M') => Some(Command::Preset(Tier::Max)),
             KeyCode::Enter => Some(Command::Apply),
             KeyCode::Char('u') => Some(Command::Undo),
             KeyCode::Char('/') => Some(Command::Search),
@@ -106,10 +107,11 @@ impl Keymap {
             KeyCode::Char('i') => Some(Command::ToggleAbout),
             KeyCode::Char('?') => Some(Command::Help),
             KeyCode::Char('L') => Some(Command::FullLog),
+            KeyCode::Char('I') => Some(Command::FullAbout),
             KeyCode::Char('r') => Some(Command::RepairWinget),
             KeyCode::Char('U') => Some(Command::UpdateApps),
             KeyCode::Char('D') => Some(Command::UninstallApps),
-            KeyCode::Char('e') => Some(Command::Essentials),
+            KeyCode::Char('F') => Some(Command::InstallFallback),
             KeyCode::Char('q') | KeyCode::Esc => Some(Command::Quit),
             _ => None,
         };
@@ -176,9 +178,13 @@ mod tests {
         assert_eq!(feed(&mut keymap, KeyCode::Char('a')), Some(Command::SelectCategory));
         assert_eq!(feed(&mut keymap, KeyCode::Char('A')), Some(Command::SelectAll));
         assert_eq!(feed(&mut keymap, KeyCode::Char('c')), Some(Command::Clear));
+        assert_eq!(feed(&mut keymap, KeyCode::Char('0')), Some(Command::Clear));
         assert_eq!(feed(&mut keymap, KeyCode::Char('1')), Some(Command::Preset(Tier::Min)));
         assert_eq!(feed(&mut keymap, KeyCode::Char('2')), Some(Command::Preset(Tier::Std)));
         assert_eq!(feed(&mut keymap, KeyCode::Char('3')), Some(Command::Preset(Tier::Max)));
+        assert_eq!(feed(&mut keymap, KeyCode::Char('m')), Some(Command::Preset(Tier::Min)));
+        assert_eq!(feed(&mut keymap, KeyCode::Char('s')), Some(Command::Preset(Tier::Std)));
+        assert_eq!(feed(&mut keymap, KeyCode::Char('M')), Some(Command::Preset(Tier::Max)));
     }
 
     #[test]
@@ -192,11 +198,12 @@ mod tests {
         assert_eq!(feed(&mut keymap, KeyCode::Char('R')), Some(Command::Rescan));
         assert_eq!(feed(&mut keymap, KeyCode::Char('i')), Some(Command::ToggleAbout));
         assert_eq!(feed(&mut keymap, KeyCode::Char('?')), Some(Command::Help));
+        assert_eq!(feed(&mut keymap, KeyCode::Char('I')), Some(Command::FullAbout));
         assert_eq!(feed(&mut keymap, KeyCode::Char('L')), Some(Command::FullLog));
         assert_eq!(feed(&mut keymap, KeyCode::Char('r')), Some(Command::RepairWinget));
         assert_eq!(feed(&mut keymap, KeyCode::Char('U')), Some(Command::UpdateApps));
         assert_eq!(feed(&mut keymap, KeyCode::Char('D')), Some(Command::UninstallApps));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('e')), Some(Command::Essentials));
+        assert_eq!(feed(&mut keymap, KeyCode::Char('F')), Some(Command::InstallFallback));
     }
 
     #[test]

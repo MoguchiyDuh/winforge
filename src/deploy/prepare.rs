@@ -7,9 +7,9 @@ use serde_json::{Map, Value};
 
 use crate::deploy::config::{
     Credentials, DeployConfig, DiskSelection, Edition, EncryptionMode, Layout, LayoutMode,
-    WifiConfig, WipeMode,
+    WifiConfig,
 };
-use crate::deploy::driver;
+use crate::deploy::backend;
 use crate::sys;
 use crate::unattend;
 
@@ -22,11 +22,11 @@ pub const DRIVERS_ZIP_REL: &str = r"ventoy\winforge\drivers.zip";
 pub const VENTOY_JSON_REL: &str = r"ventoy\ventoy.json";
 pub const TEMPLATE_PLUGIN_PATH: &str = "/ventoy/winforge/autounattend.xml";
 pub const DRIVERS_PLUGIN_PATH: &str = "/ventoy/winforge/drivers.zip";
-pub const INJECT_DIR: &str = r"X:\winforge\drivers";
 pub const DECOY_USER: &str = "winforge";
 pub const TZUTIL_ARGS: [&str; 1] = ["/g"];
 pub const LOCALE_SCRIPT: &str = "(Get-WinSystemLocale).Name";
-pub const KEYBOARD_SCRIPT: &str = "(Get-WinUserLanguageList)[0].InputMethodTips[0]";
+pub const KEYBOARD_SCRIPT: &str =
+    "(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips }) -join ';'";
 
 const ZIP_VERSION: u16 = 20;
 const ZIP_UTF8_FLAG: u16 = 0x0800;
@@ -58,40 +58,34 @@ impl StickPaths {
         };
     }
 
+    fn path(&self, relative: &str) -> PathBuf {
+        return Path::new(&self.root).join(relative);
+    }
+
     pub fn exe(&self) -> PathBuf {
-        return Path::new(&self.root).join(EXE_REL);
+        return self.path(EXE_REL);
     }
 
     pub fn launch(&self) -> PathBuf {
-        return Path::new(&self.root).join(LAUNCH_REL);
+        return self.path(LAUNCH_REL);
     }
 
     pub fn unattend(&self) -> PathBuf {
-        return Path::new(&self.root).join(UNATTEND_REL);
+        return self.path(UNATTEND_REL);
     }
 
     pub fn config(&self) -> PathBuf {
-        return Path::new(&self.root).join(CONFIG_REL);
+        return self.path(CONFIG_REL);
     }
 
     pub fn drivers_zip(&self) -> PathBuf {
-        return Path::new(&self.root).join(DRIVERS_ZIP_REL);
+        return self.path(DRIVERS_ZIP_REL);
     }
 
     pub fn ventoy_json(&self) -> PathBuf {
-        return Path::new(&self.root).join(VENTOY_JSON_REL);
+        return self.path(VENTOY_JSON_REL);
     }
 
-    pub fn layout(&self) -> Vec<(String, String)> {
-        return vec![
-            (String::from("exe"), EXE_REL.to_owned()),
-            (String::from("launcher"), LAUNCH_REL.to_owned()),
-            (String::from("autounattend"), UNATTEND_REL.to_owned()),
-            (String::from("config"), CONFIG_REL.to_owned()),
-            (String::from("drivers"), DRIVERS_ZIP_REL.to_owned()),
-            (String::from("ventoy_json"), VENTOY_JSON_REL.to_owned()),
-        ];
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +101,7 @@ pub struct StickPayload {
 pub struct PrepareReport {
     pub lines: Vec<String>,
     pub files: Vec<String>,
+    pub wifi_captured: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -130,14 +125,14 @@ pub fn parse_args(args: &[String]) -> Result<PrepareOptions, String> {
             "--iso" => {
                 let value = args
                     .get(index + 1)
-                    .ok_or_else(|| String::from("--iso requires an iso path or directory on the stick"))?;
+                    .ok_or_else(|| String::from("--iso needs an ISO file path or folder path on the stick."))?;
                 matcher = parse_iso_matcher(value);
                 index += 2;
             }
             "--drivers" => {
                 let value = args
                     .get(index + 1)
-                    .ok_or_else(|| String::from("--drivers requires a directory path"))?;
+                    .ok_or_else(|| String::from("--drivers needs a folder path."))?;
                 drivers = Some(PathBuf::from(value));
                 index += 2;
             }
@@ -150,11 +145,11 @@ pub fn parse_args(args: &[String]) -> Result<PrepareOptions, String> {
                 index += 1;
             }
             other if other.starts_with("--") => {
-                return Err(format!("unknown prepare-usb option '{other}'"));
+                return Err(format!("Unknown --prepare-usb option '{other}'."));
             }
             other => {
                 if drive.is_some() {
-                    return Err(format!("unexpected extra argument '{other}'"));
+                    return Err(format!("Unexpected argument '{other}'."));
                 }
                 drive = Some(other.to_owned());
                 index += 1;
@@ -163,7 +158,7 @@ pub fn parse_args(args: &[String]) -> Result<PrepareOptions, String> {
     }
     let Some(drive) = drive else {
         return Err(String::from(
-            "--prepare-usb requires a Ventoy stick drive letter, e.g. E:",
+            "--prepare-usb needs a Ventoy USB stick drive letter, for example E:.",
         ));
     };
     let drive = normalize_drive(&drive)?;
@@ -200,25 +195,25 @@ pub fn normalize_drive(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     let mut chars = trimmed.chars();
     let Some(letter) = chars.next() else {
-        return Err(String::from("drive letter cannot be empty"));
+        return Err(String::from("Enter a USB stick drive letter, for example E:."));
     };
     if !letter.is_ascii_alphabetic() {
-        return Err(format!("invalid drive '{raw}': expected a drive letter like E:"));
+        return Err(format!("Invalid drive '{raw}'. Use a drive letter like E:."));
     }
     for ch in chars {
         if ch != ':' && ch != '\\' && ch != '/' {
-            return Err(format!("invalid drive '{raw}': expected a drive letter like E:"));
+            return Err(format!("Invalid drive '{raw}'. Use a drive letter like E:."));
         }
     }
     if trimmed.len() > 3 {
-        return Err(format!("invalid drive '{raw}': expected a drive letter like E:"));
+        return Err(format!("Invalid drive '{raw}'. Use a drive letter like E:."));
     }
     return Ok(format!("{}:\\", letter.to_ascii_uppercase()));
 }
 
 pub fn winpe_launch_command() -> String {
     return format!(
-        r#"X:\Windows\System32\cmd.exe /c for %D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do @if exist %D:\{EXE_REL} @%D:\{LAUNCH_REL} %D:"#
+        r##"X:\Windows\System32\cmd.exe /v:on /c "(for %D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do @if exist %D:\{EXE_REL} (call %D:\{LAUNCH_REL} %D: & exit /b !errorlevel!)) & echo [winforge] No USB stick with {EXE_REL} was found. Plug in the Ventoy USB stick and press a key. & pause & exit /b 1""##
     );
 }
 
@@ -228,18 +223,38 @@ pub fn launch_script() -> String {
         "setlocal EnableExtensions",
         "set \"WF_ROOT=%~1\"",
         "if \"%WF_ROOT:~-1%\"==\"\\\" set \"WF_ROOT=%WF_ROOT:~0,-1%\"",
-        "if \"%WF_ROOT%\"==\"\" for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist \"%%D:\\ventoy\\winforge\\winforge.exe\" set \"WF_ROOT=%%D:\"",
-        "if \"%WF_ROOT%\"==\"\" exit /b 1",
-        "if exist \"X:\\winforge\\drivers\" for /R \"X:\\winforge\\drivers\" %%I in (*.inf) do @drvload \"%%I\" >>\"X:\\winforge-drvload.log\" 2>&1",
+        "if not defined WF_ROOT for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist \"%%D:\\ventoy\\winforge\\winforge.exe\" set \"WF_ROOT=%%D:\"",
+        "if not defined WF_ROOT echo [winforge] Can't find the USB stick. Pass a drive letter such as E:.",
+        "if not defined WF_ROOT pause",
+        "if not defined WF_ROOT exit /b 1",
+        "if not exist \"%WF_ROOT%\\ventoy\\winforge\\logs\" mkdir \"%WF_ROOT%\\ventoy\\winforge\\logs\"",
+        "set \"WF_LOG=%WF_ROOT%\\ventoy\\winforge\\logs\\winforge.log\"",
+        "echo [%date% %time%] INFO  launcher: launch root=%WF_ROOT%>>\"%WF_LOG%\"",
+        "if not exist \"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" echo [%date% %time%] ERROR launcher: Can't find %WF_ROOT%\\ventoy\\winforge\\winforge.exe>>\"%WF_LOG%\"",
+        "if not exist \"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" echo [winforge] Can't find %WF_ROOT%\\ventoy\\winforge\\winforge.exe.",
+        "if not exist \"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" pause",
+        "if not exist \"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" exit /b 1",
+        "if exist \"X:\\winforge\\drivers\" for /R \"X:\\winforge\\drivers\" %%I in (*.inf) do @drvload \"%%I\" >>\"%WF_LOG%\" 2>&1",
         "set \"WF_CFG=%WF_ROOT%\\ventoy\\winforge\\deploy-config.toml\"",
         "set \"WF_IMG=\"",
         "for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if not defined WF_IMG if exist \"%%D:\\sources\\install.wim\" set \"WF_IMG=%%D:\\sources\\install.wim\"",
         "for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if not defined WF_IMG if exist \"%%D:\\sources\\install.esd\" set \"WF_IMG=%%D:\\sources\\install.esd\"",
-        "if exist \"%WF_CFG%\" if defined WF_IMG (",
-        "  \"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --from-config \"%WF_CFG%\" --image \"%WF_IMG%\"",
-        "  exit /b %errorlevel%",
-        ")",
+        "if not exist \"%WF_CFG%\" goto :winforge_tui",
+        "if not defined WF_IMG goto :winforge_tui",
+        "echo [%date% %time%] INFO  launcher: mode=config image=%WF_IMG%>>\"%WF_LOG%\"",
+        "\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --from-config \"%WF_CFG%\" --image \"%WF_IMG%\"",
+        "set \"WF_EXIT=%errorlevel%\"",
+        "goto :winforge_done",
+        ":winforge_tui",
+        "echo [%date% %time%] INFO  launcher: mode=tui>>\"%WF_LOG%\"",
         "\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --winpe",
+        "set \"WF_EXIT=%errorlevel%\"",
+        ":winforge_done",
+        "echo [%date% %time%] INFO  launcher: exit=%WF_EXIT%>>\"%WF_LOG%\"",
+        "echo [winforge] winforge exited with code %WF_EXIT%",
+        "echo [winforge] Log: %WF_LOG%",
+        "pause",
+        "exit /b %WF_EXIT%",
     ];
     let mut text = String::new();
     for line in lines {
@@ -254,16 +269,7 @@ pub fn decoy_password(pid: u32, nanos: u128) -> String {
 }
 
 pub fn answer_xml(password: &str) -> String {
-    let command = winpe_launch_command();
-    return unattend::autounattend_xml(
-        DECOY_USER,
-        password,
-        None,
-        false,
-        true,
-        Some(&command),
-        &[],
-    );
+    return unattend::setup_answer(DECOY_USER, password, &winpe_launch_command());
 }
 
 pub fn ventoy_json(
@@ -274,9 +280,9 @@ pub fn ventoy_json(
     let mut root: Map<String, Value> = match existing.map(str::trim).filter(|text| !text.is_empty()) {
         Some(text) => {
             let parsed = serde_json::from_str::<Value>(text)
-                .map_err(|err| format!("existing ventoy.json is not valid JSON: {err}"))?;
+                .map_err(|err| format!("Can't read the existing ventoy.json: {err}."))?;
             let Some(object) = parsed.as_object() else {
-                return Err(String::from("existing ventoy.json must be a JSON object"));
+                return Err(String::from("The existing ventoy.json must contain a JSON object."));
             };
             object.clone()
         }
@@ -318,7 +324,7 @@ pub fn ventoy_json(
         root.insert(String::from("injection"), injection);
     }
     let mut text = serde_json::to_string_pretty(&Value::Object(root))
-        .map_err(|err| format!("cannot serialize ventoy.json: {err}"))?;
+        .map_err(|err| format!("Can't write ventoy.json: {err}."))?;
     text.push('\n');
     return Ok(text);
 }
@@ -331,7 +337,7 @@ fn patch_plugin_array(
 ) -> Result<Value, String> {
     let mut items: Vec<Value> = match existing {
         Some(Value::Array(list)) => list.clone(),
-        Some(_) => return Err(format!("ventoy.json plugin '{field}' field must be an array")),
+        Some(_) => return Err(format!("The ventoy.json plugin field '{field}' must be a list.")),
         None => Vec::new(),
     };
     items.retain(|item| !entry_references(item, field, needle));
@@ -366,15 +372,15 @@ pub fn crc32(data: &[u8]) -> u32 {
 
 pub fn collect_driver_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let meta = fs::metadata(dir)
-        .map_err(|err| format!("cannot read drivers directory {}: {err}", dir.display()))?;
+        .map_err(|err| format!("Can't read the drivers folder {}: {err}.", dir.display()))?;
     if !meta.is_dir() {
-        return Err(format!("drivers path is not a directory: {}", dir.display()));
+        return Err(format!("The drivers path isn't a folder: {}.", dir.display()));
     }
     let mut entries = Vec::new();
     collect_driver_dir(dir, "", &mut entries)?;
     entries.sort_by(|left, right| left.0.cmp(&right.0));
     if entries.is_empty() {
-        return Err(format!("drivers directory {} has no files", dir.display()));
+        return Err(format!("The drivers folder {} is empty.", dir.display()));
     }
     return Ok(entries);
 }
@@ -390,10 +396,10 @@ fn collect_driver_dir(
         base.join(prefix)
     };
     let read = fs::read_dir(&dir)
-        .map_err(|err| format!("cannot list {}: {err}", dir.display()))?;
+        .map_err(|err| format!("Can't list {}: {err}.", dir.display()))?;
     let mut names: Vec<String> = Vec::new();
     for item in read {
-        let item = item.map_err(|err| format!("cannot list {}: {err}", dir.display()))?;
+        let item = item.map_err(|err| format!("Can't list {}: {err}.", dir.display()))?;
         names.push(item.file_name().to_string_lossy().into_owned());
     }
     names.sort();
@@ -405,7 +411,7 @@ fn collect_driver_dir(
         };
         let path = base.join(&relative);
         let meta = fs::metadata(&path)
-            .map_err(|err| format!("cannot inspect {}: {err}", path.display()))?;
+            .map_err(|err| format!("Can't inspect {}: {err}.", path.display()))?;
         if meta.is_dir() {
             collect_driver_dir(base, &relative, entries)?;
             continue;
@@ -414,7 +420,7 @@ fn collect_driver_dir(
             continue;
         }
         let data = fs::read(&path)
-            .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+            .map_err(|err| format!("Can't read {}: {err}.", path.display()))?;
         entries.push((format!("winforge/drivers/{relative}"), data));
     }
     return Ok(());
@@ -594,15 +600,22 @@ pub fn parse_locale(output: &str) -> Option<String> {
 
 pub fn parse_keyboard(output: &str) -> Option<String> {
     let value = first_line(output)?;
-    let (lang, layout) = value.split_once(':')?;
-    if lang.is_empty()
-        || layout.is_empty()
-        || !lang.chars().all(|ch| ch.is_ascii_hexdigit())
-        || !layout.chars().all(|ch| ch.is_ascii_hexdigit())
-    {
+    let mut entries: Vec<String> = Vec::new();
+    for entry in value.split(';') {
+        let (lang, layout) = entry.split_once(':')?;
+        if lang.is_empty()
+            || layout.is_empty()
+            || !lang.chars().all(|ch| ch.is_ascii_hexdigit())
+            || !layout.chars().all(|ch| ch.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        entries.push(format!("{lang}:{layout}"));
+    }
+    if entries.is_empty() {
         return None;
     }
-    return Some(value);
+    return Some(entries.join(";"));
 }
 
 pub fn parse_timezone(output: &str) -> Option<String> {
@@ -619,6 +632,23 @@ fn first_line(output: &str) -> Option<String> {
         return None;
     }
     return Some(line.to_owned());
+}
+
+fn nanos_now() -> u128 {
+    return SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|diff| diff.as_nanos())
+        .unwrap_or(0);
+}
+
+fn display_locale(value: Option<&str>) -> Option<String> {
+    let value = clean_option(value)?;
+    return Some(crate::deploy::intl::locale_display_name(&value).unwrap_or(value));
+}
+
+fn display_keyboard(value: Option<&str>) -> Option<String> {
+    let value = clean_option(value)?;
+    return crate::deploy::intl::keyboard_display_name(&value);
 }
 
 pub fn build_captured_config(snapshot: &CapturedSnapshot, username: &str) -> DeployConfig {
@@ -646,12 +676,13 @@ pub fn build_captured_config(snapshot: &CapturedSnapshot, username: &str) -> Dep
             password: String::new(),
         },
         pc_name: clean_option(snapshot.pc_name.as_deref()),
-        locale: clean_option(snapshot.locale.as_deref()),
-        keyboard: clean_option(snapshot.keyboard.as_deref()),
+        locale: display_locale(snapshot.locale.as_deref()),
+        keyboard: display_keyboard(snapshot.keyboard.as_deref()),
         timezone: clean_option(snapshot.timezone.as_deref()),
         wifi: snapshot.wifi.clone(),
-        wipe: WipeMode::default(),
+        wipe: None,
         encryption: EncryptionMode::default(),
+        bitlocker: None,
         tweaks: None,
     };
 }
@@ -665,8 +696,11 @@ fn clean_option(value: Option<&str>) -> Option<String> {
 }
 
 pub fn render_config(config: &DeployConfig) -> Result<String, String> {
-    return toml::to_string_pretty(config)
-        .map_err(|err| format!("cannot serialize deploy config: {err}"));
+    let mut display = config.clone();
+    display.locale = display_locale(display.locale.as_deref());
+    display.keyboard = display_keyboard(display.keyboard.as_deref());
+    return toml::to_string_pretty(&display)
+        .map_err(|err| format!("Can't write the deploy config: {err}."));
 }
 
 pub fn capture_current() -> CapturedSnapshot {
@@ -693,8 +727,12 @@ pub fn capture_current() -> CapturedSnapshot {
 
 fn run_powershell_text(script: &str) -> Option<String> {
     let args = powershell_args(script);
+    return run_program_args(&sys::powershell_exe(), &args, sys::TIMEOUT_PROBE);
+}
+
+fn run_program_args(program: &Path, args: &[String], timeout: Duration) -> Option<String> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    return run_program_text(&sys::powershell_exe(), &refs, sys::TIMEOUT_PROBE);
+    return run_program_text(program, &refs, timeout);
 }
 
 fn run_program_text(program: &Path, args: &[&str], timeout: Duration) -> Option<String> {
@@ -711,17 +749,13 @@ fn run_program_text(program: &Path, args: &[&str], timeout: Duration) -> Option<
 
 fn capture_wifi() -> Option<WifiConfig> {
     let current_args = netsh_interfaces_args();
-    let current_refs: Vec<&str> = current_args.iter().map(String::as_str).collect();
-    let current = run_program_text(
+    let current = run_program_args(
         &sys::system32("netsh.exe"),
-        &current_refs,
+        &current_args,
         sys::TIMEOUT_PROBE,
     )
     .and_then(|text| parse_current_ssid(&text));
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|diff| diff.as_nanos())
-        .unwrap_or(0);
+    let nanos = nanos_now();
     let dir = env::temp_dir().join(format!(
         "winforge-wifi-{}-{nanos}",
         std::process::id()
@@ -731,10 +765,9 @@ fn capture_wifi() -> Option<WifiConfig> {
     }
     let folder = dir.to_string_lossy().into_owned();
     let export_args = netsh_export_args(&folder);
-    let export_refs: Vec<&str> = export_args.iter().map(String::as_str).collect();
-    let _ = sys::run(
+    let _ = run_program_args(
         &sys::system32("netsh.exe"),
-        &export_refs,
+        &export_args,
         sys::TIMEOUT_PROBE,
     );
     let mut profiles: Vec<WifiConfig> = Vec::new();
@@ -765,77 +798,64 @@ pub fn write_prepared_stick(
     payload: &StickPayload,
 ) -> Result<Vec<String>, String> {
     let mut written: Vec<String> = Vec::new();
-    if let Some(parent) = paths.exe().parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
-    }
     let same = match (fs::canonicalize(source_exe), fs::canonicalize(paths.exe())) {
         (Ok(left), Ok(right)) => left == right,
         _ => false,
     };
     if !same {
-        fs::copy(source_exe, paths.exe()).map_err(|err| {
-            format!(
-                "cannot copy {} to {}: {err}",
-                source_exe.display(),
-                paths.exe().display()
-            )
-        })?;
+        backend::copy_file(source_exe, &paths.exe())?;
     }
     written.push(paths.exe().display().to_string());
-    write_file(&paths.launch(), payload.launch_cmd.as_bytes())?;
+    backend::write_file(&paths.launch(), payload.launch_cmd.as_bytes())?;
     written.push(paths.launch().display().to_string());
-    write_file(&paths.unattend(), payload.answer_xml.as_bytes())?;
+    backend::write_file(&paths.unattend(), payload.answer_xml.as_bytes())?;
     written.push(paths.unattend().display().to_string());
     if let Some(config) = payload.config_toml.as_deref() {
-        write_file(&paths.config(), config.as_bytes())?;
+        backend::write_file(&paths.config(), config.as_bytes())?;
         written.push(paths.config().display().to_string());
     }
     if let Some(zip) = payload.drivers_zip.as_deref() {
-        write_file(&paths.drivers_zip(), zip)?;
+        backend::write_file(&paths.drivers_zip(), zip)?;
         written.push(paths.drivers_zip().display().to_string());
     }
-    write_file(&paths.ventoy_json(), payload.ventoy_json.as_bytes())?;
+    backend::write_file(&paths.ventoy_json(), payload.ventoy_json.as_bytes())?;
     written.push(paths.ventoy_json().display().to_string());
     return Ok(written);
-}
-
-fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
-    }
-    return fs::write(path, data)
-        .map_err(|err| format!("cannot write {}: {err}", path.display()));
 }
 
 pub fn execute(options: &PrepareOptions) -> Result<PrepareReport, String> {
     let paths = StickPaths::new(&options.drive);
     let root = Path::new(&options.drive);
     if !root.exists() {
-        return Err(format!("drive {} does not exist", options.drive));
+        return Err(format!("Drive {} was not found. Plug in the USB stick and check the drive letter.", options.drive));
     }
     let mut report = PrepareReport::default();
     if options.scrub {
-        let removed = driver::scrub_answer_file(&paths.unattend())?;
+        let removed = backend::scrub_answer_file(&paths.unattend())?;
+        report.lines.push(if removed {
+            format!(
+                "Removed the answer file from the USB stick: {}.",
+                paths.unattend().display()
+            )
+        } else {
+            format!(
+                "The answer file was already removed from the USB stick: {}.",
+                paths.unattend().display()
+            )
+        });
         report.lines.push(format!(
-            "prepare-usb: {} answer file {}",
-            if removed { "scrubbed" } else { "already absent" },
-            paths.unattend().display()
-        ));
-        report.lines.push(String::from(
-            "prepare-usb: rerun --prepare-usb <drive> without --scrub to regenerate the answer file",
+            "Run winforge --prepare-usb {} without --scrub to create the answer file again.",
+            options.drive
         ));
         return Ok(report);
     }
-    let source_exe = env::current_exe()
-        .map_err(|err| format!("cannot locate running winforge exe: {err}"))?;
+    let source_exe = backend::running_exe()?;
     let existing_json = match fs::read_to_string(paths.ventoy_json()) {
         Ok(text) => Some(text),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => {
             return Err(format!(
-                "cannot read {}: {err}",
+                "Can't read {}: {err}.",
                 paths.ventoy_json().display()
             ));
         }
@@ -843,8 +863,9 @@ pub fn execute(options: &PrepareOptions) -> Result<PrepareReport, String> {
     let drivers_zip = match options.drivers.as_deref() {
         Some(dir) => {
             let files = collect_driver_files(dir)?;
+            let noun = if files.len() == 1 { "file" } else { "files" };
             report.lines.push(format!(
-                "prepare-usb: packed {} driver file(s) from {}",
+                "Copied {} driver {noun} from {} into the USB driver pack.",
                 files.len(),
                 dir.display()
             ));
@@ -857,13 +878,11 @@ pub fn execute(options: &PrepareOptions) -> Result<PrepareReport, String> {
         &options.matcher,
         drivers_zip.is_some(),
     )?;
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|diff| diff.as_nanos())
-        .unwrap_or(0);
+    let nanos = nanos_now();
     let password = decoy_password(std::process::id(), nanos);
     let config_toml = if options.capture {
         let snapshot = capture_current();
+        report.wifi_captured = snapshot.wifi.is_some();
         let username = env::var("USERNAME").unwrap_or_default();
         let config = build_captured_config(&snapshot, &username);
         Some(render_config(&config)?)
@@ -880,25 +899,25 @@ pub fn execute(options: &PrepareOptions) -> Result<PrepareReport, String> {
     let written = write_prepared_stick(&paths, &source_exe, &payload)?;
     report.files = written;
     report.lines.push(format!(
-        "prepare-usb: stick {} prepared at {}",
+        "USB stick {} is ready at {}.",
         options.drive, STICK_DIR
     ));
     for file in &report.files {
-        report.lines.push(format!("  wrote {file}"));
+        report.lines.push(format!("  Wrote {file}"));
     }
     report.lines.push(String::from(
-        "prepare-usb: autounattend.xml launches winforge --winpe from the stick in the windowsPE pass",
+        "autounattend.xml starts winforge --winpe from the USB stick during Windows setup.",
     ));
     report.lines.push(String::from(
-        "prepare-usb: the stick answer file uses a random decoy account; real credentials are entered during deploy and written only to the installed image",
+        "The USB stick's answer file uses a temporary placeholder account. You enter your real sign-in details during the install, and they are written only to the installed Windows.",
     ));
     report.lines.push(format!(
-        "prepare-usb: deploy scrubs the image copy; run --prepare-usb {} --scrub to remove the stick copy",
+        "The install removes the answer file from the installed Windows. Run winforge --prepare-usb {} --scrub to remove the copy on the USB stick too.",
         options.drive
     ));
     if options.capture {
         report.lines.push(String::from(
-            "prepare-usb: captured settings are in deploy-config.toml without an account password; set credentials before deploying",
+            "Captured settings are in deploy-config.toml without the account password. Add the account password before installing.",
         ));
         if payload
             .config_toml
@@ -906,13 +925,13 @@ pub fn execute(options: &PrepareOptions) -> Result<PrepareReport, String> {
             .is_some_and(|text| text.contains("[wifi]"))
         {
             report.lines.push(String::from(
-                "prepare-usb: deploy-config.toml contains the captured Wi-Fi key in clear text; delete it after deploy",
+                "deploy-config.toml contains the captured Wi-Fi key in plain text. Delete the file after installing.",
             ));
         }
     }
     if payload.drivers_zip.is_some() {
         report.lines.push(String::from(
-            "prepare-usb: drivers are injected by Ventoy into X:\\winforge\\drivers and loaded with drvload before deploy",
+            "Ventoy copies the drivers to X:\\winforge\\drivers, and drvload loads them before the install starts.",
         ));
     }
     return Ok(report);
@@ -970,7 +989,7 @@ mod tests {
         assert!(parse_args(&args(&[])).unwrap_err().contains("drive"));
         assert!(parse_args(&args(&["E:", "--bogus"])).unwrap_err().contains("--bogus"));
         assert!(parse_args(&args(&["E:", "--iso"])).unwrap_err().contains("--iso"));
-        assert!(parse_args(&args(&["E:", "F:"])).unwrap_err().contains("extra"));
+        assert!(parse_args(&args(&["E:", "F:"])).unwrap_err().contains("Unexpected"));
     }
 
     #[test]
@@ -1005,21 +1024,20 @@ mod tests {
             paths.ventoy_json(),
             PathBuf::from(r"E:\ventoy\ventoy.json")
         );
-        let layout = paths.layout();
-        assert_eq!(layout.len(), 6);
-        assert_eq!(layout[0].1, EXE_REL);
-        assert_eq!(layout[5].1, VENTOY_JSON_REL);
         return;
     }
 
     #[test]
     fn launcher_command_scans_drive_letters_and_runs_winforge() {
         let command = winpe_launch_command();
-        assert!(command.starts_with(r"X:\Windows\System32\cmd.exe /c for %D in (C D E F"));
+        assert!(command.starts_with(r#"X:\Windows\System32\cmd.exe /v:on /c "(for %D in (C D E F"#));
         assert!(command.contains(r"%D:\ventoy\winforge\winforge.exe"));
-        assert!(command.contains(r"%D:\ventoy\winforge\launch.cmd"));
+        assert!(command.contains(
+            r"(call %D:\ventoy\winforge\launch.cmd %D: & exit /b !errorlevel!)"
+        ));
         assert!(command.contains(" Z)"));
-        assert!(command.ends_with("%D:"));
+        assert!(command.contains("No USB stick with"));
+        assert!(command.contains("pause & exit /b 1"));
     }
 
     #[test]
@@ -1029,8 +1047,19 @@ mod tests {
         assert!(script.contains("for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z)"));
         assert!(script.contains(r#"if exist "%%D:\ventoy\winforge\winforge.exe""#));
         assert!(script.contains(r#"if exist "X:\winforge\drivers" for /R "X:\winforge\drivers" %%I in (*.inf) do @drvload "%%I""#));
+        assert!(script.contains(r#"set "WF_LOG=%WF_ROOT%\ventoy\winforge\logs\winforge.log""#));
+        assert!(script.contains(r#"if not exist "%WF_ROOT%\ventoy\winforge\logs" mkdir "%WF_ROOT%\ventoy\winforge\logs""#));
+        assert!(script.contains(r#"drvload "%%I" >>"%WF_LOG%" 2>&1"#));
+        assert!(script.contains(r#"INFO  launcher: exit=%WF_EXIT%>>"%WF_LOG%""#));
         assert!(script.contains(r#""%WF_ROOT%\ventoy\winforge\winforge.exe" --winpe"#));
         assert!(script.contains("exit /b 1"));
+        assert!(script.contains("Can't find the USB stick"));
+        assert!(script.contains("Can't find %WF_ROOT%\\ventoy\\winforge\\winforge.exe"));
+        assert!(script.contains("winforge exited with code %WF_EXIT%"));
+        assert!(script.contains("echo [winforge] Log: %WF_LOG%"));
+        assert!(!script.contains("launch.log"));
+        assert!(script.contains("pause\r\n"));
+        assert!(!script.contains(">>\"%WF_LOG%\" 2>&1\r\n\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\""));
     }
 
     #[test]
@@ -1039,9 +1068,12 @@ mod tests {
         assert!(script.contains(r#"set "WF_CFG=%WF_ROOT%\ventoy\winforge\deploy-config.toml""#));
         assert!(script.contains(r#"if exist "%%D:\sources\install.wim" set "WF_IMG=%%D:\sources\install.wim""#));
         assert!(script.contains(r#"if exist "%%D:\sources\install.esd" set "WF_IMG=%%D:\sources\install.esd""#));
-        assert!(script.contains(r#"if exist "%WF_CFG%" if defined WF_IMG ("#));
-        assert!(script.contains(r#"  "%WF_ROOT%\ventoy\winforge\winforge.exe" --from-config "%WF_CFG%" --image "%WF_IMG%""#));
-        assert!(script.contains("  exit /b %errorlevel%"));
+        assert!(script.contains(r#"if not exist "%WF_CFG%" goto :winforge_tui"#));
+        assert!(script.contains(r#"if not defined WF_IMG goto :winforge_tui"#));
+        assert!(script.contains(r#""%WF_ROOT%\ventoy\winforge\winforge.exe" --from-config "%WF_CFG%" --image "%WF_IMG%""#));
+        assert!(script.contains(r#"set "WF_EXIT=%errorlevel%""#));
+        assert!(script.contains("exit /b %WF_EXIT%"));
+        assert!(!script.contains("  exit /b %errorlevel%"));
         let from_config = script.find("--from-config").unwrap();
         let fallback = script.rfind("--winpe").unwrap();
         assert!(from_config < fallback, "from-config branch precedes TUI fallback");
@@ -1053,7 +1085,8 @@ mod tests {
         assert!(xml.contains("<settings pass=\"windowsPE\">"));
         assert!(xml.contains("BypassTPMCheck"));
         assert!(xml.contains("<Path>"));
-        assert!(xml.contains("X:\\Windows\\System32\\cmd.exe /c for %D in (C D E F"));
+        assert!(xml.contains("X:\\Windows\\System32\\cmd.exe /v:on /c &quot;(for %D in (C D E F"));
+        assert!(xml.contains("&amp; pause &amp; exit /b 1&quot;"), "{xml}");
         assert!(xml.contains("<Name>winforge</Name>"));
         assert!(!xml.contains("<ProductKey>"));
         assert!(!xml.contains("<FirstLogonCommands>"));
@@ -1241,7 +1274,7 @@ mod tests {
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "(Get-WinUserLanguageList)[0].InputMethodTips[0]"
+                "(Get-WinUserLanguageList | ForEach-Object { $_.InputMethodTips }) -join ';'"
             ]
         );
     }
@@ -1317,7 +1350,12 @@ mod tests {
             parse_keyboard("0409:00000409\r\n").as_deref(),
             Some("0409:00000409")
         );
+        assert_eq!(
+            parse_keyboard("0409:00000409;0407:00000407\r\n").as_deref(),
+            Some("0409:00000409;0407:00000407")
+        );
         assert_eq!(parse_keyboard("0409"), None);
+        assert_eq!(parse_keyboard("0409:00000409;"), None);
         assert_eq!(parse_keyboard("zzzz:00000409"), None);
         assert_eq!(
             parse_timezone("Pacific Standard Time\r\n").as_deref(),
@@ -1345,7 +1383,12 @@ mod tests {
         assert_eq!(config.layout.mode, LayoutMode::Whole);
         assert_eq!(config.edition.index, None);
         assert_eq!(config.pc_name.as_deref(), Some("KIRILL-PC"));
+        assert_eq!(config.locale.as_deref(), Some("English (United States)"));
+        assert_eq!(config.keyboard.as_deref(), Some("US"));
         let text = render_config(&config).unwrap();
+        assert!(text.contains("locale = \"English (United States)\""));
+        assert!(text.contains("keyboard = \"US\""));
+        assert!(!text.contains("0409"));
         let again = toml::from_str::<DeployConfig>(&text).unwrap();
         assert_eq!(again, config);
         assert_eq!(again.wifi.as_ref().unwrap().ssid, "HomeNet");
@@ -1353,6 +1396,36 @@ mod tests {
         assert!(text.contains("password = \"\""));
         assert!(text.contains("[wifi]"));
         assert!(text.contains("ssid = \"HomeNet\""));
+        let loaded = crate::deploy::config::load_config(&text).unwrap();
+        assert_eq!(loaded.locale.as_deref(), Some("en-US"));
+        assert_eq!(loaded.keyboard.as_deref(), Some("0409:00000409"));
+        let mut canonical = config.clone();
+        canonical.locale = Some(String::from("en-US"));
+        canonical.keyboard = Some(String::from("0409:00000409"));
+        assert_eq!(render_config(&canonical).unwrap(), text);
+        let unknown = build_captured_config(
+            &CapturedSnapshot {
+                keyboard: Some(String::from("0409:0000FFFF")),
+                ..CapturedSnapshot::default()
+            },
+            "kirill",
+        );
+        assert_eq!(unknown.keyboard, None);
+        let multiple = build_captured_config(
+            &CapturedSnapshot {
+                keyboard: Some(String::from("0409:00000409;0407:00000407")),
+                ..CapturedSnapshot::default()
+            },
+            "kirill",
+        );
+        assert_eq!(multiple.keyboard.as_deref(), Some("US;German"));
+        let multiple_text = render_config(&multiple).unwrap();
+        assert!(multiple_text.contains("keyboard = \"US;German\""));
+        let loaded = crate::deploy::config::load_config(&multiple_text).unwrap();
+        assert_eq!(
+            loaded.keyboard.as_deref(),
+            Some("0409:00000409;0407:00000407")
+        );
 
         let empty = build_captured_config(&CapturedSnapshot::default(), "  ");
         assert_eq!(empty.credentials.username, "winforge");

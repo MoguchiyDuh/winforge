@@ -103,7 +103,7 @@ impl Drop for RevertScope {
         unsafe {
             if RevertToSelf() == 0 {
                 let code = GetLastError();
-                sys::log(&format!("revert to self failed: {}", error_text(code)));
+                sys::error("elevation", &format!("revert to self failed: {}", error_text(code)));
             }
         }
     }
@@ -122,7 +122,7 @@ impl Drop for TrustedInstallerGuard {
             if self.impersonating {
                 if RevertToSelf() == 0 {
                     let code = GetLastError();
-                    sys::log(&format!("revert to self failed: {}", error_text(code)));
+                    sys::error("elevation", &format!("revert to self failed: {}", error_text(code)));
                 }
                 self.impersonating = false;
             }

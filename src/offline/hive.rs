@@ -36,7 +36,7 @@ impl OfflineImage {
     pub fn new(root: &str) -> Result<OfflineImage, String> {
         let trimmed = root.trim_end_matches(['\\', '/']);
         if trimmed.is_empty() {
-            return Err(format!("offline image root is empty: '{root}'"));
+            return Err(format!("The Windows image folder path is empty: '{root}'."));
         }
         return Ok(OfflineImage {
             root: format!("{trimmed}\\"),
@@ -49,10 +49,6 @@ impl OfflineImage {
 
     pub fn hive_file(&self, hive: OfflineHive) -> String {
         return format!("{}{}", self.root, hive.relative_file());
-    }
-
-    pub fn windows_dir(&self) -> String {
-        return format!("{}Windows", self.root);
     }
 
     pub fn journal_path(&self) -> String {
@@ -69,10 +65,10 @@ pub struct MappedPath {
 pub fn map_offline_path(path: &str) -> Result<MappedPath, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
-        return Err(String::from("registry path is empty"));
+        return Err(String::from("The registry path is empty."));
     }
     let Some((head, rest)) = trimmed.split_once('\\') else {
-        return Err(format!("registry path is missing a hive prefix: {path}"));
+        return Err(format!("The registry path needs a hive prefix such as HKLM\\SOFTWARE: {path}."));
     };
     let rest = rest.trim_start_matches('\\');
     return match head.to_ascii_uppercase().as_str() {
@@ -93,9 +89,9 @@ pub fn map_offline_path(path: &str) -> Result<MappedPath, String> {
             })
         }
         "HKU" => Err(format!(
-            "HKU registry paths are not available offline: {path}"
+            "HKU registry paths can't be changed in an offline Windows image: {path}."
         )),
-        other => Err(format!("unknown registry hive prefix: {other}")),
+        other => Err(format!("Unknown registry hive prefix: {other}.")),
     };
 }
 
@@ -111,7 +107,7 @@ fn map_hklm(rest: &str, original: &str) -> Result<MappedPath, String> {
                 key: HIVE_KEY_SOFTWARE.to_owned(),
             }),
             _ => Err(format!(
-                "unsupported offline registry path (expected HKLM\\SYSTEM or HKLM\\SOFTWARE): {original}"
+                "This registry path can't be changed in an offline image (expected HKLM\\SYSTEM or HKLM\\SOFTWARE): {original}."
             )),
         };
     };
@@ -125,7 +121,7 @@ fn map_hklm(rest: &str, original: &str) -> Result<MappedPath, String> {
             key: join_key(HIVE_KEY_SOFTWARE, tail),
         }),
         _ => Err(format!(
-            "unsupported offline registry path (expected HKLM\\SYSTEM or HKLM\\SOFTWARE): {original}"
+            "This registry path can't be changed in an offline image (expected HKLM\\SYSTEM or HKLM\\SOFTWARE): {original}."
         )),
     };
 }
@@ -164,7 +160,6 @@ mod tests {
     fn offline_image_normalizes_root_and_paths() {
         let image = OfflineImage::new(r"W:\").unwrap();
         assert_eq!(image.root(), r"W:\");
-        assert_eq!(image.windows_dir(), r"W:\Windows");
         assert_eq!(
             image.hive_file(OfflineHive::System),
             r"W:\Windows\System32\config\SYSTEM"

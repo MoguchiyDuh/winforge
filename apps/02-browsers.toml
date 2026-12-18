@@ -4,11 +4,13 @@ meta = { id = "browsers", title = "Browsers" }
 name = "Firefox"
 desc = "Mozilla Firefox browser with tracking protection"
 id = "Mozilla.Firefox"
+fallback = { source = "msstore", id = "9NZVDKPMR9RD" }
 
 [[app]]
 name = "Helium"
 desc = "Minimal Chromium browser with privacy defaults"
 id = "ImputNet.Helium"
+fallback = { source = "github", repo = "imputnet/helium-windows", asset = "helium_*_x64-windows.zip", portable = true }
 
 [[app]]
 name = "Tor Browser"

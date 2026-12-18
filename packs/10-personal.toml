@@ -738,10 +738,10 @@ apply = 0
 reset = 2
 
 [[tweak]]
-id = "taskbar-never-combine"
-name = "Taskbar buttons never combined"
+id = "taskbar-icons-only"
+name = "Taskbar buttons show icons only"
 group = "Taskbar & Start layout"
-desc = "Every window gets its own taskbar button with its title next to the icon instead of being grouped behind one button per app. Works on Windows 10 and on Windows 11 22H2 with the 2023 update or later."
+desc = "Combines every window of an app into one taskbar button and hides the button labels, so the taskbar shows icons only. Applies to both the primary and secondary taskbars on Windows 10 and 11."
 needs = "explorer"
 preset = "manual"
 stage = "offline"
@@ -751,7 +751,7 @@ type = "registry"
 path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
 name = "TaskbarGlomLevel"
 regtype = "dword"
-apply = 2
+apply = 0
 reset = { delete = true }
 
 [[tweak.action]]
@@ -759,7 +759,7 @@ type = "registry"
 path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
 name = "MMTaskbarGlomLevel"
 regtype = "dword"
-apply = 2
+apply = 0
 reset = { delete = true }
 
 [[tweak]]
@@ -780,13 +780,30 @@ apply = 1
 reset = { delete = true }
 
 [[tweak]]
-id = "start-allapps-view"
-name = "All apps as a grid"
+id = "tray-never-collapse"
+name = "System tray: always expanded"
 group = "Taskbar & Start layout"
-desc = "The All apps list in the Start menu opens as a grid of icons instead of grouped categories. Only the newest Windows 11 Start menu has this layout."
+desc = "The notification area stays unwrapped, so every tray icon shows next to the clock instead of hiding behind the overflow chevron. Apps installed later stay hidden until the tweak is applied again."
+needs = "explorer"
+preset = "manual"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "NoAutoTrayNotify"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "start-list-view"
+name = "Start: All apps in list view"
+group = "Taskbar & Start layout"
+desc = "The All apps list in the Start menu opens as a flat alphabetical list instead of grouped categories. Only the newest Windows 11 Start menu has this layout."
 needs = "explorer"
 build = "26100.7019"
-preset = "manual"
+preset = "std"
 stage = "offline"
 
 [[tweak.action]]
@@ -794,7 +811,25 @@ type = "registry"
 path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Start'
 name = "AllAppsViewMode"
 regtype = "dword"
-apply = 1
+apply = 2
+reset = { delete = true }
+
+[[tweak]]
+id = "start-pinned-hidden"
+name = "Start: Pinned section hidden"
+group = "Taskbar & Start layout"
+desc = "Removes the Pinned section at the top of the Start menu, so it opens straight to the app list. Needs Windows 11 build 26100.9278 or newer."
+needs = "explorer"
+build = "26100.9278"
+preset = "std"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Start'
+name = "ShowPinnedSection"
+regtype = "dword"
+apply = 0
 reset = { delete = true }
 
 [[tweak]]

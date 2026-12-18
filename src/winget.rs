@@ -3,9 +3,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -27,7 +25,6 @@ use crate::sys;
 const SCAN_TIMEOUT: Duration = Duration::from_secs(300);
 const OP_TIMEOUT: Duration = Duration::from_secs(1800);
 const POST_TIMEOUT: Duration = Duration::from_secs(600);
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const UNINSTALL_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 const MACHINE_ENV_KEY: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
 const USER_ENV_KEY: &str = "Environment";
@@ -105,6 +102,7 @@ pub struct UpdateInfo {
 pub struct GithubScan {
     pub installed: Option<String>,
     pub latest: Option<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -122,9 +120,9 @@ impl ScanReport {
     }
 
     pub fn update_for(&self, app: &App) -> Option<&UpdateInfo> {
-        let key = find_key(&self.updates, &app.id)?;
+        let key = find_key(&self.updates, app.package_id())?;
         let list = self.updates.get(key.as_str())?;
-        let wanted = source_name(app.source);
+        let wanted = app.source.unwrap_or(AppSource::Winget).label();
         if let Some(info) = list
             .iter()
             .find(|info| info.source.eq_ignore_ascii_case(wanted))
@@ -134,7 +132,7 @@ impl ScanReport {
         return list.first();
     }
 
-    pub fn state(&self, app: &App) -> AppState {
+    fn variant_status(&self, app: &App) -> (bool, AppState) {
         if app.source == Some(AppSource::Github) {
             let entry = self.github.get(&app.id);
             let installed = entry.and_then(|scan| scan.installed.as_deref());
@@ -142,21 +140,77 @@ impl ScanReport {
             if let (Some(installed), Some(latest)) = (installed, latest)
                 && version_cmp(latest, installed) == Ordering::Greater
             {
-                return AppState::Update(String::from(latest));
+                return (true, AppState::Update(String::from(latest)));
             }
             if installed.is_some() {
-                return AppState::Installed;
+                return (true, AppState::Installed);
             }
-            return AppState::Missing;
+            return (false, AppState::Missing);
         }
         if let Some(update) = self.update_for(app) {
-            return AppState::Update(update.version.clone());
+            return (true, AppState::Update(update.version.clone()));
         }
-        if self.installed_version(&app.id).is_some() {
-            return AppState::Installed;
+        if self.installed_version(app.package_id()).is_some() {
+            return (true, AppState::Installed);
+        }
+        return (false, AppState::Missing);
+    }
+
+    pub fn active_source(&self, app: &App) -> Option<ActiveSource> {
+        let (installed, _) = self.variant_status(app);
+        if installed {
+            return Some(ActiveSource::Primary);
+        }
+        let fallback = app.fallback_variant()?;
+        let (installed, _) = self.variant_status(&fallback);
+        if installed {
+            return Some(ActiveSource::Fallback);
+        }
+        return None;
+    }
+
+    pub fn state(&self, app: &App) -> AppState {
+        let (installed, state) = self.variant_status(app);
+        if installed {
+            return state;
+        }
+        if let Some(fallback) = app.fallback_variant() {
+            let (installed, state) = self.variant_status(&fallback);
+            if installed {
+                return state;
+            }
         }
         return AppState::Missing;
     }
+
+    pub fn installed_version_for(&self, app: &App) -> Option<&str> {
+        let variant = match self.active_source(app)? {
+            ActiveSource::Primary => app.clone(),
+            ActiveSource::Fallback => app.fallback_variant()?,
+        };
+        if variant.source == Some(AppSource::Github) {
+            return self
+                .github
+                .get(&variant.id)
+                .and_then(|scan| scan.installed.as_deref());
+        }
+        return self.installed_version(variant.package_id());
+    }
+
+    pub fn variant_for_installed(&self, app: &App) -> App {
+        return match self.active_source(app) {
+            Some(ActiveSource::Fallback) => {
+                app.fallback_variant().unwrap_or_else(|| app.clone())
+            }
+            _ => app.clone(),
+        };
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveSource {
+    Primary,
+    Fallback,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -270,7 +324,7 @@ fn run_winget_script(force: bool) -> Result<String, String> {
     let out = sys::run_script_args(script, extra, sys::TIMEOUT_WINGET_SCRIPT)?;
     let text = sys::output_text(&out);
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        sys::log(&format!("winget.ps1: {}", line.trim()));
+        sys::debug("winget", &format!("winget.ps1: {}", line.trim()));
     }
     if !out.status.success() {
         let lines: Vec<&str> = text
@@ -314,11 +368,17 @@ pub fn scan(apps: &[App]) -> Result<ScanReport, String> {
         }
         None => report.errors.push(String::from("winget not found")),
     }
-    for app in apps
-        .iter()
-        .filter(|app| app.source == Some(AppSource::Github))
-    {
-        let (state, errors) = scan_github(app);
+    for app in apps {
+        let github = if app.source == Some(AppSource::Github) {
+            Some(app.clone())
+        } else {
+            app.fallback_variant()
+                .filter(|variant| variant.source == Some(AppSource::Github))
+        };
+        let Some(github) = github else {
+            continue;
+        };
+        let (state, errors) = scan_github(&github);
         for error in errors {
             report.errors.push(format!("{}: {error}", app.id));
         }
@@ -328,6 +388,13 @@ pub fn scan(apps: &[App]) -> Result<ScanReport, String> {
 }
 
 fn scan_github(app: &App) -> (GithubScan, Vec<String>) {
+    return scan_github_with(app, github_latest);
+}
+
+fn scan_github_with(
+    app: &App,
+    fetch: impl FnOnce(&str) -> Result<Release, String>,
+) -> (GithubScan, Vec<String>) {
     let mut state = GithubScan::default();
     let mut errors: Vec<String> = Vec::new();
     if app.portable {
@@ -338,12 +405,14 @@ fn scan_github(app: &App) -> (GithubScan, Vec<String>) {
     } else {
         state.installed = uninstall_entry(app).map(|entry| entry.version);
     }
-    match app.repo.as_deref() {
-        Some(repo) => match github_latest(repo) {
-            Ok(release) => state.latest = Some(release.tag_name),
-            Err(err) => errors.push(err),
-        },
-        None => errors.push(String::from("github app has no repo")),
+    if state.installed.is_some() {
+        match app.repo.as_deref() {
+            Some(repo) => match fetch(repo) {
+                Ok(release) => state.latest = Some(release.tag_name),
+                Err(err) => state.error = Some(err),
+            },
+            None => state.error = Some(String::from("github app has no repo")),
+        }
     }
     return (state, errors);
 }
@@ -575,14 +644,6 @@ fn trim_truncated(cell: &str) -> String {
     return trimmed.to_string();
 }
 
-fn source_name(source: Option<AppSource>) -> &'static str {
-    return match source {
-        Some(AppSource::Msstore) => "msstore",
-        Some(AppSource::Github) => "github",
-        _ => "winget",
-    };
-}
-
 fn find_key<'a, V>(map: &'a BTreeMap<String, V>, id: &str) -> Option<&'a String> {
     if let Some(key) = map.keys().find(|key| key.eq_ignore_ascii_case(id)) {
         return Some(key);
@@ -664,33 +725,75 @@ fn post_result(task: AppTask, result: OpResult, post: Result<(), String>) -> OpR
     return OpResult::Partial(format!("{base}{reboot}, {err}"));
 }
 
+const ERROR_ADMIN_CONTEXT: u32 = 0x8A15_007D;
+const ERROR_HASH_MISMATCH: u32 = 0x8A15_0011;
+
 fn execute_winget(app: &App, task: AppTask) -> OpResult {
     let Some(exe) = winget_exe() else {
         return OpResult::Failed(String::from("winget not found"));
     };
-    let args = task_args(app, task);
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = match sys::run(&exe, &refs, sys::TIMEOUT_WINGET_INSTALL) {
-        Ok(out) => out,
+    let (code, text) = match run_winget(&exe, &task_args(app, task)) {
+        Ok(result) => result,
         Err(err) => return OpResult::Failed(err),
     };
-    let code = out.status.code().unwrap_or(-1);
-    let text = sys::output_text(&out);
-    if !out.status.success()
+    let mut code = code;
+    let mut text = text;
+    if retry_machine_scope(app, task, code) {
+        sys::info("winget", &format!(
+            "winget install {}: user-scope portable blocked while elevated, retrying with machine scope",
+            app.id
+        ));
+        let args = task_args_scoped(app, task, true);
+        match run_winget(&exe, &args) {
+            Ok(result) => {
+                code = result.0;
+                text = result.1;
+            }
+            Err(err) => return OpResult::Failed(err),
+        }
+    }
+    if code != 0
         && let Some(line) = text.lines().rev().find(|line| !line.trim().is_empty())
     {
-        sys::log(&format!("winget {} {}: {}", task.verb(), app.id, line.trim()));
+        sys::error("winget", &format!(
+            "winget {} {} [{}] failed: {}",
+            task.verb(),
+            app.id,
+            app.package_id(),
+            line.trim()
+        ));
     }
-    sys::log(&format!("winget {} {} exit {code}", task.verb(), app.id));
+    sys::info("winget", &format!(
+        "winget {} {} [{}] exit {code}",
+        task.verb(),
+        app.id,
+        app.package_id()
+    ));
     return classify(task, code);
 }
 
+fn retry_machine_scope(app: &App, task: AppTask, code: i32) -> bool {
+    return task == AppTask::Install
+        && app.source != Some(AppSource::Msstore)
+        && code as u32 == ERROR_ADMIN_CONTEXT;
+}
+
+fn run_winget(exe: &Path, args: &[String]) -> Result<(i32, String), String> {
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = sys::run(exe, &refs, sys::TIMEOUT_WINGET_INSTALL)?;
+    return Ok((out.status.code().unwrap_or(-1), sys::output_text(&out)));
+}
+
 fn task_args(app: &App, task: AppTask) -> Vec<String> {
+    return task_args_scoped(app, task, false);
+}
+
+fn task_args_scoped(app: &App, task: AppTask, machine_scope: bool) -> Vec<String> {
     let mut args: Vec<String> = vec![
         String::from(task.verb()),
         String::from("--exact"),
         String::from("--id"),
-        app.id.clone(),
+        String::from(app.package_id()),
         String::from("--silent"),
         String::from("--accept-source-agreements"),
         String::from("--disable-interactivity"),
@@ -700,11 +803,11 @@ fn task_args(app: &App, task: AppTask) -> Vec<String> {
     }
     if let Some(source) = app.source {
         args.push(String::from("--source"));
-        args.push(String::from(match source {
-            AppSource::Winget => "winget",
-            AppSource::Msstore => "msstore",
-            AppSource::Github => "github",
-        }));
+        args.push(String::from(source.label()));
+    }
+    if machine_scope {
+        args.push(String::from("--scope"));
+        args.push(String::from("machine"));
     }
     if task != AppTask::Uninstall
         && let Some(override_args) = app.override_.as_deref()
@@ -735,6 +838,10 @@ fn classify(task: AppTask, code: i32) -> OpResult {
         0x8A150014 => OpResult::Failed(String::from("no package found")),
         0x8A150015 => OpResult::Failed(String::from("no sources defined")),
         0x8A150019 => OpResult::Failed(String::from("needs admin")),
+        ERROR_ADMIN_CONTEXT => OpResult::Failed(String::from(
+            "admin context cannot change a user-scope package",
+        )),
+        ERROR_HASH_MISMATCH => OpResult::Failed(String::from("installer hash mismatch")),
         0x8A15001B => OpResult::Failed(String::from("Store client blocked by policy")),
         0x8A15001C => OpResult::Failed(String::from("Store app blocked by policy")),
         0x8A15001E => OpResult::Failed(String::from("Store install failed")),
@@ -916,11 +1023,7 @@ fn github_install(app: &App) -> OpResult {
         Ok(release) => release,
         Err(err) => return OpResult::Failed(err),
     };
-    let Some(asset) = release
-        .assets
-        .iter()
-        .find(|asset| glob_match(pattern, &asset.name))
-    else {
+    let Some(asset) = select_asset(&release.assets, pattern, app.asset_exclude.as_deref()) else {
         return OpResult::Failed(format!(
             "no asset matches {pattern} in {}",
             release.tag_name
@@ -936,7 +1039,7 @@ fn github_install(app: &App) -> OpResult {
     if let Err(err) = download(&asset.url, &path) {
         return OpResult::Failed(err);
     }
-    sys::log(&format!(
+    sys::info("winget", &format!(
         "github {}: {} {}",
         app.id, release.tag_name, asset.name
     ));
@@ -1014,12 +1117,12 @@ fn run_installer(file: &Path, args: Option<&str>) -> OpResult {
                 String::from("/norestart"),
             ];
             if let Some(extra) = args {
-                argv.extend(split_args(extra));
+                argv.extend(sys::split_args(extra));
             }
             run_process(&sys::system32("msiexec.exe"), &argv, true)
         }
         "exe" => match args {
-            Some(extra) => run_process(file, &split_args(extra), false),
+            Some(extra) => run_process(file, &sys::split_args(extra), false),
             None => OpResult::Failed(String::from(".exe asset needs args")),
         },
         other => OpResult::Failed(format!("unsupported installer type '.{other}'")),
@@ -1039,9 +1142,9 @@ fn run_process(program: &Path, args: &[String], msi: bool) -> OpResult {
             .rev()
             .find(|line| !line.trim().is_empty())
     {
-        sys::log(&format!("{}: {}", program.display(), line.trim()));
+        sys::warn("installer", &format!("{}: {}", program.display(), line.trim()));
     }
-    sys::log(&format!("{} exit {code}", program.display()));
+    sys::info("installer", &format!("{} exit {code}", program.display()));
     return classify_installer(code, msi);
 }
 
@@ -1076,45 +1179,16 @@ fn split_command(command: &str) -> (PathBuf, Vec<String>) {
                 let end = index + marker.len();
                 let program = trimmed.get(..end).unwrap_or(trimmed);
                 let rest = trimmed.get(end..).unwrap_or("").trim();
-                return (PathBuf::from(program), split_args(rest));
+                return (PathBuf::from(program), sys::split_args(rest));
             }
         }
     }
-    let mut tokens = split_args(trimmed);
+    let mut tokens = sys::split_args(trimmed);
     if tokens.is_empty() {
         return (PathBuf::new(), Vec::new());
     }
     let program = PathBuf::from(tokens.remove(0));
     return (program, tokens);
-}
-
-fn split_args(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut started = false;
-    for ch in text.chars() {
-        match ch {
-            '"' => {
-                quoted = !quoted;
-                started = true;
-            }
-            ch if ch.is_whitespace() && !quoted => {
-                if started || !current.is_empty() {
-                    out.push(std::mem::take(&mut current));
-                    started = false;
-                }
-            }
-            ch => {
-                current.push(ch);
-                started = true;
-            }
-        }
-    }
-    if started || !current.is_empty() {
-        out.push(current);
-    }
-    return out;
 }
 
 fn msi_uninstall_args(command: &str) -> Option<Vec<String>> {
@@ -1134,33 +1208,6 @@ fn braced_guid(text: &str) -> Option<String> {
     let start = text.find('{')?;
     let offset = text.get(start..)?.find('}')?;
     return Some(text.get(start..=start + offset)?.to_string());
-}
-
-fn glob_match(pattern: &str, name: &str) -> bool {
-    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
-    let name: Vec<char> = name.to_lowercase().chars().collect();
-    let mut p = 0usize;
-    let mut n = 0usize;
-    let mut star: Option<(usize, usize)> = None;
-    while n < name.len() {
-        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == name[n]) {
-            p += 1;
-            n += 1;
-        } else if p < pattern.len() && pattern[p] == '*' {
-            star = Some((p, n));
-            p += 1;
-        } else if let Some((star_p, star_n)) = star {
-            p = star_p + 1;
-            n = star_n + 1;
-            star = Some((star_p, star_n + 1));
-        } else {
-            return false;
-        }
-    }
-    while p < pattern.len() && pattern[p] == '*' {
-        p += 1;
-    }
-    return p == pattern.len();
 }
 
 fn version_cmp(left: &str, right: &str) -> Ordering {
@@ -1212,6 +1259,7 @@ fn safe_name(text: &str) -> String {
 struct PortablePlan {
     dir: PathBuf,
     bin_dir: Option<PathBuf>,
+    bin_pattern: Option<String>,
     marker: PathBuf,
 }
 
@@ -1224,22 +1272,91 @@ fn portable_plan(app: &App, local: &Path) -> Result<PortablePlan, String> {
         .join("winforge")
         .join(safe_name(&app.id));
     let mut bin_dir: Option<PathBuf> = None;
+    let mut bin_pattern: Option<String> = None;
     if let Some(bin) = app.bin.as_deref() {
-        let mut path = dir.clone();
-        for part in bin.split(['/', '\\']).filter(|part| !part.is_empty() && *part != ".") {
-            if part == ".." {
-                return Err(format!("bin must stay inside the app dir: {bin}"));
+        if bin.contains(['*', '?']) {
+            bin_pattern = Some(bin.to_string());
+        } else {
+            let mut path = dir.clone();
+            for part in bin.split(['/', '\\']).filter(|part| !part.is_empty() && *part != ".") {
+                if part == ".." {
+                    return Err(format!("bin must stay inside the app dir: {bin}"));
+                }
+                path.push(part);
             }
-            path.push(part);
+            bin_dir = Some(path);
         }
-        bin_dir = Some(path);
     }
     let marker = dir.join(VERSION_MARKER);
     return Ok(PortablePlan {
         dir,
         bin_dir,
+        bin_pattern,
         marker,
     });
+}
+
+fn resolve_glob_dir(root: &Path, pattern: &str) -> Option<PathBuf> {
+    let segments: Vec<&str> = pattern
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    if segments.is_empty() {
+        return None;
+    }
+    let mut current: Vec<PathBuf> = vec![root.to_path_buf()];
+    for segment in segments {
+        let wildcard = segment.contains(['*', '?']);
+        let mut next: Vec<PathBuf> = Vec::new();
+        for base in &current {
+            if wildcard {
+                let Ok(entries) = fs::read_dir(base) else {
+                    continue;
+                };
+                let mut names: Vec<_> = entries
+                    .flatten()
+                    .filter(|entry| {
+                        entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    })
+                    .map(|entry| entry.file_name())
+                    .collect();
+                names.sort();
+                for name in names {
+                    if sys::glob_match(segment, &name.to_string_lossy()) {
+                        next.push(base.join(name));
+                    }
+                }
+            } else {
+                let path = base.join(segment);
+                if path.is_dir() {
+                    next.push(path);
+                }
+            }
+        }
+        current = next;
+        if current.is_empty() {
+            return None;
+        }
+    }
+    return current.into_iter().next();
+}
+
+fn resolve_bin_dir(plan: &mut PortablePlan) -> Result<Option<PathBuf>, String> {
+    if let Some(pattern) = plan.bin_pattern.clone() {
+        let Some(path) = resolve_glob_dir(&plan.dir, &pattern) else {
+            return Err(format!("archive has no directory matching {pattern}"));
+        };
+        plan.bin_dir = Some(path);
+    }
+    if let Some(bin_dir) = plan.bin_dir.as_deref()
+        && !bin_dir.is_dir()
+    {
+        return Err(format!(
+            "archive has no {} directory",
+            bin_dir.display()
+        ));
+    }
+    return Ok(plan.bin_dir.clone());
 }
 
 fn local_app_data() -> PathBuf {
@@ -1272,13 +1389,13 @@ fn select_asset<'a>(
     exclude: Option<&str>,
 ) -> Option<&'a ReleaseAsset> {
     return assets.iter().find(|asset| {
-        glob_match(pattern, &asset.name)
-            && !exclude.is_some_and(|exclude| glob_match(exclude, &asset.name))
+        sys::glob_match(pattern, &asset.name)
+            && !exclude.is_some_and(|exclude| sys::glob_match(exclude, &asset.name))
     });
 }
 
 fn portable_install(app: &App) -> OpResult {
-    let plan = match portable_plan(app, &local_app_data()) {
+    let mut plan = match portable_plan(app, &local_app_data()) {
         Ok(plan) => plan,
         Err(err) => return OpResult::Failed(err),
     };
@@ -1308,7 +1425,7 @@ fn portable_install(app: &App) -> OpResult {
     if let Err(err) = download(&asset.url, &temp) {
         return OpResult::Failed(err);
     }
-    sys::log(&format!(
+    sys::info("winget", &format!(
         "github {}: {} {} (portable)",
         app.id, release.tag_name, asset.name
     ));
@@ -1322,10 +1439,22 @@ fn portable_install(app: &App) -> OpResult {
     if result != OpResult::Ok {
         return result;
     }
+    let bin_dir = match resolve_bin_dir(&mut plan) {
+        Ok(bin_dir) => bin_dir,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&plan.dir);
+            return OpResult::Failed(err);
+        }
+    };
     if let Err(err) = write_marker(&plan.marker, &release.tag_name) {
         return OpResult::Failed(err);
     }
-    if let Some(bin_dir) = plan.bin_dir.as_deref()
+    if bin_dir.is_some()
+        && let Err(err) = remove_user_paths_under(&plan.dir)
+    {
+        return OpResult::Partial(format!("installed, PATH cleanup failed: {err}"));
+    }
+    if let Some(bin_dir) = bin_dir.as_deref()
         && let Err(err) = ensure_user_path(&bin_dir.to_string_lossy())
     {
         return OpResult::Partial(format!("installed, PATH update failed: {err}"));
@@ -1334,6 +1463,14 @@ fn portable_install(app: &App) -> OpResult {
 }
 
 fn extract_zip(archive: &Path, plan: &PortablePlan) -> OpResult {
+    if plan.dir.exists()
+        && let Err(err) = fs::remove_dir_all(&plan.dir)
+    {
+        return OpResult::Failed(format!(
+            "cannot replace {}: {err}",
+            plan.dir.display()
+        ));
+    }
     if let Err(err) = fs::create_dir_all(&plan.dir) {
         return OpResult::Failed(format!(
             "cannot create {}: {err}",
@@ -1346,20 +1483,7 @@ fn extract_zip(archive: &Path, plan: &PortablePlan) -> OpResult {
         String::from("-C"),
         plan.dir.to_string_lossy().to_string(),
     ];
-    let result = run_process(&sys::system32("tar.exe"), &args, false);
-    if result != OpResult::Ok {
-        return result;
-    }
-    if let Some(bin_dir) = plan.bin_dir.as_deref()
-        && !bin_dir.is_dir()
-    {
-        let _ = fs::remove_dir_all(&plan.dir);
-        return OpResult::Failed(format!(
-            "archive has no {} directory",
-            bin_dir.display()
-        ));
-    }
-    return OpResult::Ok;
+    return run_process(&sys::system32("tar.exe"), &args, false);
 }
 
 fn copy_exe(source: &Path, plan: &PortablePlan, app: &App, asset_name: &str) -> OpResult {
@@ -1384,18 +1508,30 @@ fn portable_uninstall(app: &App) -> OpResult {
     if read_marker(&plan.marker).is_none() && !plan.dir.exists() {
         return OpResult::Failed(String::from("not installed"));
     }
-    if let Some(bin_dir) = plan.bin_dir.as_deref()
-        && let Err(err) = remove_user_path(&bin_dir.to_string_lossy())
-    {
-        return OpResult::Partial(format!("removed, PATH cleanup failed: {err}"));
-    }
-    return match fs::remove_dir_all(&plan.dir) {
+    let path_cleanup = remove_user_paths_under(&plan.dir).and_then(|_| {
+        let bin_dir = match plan.bin_pattern.as_deref() {
+            Some(pattern) if plan.dir.is_dir() => resolve_glob_dir(&plan.dir, pattern),
+            _ => plan.bin_dir.clone(),
+        };
+        match bin_dir {
+            Some(bin_dir) => remove_user_path(&bin_dir.to_string_lossy()),
+            None => Ok(()),
+        }
+    });
+    let removed = match fs::remove_dir_all(&plan.dir) {
         Ok(()) => OpResult::Ok,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             OpResult::Failed(String::from("not installed"))
         }
         Err(err) => OpResult::Failed(format!("cannot remove {}: {err}", plan.dir.display())),
     };
+    if removed != OpResult::Ok {
+        return removed;
+    }
+    if let Err(err) = path_cleanup {
+        return OpResult::Partial(format!("removed, PATH cleanup failed: {err}"));
+    }
+    return OpResult::Ok;
 }
 
 fn run_post(app: &App) -> Result<(), String> {
@@ -1411,7 +1547,7 @@ where
     F: FnMut(&str, &[String]) -> Result<(), String>,
 {
     for (index, command) in commands.iter().enumerate() {
-        let tokens = split_args(command);
+        let tokens = sys::split_args(command);
         let Some(program) = tokens.first() else {
             return Err(format!("post step {} failed: empty command", index + 1));
         };
@@ -1425,10 +1561,25 @@ where
 fn run_post_step(program: &str, args: &[String], path: &str) -> Result<(), String> {
     let (program, shell) =
         resolve_program(program, path).ok_or_else(|| format!("{program} not found"))?;
-    let out = run_command(&program, args, shell, path)?;
+    let out = if shell {
+        let mut line = format!("\"{}\"", program.display());
+        for arg in args {
+            line.push(' ');
+            line.push_str(arg);
+        }
+        sys::run_env(
+            &sys::system32("cmd.exe"),
+            &["/d", "/s", "/c", &line],
+            Some(("PATH", path)),
+            POST_TIMEOUT,
+        )?
+    } else {
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        sys::run_env(&program, &refs, Some(("PATH", path)), POST_TIMEOUT)?
+    };
     let text = sys::output_text(&out);
     for line in text.lines().filter(|line| !line.trim().is_empty()).take(3) {
-        sys::log(&format!("post: {}", line.trim()));
+        sys::debug("post", &format!("post: {}", line.trim()));
     }
     if !out.status.success() {
         return Err(format!("exit {}", out.status.code().unwrap_or(-1)));
@@ -1474,82 +1625,6 @@ fn is_script(path: &Path) -> bool {
     });
 }
 
-fn run_command(
-    program: &Path,
-    args: &[String],
-    shell: bool,
-    path: &str,
-) -> Result<Output, String> {
-    let mut command = if shell {
-        let mut line = format!("\"{}\"", program.display());
-        for arg in args {
-            line.push(' ');
-            line.push_str(arg);
-        }
-        let mut command = Command::new(sys::system32("cmd.exe"));
-        command.args(["/d", "/s", "/c", &line]);
-        command
-    } else {
-        let mut command = Command::new(program);
-        command.args(args);
-        command
-    };
-    command
-        .env("PATH", path)
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = command
-        .spawn()
-        .map_err(|err| format!("cannot run {}: {err}", program.display()))?;
-    return wait_with_timeout(child, program, POST_TIMEOUT);
-}
-
-fn wait_with_timeout(
-    mut child: std::process::Child,
-    program: &Path,
-    timeout: Duration,
-) -> Result<Output, String> {
-    let stdout = child
-        .stdout
-        .take()
-        .map(|pipe| std::thread::spawn(move || read_pipe(pipe)));
-    let stderr = child
-        .stderr
-        .take()
-        .map(|pipe| std::thread::spawn(move || read_pipe(pipe)));
-    let start = SystemTime::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(err) => {
-                return Err(format!("cannot wait for {}: {err}", program.display()));
-            }
-        }
-        if start.elapsed().unwrap_or_default() > timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("{} timed out", program.display()));
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    let stdout = stdout.and_then(|handle| handle.join().ok()).unwrap_or_default();
-    let stderr = stderr.and_then(|handle| handle.join().ok()).unwrap_or_default();
-    return Ok(Output {
-        status,
-        stdout,
-        stderr,
-    });
-}
-
-fn read_pipe(mut pipe: impl std::io::Read) -> Vec<u8> {
-    let mut buffer = Vec::new();
-    let _ = pipe.read_to_end(&mut buffer);
-    return buffer;
-}
-
 fn registry_path(hive: winreg::HKEY, subkey: &str) -> Option<String> {
     let key = RegKey::predef(hive)
         .open_subkey_with_flags(subkey, KEY_READ)
@@ -1590,7 +1665,7 @@ fn join_env_paths(parts: &[String], lookup: &dyn Fn(&str) -> Option<String>) -> 
     return merged.join(";");
 }
 
-fn expand_percent(text: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
+pub fn expand_percent(text: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(start) = rest.find('%') {
@@ -1722,6 +1797,36 @@ fn remove_user_path(entry: &str) -> Result<(), String> {
     return Ok(());
 }
 
+fn remove_user_paths_under(prefix: &Path) -> Result<(), String> {
+    let key = open_user_env(true)?;
+    let current = key.get_value::<String, _>("Path").unwrap_or_default();
+    let lookup = |name: &str| env::var(name).ok();
+    let base = path_key(&prefix.to_string_lossy(), &lookup).replace('/', "\\");
+    if base.is_empty() {
+        return Ok(());
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    let mut changed = false;
+    for segment in current.split(';') {
+        let trimmed = segment.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = path_key(trimmed, &lookup).replace('/', "\\");
+        if key == base || key.starts_with(&format!("{base}\\")) {
+            changed = true;
+            continue;
+        }
+        kept.push(trimmed);
+    }
+    if !changed {
+        return Ok(());
+    }
+    write_user_path(&key, &kept.join(";"))?;
+    broadcast_environment();
+    return Ok(());
+}
+
 fn broadcast_environment() {
     let message: Vec<u16> = "Environment\0".encode_utf16().collect();
     let mut result: usize = 0;
@@ -1809,6 +1914,9 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             portable: false,
             bin: None,
             bin_name: None,
+            fallback: None,
+            package_override: None,
+            via_fallback: false,
         };
     }
 
@@ -2047,6 +2155,60 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
     }
 
     #[test]
+    fn portable_retry_requests_machine_scope() {
+        let target = app("BurntSushi.ripgrep.MSVC", None, None);
+        let args = task_args_scoped(&target, AppTask::Install, true);
+        let scope = args.iter().position(|arg| arg == "--scope");
+        assert_eq!(scope, Some(args.len() - 2));
+        assert_eq!(args.last().map(String::as_str), Some("machine"));
+        let with_override = app("Vendor.App", None, Some("--quiet --wait"));
+        let args = task_args_scoped(&with_override, AppTask::Install, true);
+        let scope = args.iter().position(|arg| arg == "--scope").unwrap();
+        let override_pos = args.iter().position(|arg| arg == "--override").unwrap();
+        assert!(scope + 1 < override_pos);
+    }
+
+    #[test]
+    fn admin_context_retry_is_install_only_and_not_store() {
+        let winget_app = app("BurntSushi.ripgrep.MSVC", None, None);
+        assert!(retry_machine_scope(
+            &winget_app,
+            AppTask::Install,
+            ERROR_ADMIN_CONTEXT as i32
+        ));
+        assert!(!retry_machine_scope(
+            &winget_app,
+            AppTask::Update,
+            ERROR_ADMIN_CONTEXT as i32
+        ));
+        assert!(!retry_machine_scope(
+            &winget_app,
+            AppTask::Install,
+            0x8A15_0011u32 as i32
+        ));
+        let store_app = app("9NBLGGH516XP", Some(AppSource::Msstore), None);
+        assert!(!retry_machine_scope(
+            &store_app,
+            AppTask::Install,
+            ERROR_ADMIN_CONTEXT as i32
+        ));
+    }
+
+    #[test]
+    fn elevated_scope_errors_map_to_results() {
+        assert_eq!(
+            classify(AppTask::Install, ERROR_ADMIN_CONTEXT as i32),
+            OpResult::Failed(String::from(
+                "admin context cannot change a user-scope package"
+            ))
+        );
+        assert_eq!(
+            classify(AppTask::Install, ERROR_HASH_MISMATCH as i32),
+            OpResult::Failed(String::from("installer hash mismatch"))
+        );
+    }
+
+    #[test]
     fn install_command_carries_msstore_source() {
         let args = task_args(
             &app("9NBLGGH516XP", Some(AppSource::Msstore), None),
@@ -2239,6 +2401,9 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             portable: false,
             bin: None,
             bin_name: None,
+            fallback: None,
+            package_override: None,
+            via_fallback: false,
         };
     }
 
@@ -2301,6 +2466,70 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
     }
 
     #[test]
+    fn scan_github_skips_network_for_missing_apps() {
+        let app = portable_app("winforge-scan-skip-test", None, None);
+        let plan = portable_plan(&app, &local_app_data()).expect("portable plan");
+        let _ = fs::remove_dir_all(&plan.dir);
+        let mut calls = 0;
+        let (state, errors) = scan_github_with(&app, |_| {
+            calls += 1;
+            Err(String::from("must not fetch"))
+        });
+        assert_eq!(calls, 0);
+        assert_eq!(state.installed, None);
+        assert_eq!(state.latest, None);
+        assert_eq!(state.error, None);
+        assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn scan_github_fetches_latest_only_for_installed_apps() {
+        let app = portable_app("winforge-scan-installed-test", None, None);
+        let plan = portable_plan(&app, &local_app_data()).expect("portable plan");
+        let _ = fs::remove_dir_all(&plan.dir);
+        fs::create_dir_all(&plan.dir).expect("temp dir");
+        write_marker(&plan.marker, "v1.0.0").expect("marker");
+        let mut calls = 0;
+        let (state, errors) = scan_github_with(&app, |repo| {
+            calls += 1;
+            assert_eq!(repo, "vendor/repo");
+            Ok(Release {
+                tag_name: String::from("v2.0.0"),
+                assets: Vec::new(),
+            })
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(state.installed.as_deref(), Some("v1.0.0"));
+        assert_eq!(state.latest.as_deref(), Some("v2.0.0"));
+        assert_eq!(state.error, None);
+        assert!(errors.is_empty());
+        let _ = fs::remove_dir_all(&plan.dir);
+    }
+
+    #[test]
+    fn scan_github_lookup_errors_stay_on_the_app() {
+        let app = portable_app("winforge-scan-error-test", None, None);
+        let plan = portable_plan(&app, &local_app_data()).expect("portable plan");
+        let _ = fs::remove_dir_all(&plan.dir);
+        fs::create_dir_all(&plan.dir).expect("temp dir");
+        write_marker(&plan.marker, "v1.0.0").expect("marker");
+        let (state, errors) = scan_github_with(&app, |_| {
+            Err(String::from("GitHub release lookup failed (exit 22): 403"))
+        });
+        assert_eq!(state.installed.as_deref(), Some("v1.0.0"));
+        assert_eq!(state.latest, None);
+        assert_eq!(
+            state.error.as_deref(),
+            Some("GitHub release lookup failed (exit 22): 403")
+        );
+        assert!(errors.is_empty());
+        let mut report = ScanReport::default();
+        report.github.insert(app.id.clone(), state);
+        assert_eq!(report.state(&app), AppState::Installed);
+        let _ = fs::remove_dir_all(&plan.dir);
+    }
+
+    #[test]
     fn release_json_rejects_garbage() {
         assert!(parse_release("not json").is_err());
         assert!(parse_release(r#"{ "assets": [] }"#).is_err());
@@ -2315,7 +2544,7 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
         let chosen = release
             .assets
             .iter()
-            .find(|asset| glob_match("rustdesk-*-x86_64.msi", &asset.name));
+            .find(|asset| sys::glob_match("rustdesk-*-x86_64.msi", &asset.name));
         assert_eq!(
             chosen.map(|asset| asset.name.as_str()),
             Some("rustdesk-1.5.5-x86_64.msi")
@@ -2323,7 +2552,7 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
         let exe = release
             .assets
             .iter()
-            .find(|asset| glob_match("rustdesk-?.?.?-x86_64.exe", &asset.name));
+            .find(|asset| sys::glob_match("rustdesk-?.?.?-x86_64.exe", &asset.name));
         assert_eq!(
             exe.map(|asset| asset.name.as_str()),
             Some("rustdesk-1.5.5-x86_64.exe")
@@ -2332,22 +2561,22 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             !release
                 .assets
                 .iter()
-                .any(|asset| glob_match("rustdesk-*-aarch64.msi", &asset.name)
+                .any(|asset| sys::glob_match("rustdesk-*-aarch64.msi", &asset.name)
                     && asset.name.contains("x86_64"))
         );
     }
 
     #[test]
     fn glob_matching_rules() {
-        assert!(glob_match("a*b", "ab"));
-        assert!(glob_match("a*b", "axxxb"));
-        assert!(glob_match("*", "anything"));
-        assert!(glob_match("rustdesk-*-x86_64.msi", "RustDesk-1.5.5-X86_64.MSI"));
-        assert!(glob_match("file.???", "file.msi"));
-        assert!(!glob_match("file.??", "file.msi"));
-        assert!(glob_match("file.??", "file.ms"));
-        assert!(!glob_match("a*b", "ac"));
-        assert!(!glob_match("rustdesk-*-x86_64.msi", "rustdesk-1.5.5-x86-sciter.exe"));
+        assert!(sys::glob_match("a*b", "ab"));
+        assert!(sys::glob_match("a*b", "axxxb"));
+        assert!(sys::glob_match("*", "anything"));
+        assert!(sys::glob_match("rustdesk-*-x86_64.msi", "RustDesk-1.5.5-X86_64.MSI"));
+        assert!(sys::glob_match("file.???", "file.msi"));
+        assert!(!sys::glob_match("file.??", "file.msi"));
+        assert!(sys::glob_match("file.??", "file.ms"));
+        assert!(!sys::glob_match("a*b", "ac"));
+        assert!(!sys::glob_match("rustdesk-*-x86_64.msi", "rustdesk-1.5.5-x86-sciter.exe"));
     }
 
     #[test]
@@ -2373,6 +2602,7 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             GithubScan {
                 installed: Some(String::from("1.5.4")),
                 latest: Some(String::from("1.5.5")),
+                error: None,
             },
         );
         report.github.insert(
@@ -2380,6 +2610,7 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             GithubScan {
                 installed: Some(String::from("v2.0")),
                 latest: Some(String::from("2.0.0")),
+                error: None,
             },
         );
         report.github.insert(
@@ -2387,6 +2618,7 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             GithubScan {
                 installed: None,
                 latest: Some(String::from("1.0")),
+                error: None,
             },
         );
         report.github.insert(
@@ -2394,6 +2626,7 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
             GithubScan {
                 installed: Some(String::from("3.1")),
                 latest: None,
+                error: None,
             },
         );
         let app_at = |id: &str| github_app(id, "vendor/repo", "a*.msi", None, None);
@@ -2451,17 +2684,36 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
     }
 
     #[test]
+    fn asset_selection_respects_asset_exclude() {
+        let assets = vec![
+            ReleaseAsset {
+                name: String::from("qbittorrent_5.0.0_lt12_x64_setup.exe"),
+                url: String::from("https://example/lt12.exe"),
+            },
+            ReleaseAsset {
+                name: String::from("qbittorrent_5.0.0_x64_setup.exe"),
+                url: String::from("https://example/current.exe"),
+            },
+        ];
+        let chosen = select_asset(&assets, "qbittorrent_*_x64_setup.exe", Some("*_lt12_*"));
+        assert_eq!(
+            chosen.map(|asset| asset.name.as_str()),
+            Some("qbittorrent_5.0.0_x64_setup.exe")
+        );
+    }
+
+    #[test]
     fn installer_args_are_split() {
         assert_eq!(
-            split_args("/S --mode silent"),
+            sys::split_args("/S --mode silent"),
             vec![String::from("/S"), String::from("--mode"), String::from("silent")]
         );
         assert_eq!(
-            split_args("/D=\"C:\\Program Files\\App\""),
+            sys::split_args("/D=\"C:\\Program Files\\App\""),
             vec![String::from("/D=C:\\Program Files\\App")]
         );
-        assert!(split_args("").is_empty());
-        assert_eq!(split_args("  /S  "), vec![String::from("/S")]);
+        assert!(sys::split_args("").is_empty());
+        assert_eq!(sys::split_args("  /S  "), vec![String::from("/S")]);
     }
 
     #[test]
@@ -2517,7 +2769,7 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
                 let chosen = release
                     .assets
                     .iter()
-                    .find(|asset| glob_match(pattern, &asset.name));
+                    .find(|asset| sys::glob_match(pattern, &asset.name));
                 assert_eq!(
                     chosen.map(|asset| asset.name.as_str()),
                     Some("rustdesk-1.5.5-x86_64.msi"),
@@ -2806,6 +3058,165 @@ Unknown App   Some.Unknown.App      Unknown       9.9.9         winget
         let bad = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"Go\"\ndesc = \"d\"\nid = \"GoLang.Go\"\npost = [\"  \"]\n";
         let err = toml::from_str::<AppGroup>(bad).expect_err("empty post");
         assert!(err.to_string().contains("post command"), "{err}");
+    }
+
+    #[test]
+    fn fallback_schema_and_variants() {
+        let text = r#"
+meta = { id = "x", title = "X" }
+
+[[app]]
+name = "Sysinternals Suite"
+desc = "d"
+id = "Microsoft.Sysinternals.Suite"
+fallback = { source = "msstore", id = "9P7KNL5RWT25" }
+
+[[app]]
+name = "ripgrep"
+desc = "d"
+id = "BurntSushi.ripgrep.MSVC"
+fallback = { source = "github", repo = "BurntSushi/ripgrep", asset = "ripgrep-*-x86_64-pc-windows-msvc.zip", portable = true, bin = "ripgrep-*" }
+"#;
+        let parsed = group(text);
+        let sys = &parsed.app[0];
+        assert_eq!(sys.source_problem(), None);
+        let sys_alt = sys.fallback_variant().expect("msstore fallback");
+        assert_eq!(sys_alt.source, Some(AppSource::Msstore));
+        assert_eq!(sys_alt.id, "Microsoft.Sysinternals.Suite");
+        assert_eq!(sys_alt.package_id(), "9P7KNL5RWT25");
+        assert!(sys_alt.via_fallback);
+        assert!(sys_alt.fallback.is_none());
+        let args = task_args_scoped(&sys_alt, AppTask::Install, false);
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "--id" && pair[1] == "9P7KNL5RWT25")
+        );
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "--source" && pair[1] == "msstore")
+        );
+        assert!(!retry_machine_scope(&sys_alt, AppTask::Install, ERROR_ADMIN_CONTEXT as i32));
+
+        let rg = &parsed.app[1];
+        assert_eq!(rg.source_problem(), None);
+        let rg_alt = rg.fallback_variant().expect("github fallback");
+        assert_eq!(rg_alt.source, Some(AppSource::Github));
+        assert_eq!(rg_alt.id, "BurntSushi.ripgrep.MSVC");
+        assert_eq!(rg_alt.package_id(), "BurntSushi.ripgrep.MSVC");
+        assert_eq!(rg_alt.repo.as_deref(), Some("BurntSushi/ripgrep"));
+        assert!(rg_alt.portable);
+        assert!(rg_alt.via_fallback);
+        let plan = portable_plan(&rg_alt, Path::new(r"C:\Local")).expect("plan");
+        assert_eq!(plan.bin_dir, None);
+        assert_eq!(plan.bin_pattern.as_deref(), Some("ripgrep-*"));
+    }
+
+    #[test]
+    fn fallback_schema_validation_errors() {
+        let prefix = "meta = { id = \"x\", title = \"X\" }\n\n[[app]]\nname = \"App\"\ndesc = \"d\"\nid = \"Vendor.App\"\n";
+        let error = |extra: &str| {
+            return toml::from_str::<AppGroup>(&format!("{prefix}{extra}"))
+                .expect_err("fallback must be rejected")
+                .to_string();
+        };
+        assert!(error("fallback = { source = \"msstore\" }\n").contains("fallback requires id"));
+        assert!(
+            error("fallback = { source = \"winget\", id = \"Other.App\" }\n")
+                .contains("fallback source must differ")
+        );
+        assert!(
+            error("fallback = { source = \"github\", repo = \"a/b\" }\n")
+                .contains("fallback: source = \"github\" requires asset")
+        );
+        assert!(
+            error("fallback = { source = \"msstore\", id = \"X\", repo = \"a/b\" }\n")
+                .contains("fallback: repo is only allowed")
+        );
+        assert!(
+            error("fallback = { source = \"github\", repo = \"a/b\", asset = \"a.zip\", portable = true, args = \"/S\" }\n")
+                .contains("args cannot be combined")
+        );
+    }
+
+    #[test]
+    fn fallback_state_follows_installed_source() {
+        let text = r#"
+meta = { id = "x", title = "X" }
+
+[[app]]
+name = "Sysinternals Suite"
+desc = "d"
+id = "Microsoft.Sysinternals.Suite"
+fallback = { source = "msstore", id = "9P7KNL5RWT25" }
+
+[[app]]
+name = "ripgrep"
+desc = "d"
+id = "BurntSushi.ripgrep.MSVC"
+fallback = { source = "github", repo = "BurntSushi/ripgrep", asset = "ripgrep-*-x86_64-pc-windows-msvc.zip", portable = true, bin = "ripgrep-*" }
+"#;
+        let parsed = group(text);
+        let sys = &parsed.app[0];
+        let rg = &parsed.app[1];
+        let mut report = ScanReport::default();
+        report
+            .installed
+            .insert(String::from("9P7KNL5RWT25"), String::from("2026.11.0.0"));
+        assert_eq!(report.state(sys), AppState::Installed);
+        assert_eq!(report.active_source(sys), Some(ActiveSource::Fallback));
+        assert_eq!(report.installed_version_for(sys), Some("2026.11.0.0"));
+        let active = report.variant_for_installed(sys);
+        assert_eq!(active.source, Some(AppSource::Msstore));
+        assert!(active.via_fallback);
+        assert_eq!(active.package_id(), "9P7KNL5RWT25");
+
+        report.updates.insert(
+            String::from("9P7KNL5RWT25"),
+            vec![UpdateInfo {
+                version: String::from("2026.12.0.0"),
+                source: String::from("msstore"),
+            }],
+        );
+        assert_eq!(
+            report.state(sys),
+            AppState::Update(String::from("2026.12.0.0"))
+        );
+
+        report.installed.insert(
+            String::from("Microsoft.Sysinternals.Suite"),
+            String::from("2026.10.0.0"),
+        );
+        assert_eq!(report.active_source(sys), Some(ActiveSource::Primary));
+
+        report.github.insert(
+            String::from("BurntSushi.ripgrep.MSVC"),
+            GithubScan {
+                installed: Some(String::from("v14.0.0")),
+                latest: Some(String::from("v15.0.0")),
+                error: None,
+            },
+        );
+        assert_eq!(
+            report.state(rg),
+            AppState::Update(String::from("v15.0.0"))
+        );
+        assert_eq!(report.active_source(rg), Some(ActiveSource::Fallback));
+        assert_eq!(report.installed_version_for(rg), Some("v14.0.0"));
+    }
+
+    #[test]
+    fn wildcard_bin_resolves_directory() {
+        let root = sys::temp_file("winforge-test-glob");
+        let _ = fs::remove_dir_all(&root);
+        let versioned = root.join("ripgrep-16.0.0-x86_64-pc-windows-msvc");
+        fs::create_dir_all(&versioned).expect("temp dirs");
+        fs::create_dir_all(root.join("other")).expect("temp dirs");
+        assert_eq!(
+            resolve_glob_dir(&root, "ripgrep-*"),
+            Some(versioned.clone())
+        );
+        assert_eq!(resolve_glob_dir(&root, "missing-*"), None);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

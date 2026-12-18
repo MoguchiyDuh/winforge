@@ -1,19 +1,22 @@
-meta = { id = "essentials", title = "Essentials" }
+meta = { id = "microsoft-windows", title = "Microsoft / Windows" }
 
 [[app]]
 name = "PowerShell 7"
 desc = "Cross-platform PowerShell 7 shell and scripting engine"
 id = "Microsoft.PowerShell"
+fallback = { source = "github", repo = "PowerShell/PowerShell", asset = "PowerShell-*-win-x64.zip", portable = true, bin = "." }
 
 [[app]]
 name = "Windows Terminal"
 desc = "Modern tabbed terminal with profiles and panes"
 id = "Microsoft.WindowsTerminal"
+fallback = { source = "github", repo = "microsoft/terminal", asset = "Microsoft.WindowsTerminal_*_x64.zip", portable = true, bin = "terminal-*" }
 
 [[app]]
 name = "PowerToys"
 desc = "Microsoft utility suite: FancyZones, Run, PowerRename"
 id = "Microsoft.PowerToys"
+fallback = { source = "github", repo = "microsoft/PowerToys", asset = "PowerToysSetup-*-x64.exe", args = "/quiet /norestart" }
 
 [[app]]
 name = "EarTrumpet"
@@ -25,13 +28,14 @@ source = "msstore"
 name = "PowerToys Run: Currency Converter"
 desc = "PowerToys Run plugin for live currency conversion"
 id = "advaith.CurrencyConverterPowerToys"
+fallback = { source = "github", repo = "Advaith3600/PowerToys-Run-Currency-Converter", asset = "CurrencyConverter-*-x64.exe", args = "/S", match = "CurrencyConverter" }
 
 [[app]]
 name = "PowerToys Run: Everything"
 desc = "PowerToys Run plugin that searches the Everything index"
 id = "lin-ycv.EverythingPowerToys"
+fallback = { source = "github", repo = "lin-ycv/EverythingPowerToys", asset = "EverythingPT-*-x64.exe", args = "/S", match = "EverythingPT" }
 [[app]]
 name = "Visual C++ Redistributable 2015-2022 (x64)"
 desc = "Visual C++ 2015-2022 x64 runtime libraries"
 id = "Microsoft.VCRedist.2015+.x64"
-

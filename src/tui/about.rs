@@ -1,3 +1,5 @@
+use ratatui::style::Style;
+
 use crate::action::Status;
 use crate::schema::{Action, Build, Os, Pack, Tweak};
 use crate::status::TweakEval;
@@ -9,6 +11,16 @@ pub enum Role {
     Title,
     Muted,
     Text,
+}
+
+impl Role {
+    pub fn style(self) -> Style {
+        return match self {
+            Role::Title => theme::title(),
+            Role::Muted => theme::muted(),
+            Role::Text => theme::text(),
+        };
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,7 +257,7 @@ pub fn wrap_any(text: &str, width: usize) -> Vec<String> {
         let word_width = model::width(word);
         if used == 0 {
             if word_width > width {
-                lines.extend(wrap_target(word, width));
+                lines.extend(split_word(word, width));
                 continue;
             }
             line.push_str(word);
@@ -261,7 +273,7 @@ pub fn wrap_any(text: &str, width: usize) -> Vec<String> {
         lines.push(std::mem::take(&mut line));
         used = 0;
         if word_width > width {
-            lines.extend(wrap_target(word, width));
+            lines.extend(split_word(word, width));
             continue;
         }
         line.push_str(word);
@@ -271,6 +283,13 @@ pub fn wrap_any(text: &str, width: usize) -> Vec<String> {
         lines.push(line);
     }
     return lines;
+}
+
+fn split_word(word: &str, width: usize) -> Vec<String> {
+    if word.contains('\\') || word.contains('/') {
+        return wrap_path(word, width);
+    }
+    return hard_split(word, width);
 }
 
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
@@ -455,6 +474,13 @@ check = "exit 1"
         assert_eq!(wrap("abcdefgh", 3), vec!["abc", "def", "gh"]);
         assert_eq!(wrap("", 5), Vec::<String>::new());
         assert_eq!(wrap("x", 0), Vec::<String>::new());
+    }
+
+    #[test]
+    fn wrap_any_splits_overlong_pathless_word_without_recursing() {
+        let chunks = vec!["Get-Window", "sOptionalF", "eature"];
+        assert_eq!(wrap_any("Get-WindowsOptionalFeature", 10), chunks);
+        assert_eq!(wrap_target("Get-WindowsOptionalFeature", 10), chunks);
     }
 
     #[test]

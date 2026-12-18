@@ -328,11 +328,21 @@ fn validate_offline_action(
             if act.name.trim().is_empty() {
                 fail(String::from("feature action needs a name"));
             }
+            if act.apply == crate::schema::FeatureOp::Enable {
+                fail(String::from(
+                    "offline feature enable needs online payloads; use stage = \"firstboot\" with a live action",
+                ));
+            }
             ("feature", act.reset.is_some())
         }
         OfflineAction::Capability(act) => {
             if act.name.trim().is_empty() {
                 fail(String::from("capability action needs a name"));
+            }
+            if act.apply == crate::schema::CapabilityOp::Add {
+                fail(String::from(
+                    "offline capability add needs online payloads; use stage = \"firstboot\" with a live action",
+                ));
             }
             ("capability", act.reset.is_some())
         }
@@ -353,6 +363,11 @@ fn validate_offline_action(
                 if !offline_command_ok(script) {
                     fail(format!(
                         "offline command {field} must be a reg or dism invocation without PowerShell"
+                    ));
+                }
+                if crate::schema::offline_command_requires_online(script) {
+                    fail(format!(
+                        "offline command {field} installs online content; use stage = \"firstboot\" with a live action"
                     ));
                 }
             }
@@ -1172,7 +1187,28 @@ preset = "manual"
             "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
             "[[tweak.offline]]\ntype = \"feature\"\nname = \"Microsoft-Windows-Subsystem-Linux\"\napply = \"enable\"\nreset = \"disable\"\nall = true",
         );
-        assert_eq!(check("01-privacy.toml", &feature), Vec::<String>::new());
+        assert!(
+            joined(&check("01-privacy.toml", &feature))
+                .contains("offline feature enable needs online payloads")
+        );
+        let capability_add = offline_tweak(
+            "stage = \"offline\"\noneway = true",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1",
+            "[[tweak.offline]]\ntype = \"capability\"\nname = \"X\"\napply = \"add\"",
+        );
+        assert!(
+            joined(&check("01-privacy.toml", &capability_add))
+                .contains("offline capability add needs online payloads")
+        );
+        let feature_remove = offline_tweak(
+            "stage = \"offline\"\noneway = true",
+            "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1",
+            "[[tweak.offline]]\ntype = \"feature\"\nname = \"Recall\"\napply = \"remove\"",
+        );
+        assert_eq!(
+            check("01-privacy.toml", &feature_remove),
+            Vec::<String>::new()
+        );
         let capability_oneway = offline_tweak(
             "stage = \"offline\"\noneway = true",
             "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1",
@@ -1214,9 +1250,18 @@ preset = "manual"
         let dism = offline_tweak(
             "stage = \"offline\"\noneway = true",
             "type = \"command\"\napply = \"exit 0\"\ncheck = \"exit 0\"",
-            "[[tweak.offline]]\ntype = \"command\"\napply = \"dism.exe /Enable-Feature /FeatureName:X /All /NoRestart\"\ncheck = \"dism.exe /Get-FeatureInfo /FeatureName:X\"\noffline_safe = true",
+            "[[tweak.offline]]\ntype = \"command\"\napply = \"dism.exe /Disable-Feature /FeatureName:X /Remove /NoRestart\"\ncheck = \"dism.exe /Get-FeatureInfo /FeatureName:X\"\noffline_safe = true",
         );
         assert_eq!(check("01-privacy.toml", &dism), Vec::<String>::new());
+        let dism_enable = offline_tweak(
+            "stage = \"offline\"\noneway = true",
+            "type = \"command\"\napply = \"exit 0\"\ncheck = \"exit 0\"",
+            "[[tweak.offline]]\ntype = \"command\"\napply = \"dism.exe /Enable-Feature /FeatureName:X /All /NoRestart\"\ncheck = \"dism.exe /Get-FeatureInfo /FeatureName:X\"\noffline_safe = true",
+        );
+        assert!(
+            joined(&check("01-privacy.toml", &dism_enable))
+                .contains("installs online content")
+        );
         let unmarked = offline_tweak(
             "stage = \"offline\"",
             "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",

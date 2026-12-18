@@ -1,4 +1,4 @@
-meta = { id = "updates", title = "Windows Update", description = "Insider builds off, feature updates held for a year and pinned to the installed release, driver installs off, the legacy automatic-update stop with the 2038 pause, a 35-day pause, 30-day quality deferral, Windows Update settings access off, Store app updates off, Delivery Optimization peering off" }
+meta = { id = "updates", title = "Windows Update", description = "Insider builds off, feature updates held for a year and pinned to the installed release, no automatic restart while signed in, driver installs off, the legacy automatic-update stop with the 2038 pause, a 35-day pause, 30-day quality deferral, Windows Update settings access off, Store app updates off, Delivery Optimization peering off" }
 
 [[tweak]]
 id = "wu-insider-off"
@@ -110,7 +110,7 @@ id = "wu-drivers-off"
 name = "Updates: no driver installs from Windows Update"
 desc = "Windows Update stops installing device drivers and driver metadata. New hardware then needs a driver from the manufacturer or Device Manager, and device apps or icons delivered with downloaded metadata may be missing."
 group = "Updates"
-preset = "std"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -191,6 +191,22 @@ reset = 0
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata'
 name = "PreventDeviceMetadataFromNetwork"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
+id = "wu-no-autorestart"
+name = "Updates: no automatic restart while signed in"
+desc = "Stops Windows restarting on its own to finish an update while someone is signed in. Updates still download and install in the background; you choose when to restart."
+group = "Updates"
+preset = "std"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+name = "NoAutoRebootWithLoggedOnUsers"
 regtype = "dword"
 apply = 1
 reset = { delete = true }

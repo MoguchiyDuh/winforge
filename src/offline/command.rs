@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use crate::sys;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,14 +18,6 @@ impl Tool {
         };
     }
 
-    pub fn executable(self) -> PathBuf {
-        return match self {
-            Tool::Reg => sys::reg_exe(),
-            Tool::Dism => sys::dism_exe(),
-            Tool::Diskpart => sys::diskpart_exe(),
-            Tool::Bcdboot => sys::bcdboot_exe(),
-        };
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,15 +36,6 @@ impl CommandSpec {
     }
 
     pub fn render(&self) -> String {
-        let mut parts = Vec::with_capacity(self.args.len() + 1);
-        parts.push(self.tool.name().to_owned());
-        for arg in &self.args {
-            if arg.is_empty() || arg.chars().any(|ch| ch.is_whitespace() || ch == '"') {
-                parts.push(format!("\"{}\"", arg.replace('"', "\\\"")));
-            } else {
-                parts.push(arg.clone());
-            }
-        }
-        return parts.join(" ");
+        return sys::render_command(self.tool.name(), &self.args);
     }
 }

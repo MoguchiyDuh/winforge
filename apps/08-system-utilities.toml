@@ -9,11 +9,13 @@ id = "AntibodySoftware.WizTree"
 name = "Revo Uninstaller"
 desc = "Uninstaller that also removes leftover files and keys"
 id = "RevoUninstaller.RevoUninstaller"
+fallback = { source = "msstore", id = "XPFFVD4CMXN8VN" }
 
 [[app]]
 name = "HWiNFO"
 desc = "Hardware sensors, monitoring and reporting"
 id = "REALiX.HWiNFO"
+fallback = { source = "msstore", id = "XP9CS6FHQ00B8J" }
 
 [[app]]
 name = "CPU-Z"
@@ -29,21 +31,24 @@ id = "TechPowerUp.GPU-Z"
 name = "CrystalDiskInfo"
 desc = "SMART health monitor for drives"
 id = "CrystalDewWorld.CrystalDiskInfo"
+fallback = { source = "msstore", id = "XP8K4RGX25G3GM" }
 
 [[app]]
 name = "Rufus"
 desc = "Bootable USB drive creator for ISO images"
 id = "Rufus.Rufus"
+fallback = { source = "github", repo = "pbatard/rufus", asset = "rufus-*p.exe", portable = true, bin = ".", bin_name = "rufus.exe" }
 
 [[app]]
 name = "Wintoys"
 desc = "Windows tweaks and app manager from the Store"
-id = "9N0DW3H4QR9W"
+id = "9P8LTPGCBZXD"
 source = "msstore"
 [[app]]
 name = "Sysinternals Suite"
 desc = "Sysinternals suite: Process Explorer, Autoruns, PsTools"
 id = "Microsoft.Sysinternals.Suite"
+fallback = { source = "msstore", id = "9P7KNL5RWT25" }
 
 [[app]]
 name = "Display Driver Uninstaller"
@@ -59,6 +64,7 @@ id = "Guru3D.Afterburner"
 name = "Ventoy"
 desc = "Bootable USB creator that runs ISO files directly"
 id = "Ventoy.Ventoy"
+fallback = { source = "github", repo = "ventoy/Ventoy", asset = "ventoy-*-windows.zip", portable = true, bin = "ventoy-*" }
 
 [[app]]
 name = "NVCleanstall"
@@ -69,4 +75,4 @@ id = "TechPowerUp.NVCleanstall"
 name = "WinDirStat"
 desc = "Disk usage statistics viewer"
 id = "WinDirStat.WinDirStat"
-
+fallback = { source = "github", repo = "windirstat/windirstat", asset = "WinDirStat.zip", portable = true, bin = "x64" }

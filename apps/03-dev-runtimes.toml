@@ -4,16 +4,19 @@ meta = { id = "dev-runtimes", title = "Dev / runtimes" }
 name = "Git"
 desc = "Git for Windows: git, bash and the credential manager"
 id = "Git.Git"
+fallback = { source = "github", repo = "git-for-windows/git", asset = "Git-*-64-bit.exe", args = "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART" }
 
 [[app]]
 name = "GitHub CLI"
 desc = "gh: manage GitHub repos, issues and pull requests"
 id = "GitHub.cli"
+fallback = { source = "github", repo = "cli/cli", asset = "gh_*_windows_amd64.zip", portable = true, bin = "bin" }
 
 [[app]]
 name = "uv (Python manager)"
 desc = "Fast Python package and project manager"
 id = "astral-sh.uv"
+fallback = { source = "github", repo = "astral-sh/uv", asset = "uv-x86_64-pc-windows-msvc.zip", portable = true, bin = "." }
 
 [[app]]
 name = "Node.js LTS"
@@ -25,6 +28,7 @@ post = ["npm install -g typescript typescript-language-server"]
 name = "Lua"
 desc = "Lua 5.4 interpreter for Windows"
 id = "DEVCOM.Lua"
+fallback = { source = "github", repo = "DevelopersCommunity/cmake-lua", asset = "Lua-*-win64.zip", portable = true, bin = "bin" }
 
 [[app]]
 name = "Rustup"
@@ -36,16 +40,19 @@ post = ["rustup component add rust-analyzer"]
 name = "MSYS2"
 desc = "POSIX environment with pacman for native Windows builds"
 id = "MSYS2.MSYS2"
+fallback = { source = "github", repo = "msys2/msys2-installer", asset = "msys2-x86_64-*.exe", args = "in --confirm-command --accept-messages --root C:/msys64" }
 
 [[app]]
 name = "CMake"
 desc = "Cross-platform build system generator"
 id = "Kitware.CMake"
+fallback = { source = "github", repo = "Kitware/CMake", asset = "cmake-*-windows-x86_64.msi", args = "ADD_CMAKE_TO_PATH=System" }
 
 [[app]]
 name = "Ninja"
 desc = "Small and fast build system used by CMake"
 id = "Ninja-build.Ninja"
+fallback = { source = "github", repo = "ninja-build/ninja", asset = "ninja-win.zip", portable = true, bin = "." }
 
 [[app]]
 name = "VS 2022 Build Tools (C++, no IDE)"
@@ -71,6 +78,7 @@ id = "LLVM.LLVM"
 name = "Meson"
 desc = "Meson build system for C/C++ projects"
 id = "mesonbuild.meson"
+fallback = { source = "github", repo = "mesonbuild/meson", asset = "meson-*-64.msi" }
 
 [[app]]
 name = "Go"
@@ -85,36 +93,43 @@ post = [
 name = "ruff"
 desc = "Fast Python linter and formatter"
 id = "astral-sh.ruff"
+fallback = { source = "github", repo = "astral-sh/ruff", asset = "ruff-x86_64-pc-windows-msvc.zip", portable = true, bin = "." }
 
 [[app]]
 name = "ty"
 desc = "Fast Python type checker from Astral"
 id = "astral-sh.ty"
+fallback = { source = "github", repo = "astral-sh/ty", asset = "ty-x86_64-pc-windows-msvc.zip", portable = true, bin = "." }
 
 [[app]]
 name = "pnpm"
 desc = "Fast disk-efficient Node.js package manager"
 id = "pnpm.pnpm"
+fallback = { source = "github", repo = "pnpm/pnpm", asset = "pnpm-win32-x64.zip", portable = true, bin = "." }
 
 [[app]]
 name = "Biome"
 desc = "Rust-based JavaScript and TypeScript toolchain"
 id = "BiomeJS.Biome"
+fallback = { source = "github", repo = "biomejs/biome", asset = "biome-win32-x64.exe", portable = true, bin = ".", bin_name = "biome.exe" }
 
 [[app]]
 name = "Temurin JDK 25"
 desc = "Adoptium Temurin JDK 25 (OpenJDK LTS)"
 id = "EclipseAdoptium.Temurin.25.JDK"
+fallback = { source = "github", repo = "adoptium/temurin25-binaries", asset = "OpenJDK25U-jdk_x64_windows_hotspot_*.msi", args = "ADDLOCAL=ALL", match = "Eclipse Temurin JDK" }
 
 [[app]]
 name = "Lua Language Server"
 desc = "Lua language server for editors"
 id = "LuaLS.lua-language-server"
+fallback = { source = "github", repo = "LuaLS/lua-language-server", asset = "lua-language-server-*-win32-x64.zip", portable = true, bin = "bin" }
 
 [[app]]
 name = "StyLua"
 desc = "Opinionated Lua code formatter"
 id = "JohnnyMorganz.StyLua"
+fallback = { source = "github", repo = "JohnnyMorganz/StyLua", asset = "stylua-windows-x86_64.zip", portable = true, bin = "." }
 
 [[app]]
 name = "SQLite"
@@ -125,16 +140,19 @@ id = "SQLite.SQLite"
 name = "hyperfine"
 desc = "Command-line benchmarking tool with statistics"
 id = "sharkdp.hyperfine"
+fallback = { source = "github", repo = "sharkdp/hyperfine", asset = "hyperfine-*-x86_64-pc-windows-msvc.zip", portable = true, bin = "hyperfine-v*-x86_64-pc-windows-msvc" }
 
 [[app]]
 name = "Docker Desktop"
 desc = "Docker Engine, CLI and Desktop UI for Windows"
 id = "Docker.DockerDesktop"
+fallback = { source = "msstore", id = "XP8CBJ40XLBWKX" }
 
 [[app]]
 name = "lazydocker"
 desc = "Terminal UI for Docker containers and compose"
 id = "JesseDuffield.Lazydocker"
+fallback = { source = "github", repo = "jesseduffield/lazydocker", asset = "lazydocker_*_Windows_x86_64.zip", portable = true, bin = "." }
 
 [[app]]
 name = "CUDA Toolkit"
@@ -162,4 +180,3 @@ asset = "ktlint_windows-x86-64.exe"
 portable = true
 bin_name = "ktlint.exe"
 bin = "."
-

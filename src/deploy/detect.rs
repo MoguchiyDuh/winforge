@@ -43,6 +43,10 @@ pub struct Detection {
     pub firmware: FirmwareMode,
 }
 
+pub fn detect_environment() -> Detection {
+    return detect_winpe(&probe_system());
+}
+
 pub fn detect_winpe(probe: &Probe) -> Detection {
     let markers = probe.minint_key || probe.winpe_key || probe.wpeutil || !probe.installed_os;
     let firmware = firmware_mode(probe);

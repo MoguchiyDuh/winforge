@@ -72,7 +72,7 @@ pub fn registry_commands(
     return match payload {
         Value::Delete(word) => {
             if !word.delete {
-                return Err(String::from("registry payload has delete = false"));
+                return Err(String::from("The registry change has delete = false."));
             }
             Ok(vec![delete_value_command(&mapped.key, &act.name)])
         }
@@ -113,7 +113,7 @@ pub fn service_commands(act: &ServiceAction, which: Which) -> Result<Vec<Command
         return Ok(Vec::new());
     };
     if act.name.trim().is_empty() || act.name.contains(['\\', '/']) {
-        return Err(format!("invalid service name: '{}'", act.name));
+        return Err(format!("Invalid service name: '{}'.", act.name));
     }
     let live_key = format!(r"HKLM\SYSTEM\CurrentControlSet\Services\{}", act.name);
     let mapped = map_offline_path(&live_key)?;
@@ -151,7 +151,7 @@ fn convert_value(
             RegistryState::Dword { data: *n },
         )),
         (RegType::Dword, RegistryValue::U64(n)) => {
-            let n = u32::try_from(*n).map_err(|_| format!("dword value out of range: {n}"))?;
+            let n = u32::try_from(*n).map_err(|_| format!("The 32-bit value is out of range: {n}."))?;
             Ok((
                 "REG_DWORD",
                 n.to_string(),
@@ -206,7 +206,7 @@ fn convert_value(
             ))
         }
         (regtype, other) => Err(format!(
-            "registry value {other:?} is not valid for regtype {regtype:?}"
+            "The registry value {other:?} can't be used with type {regtype:?}."
         )),
     };
 }

@@ -4,46 +4,55 @@ meta = { id = "media", title = "Media" }
 name = "FFmpeg"
 desc = "Command-line audio and video converter and recorder"
 id = "Gyan.FFmpeg"
+fallback = { source = "github", repo = "GyanD/codexffmpeg", asset = "ffmpeg-*-full_build.zip", portable = true, bin = "ffmpeg-*-full_build/bin" }
 
 [[app]]
 name = "yt-dlp"
 desc = "Download video and audio from YouTube and other sites"
 id = "yt-dlp.yt-dlp"
+fallback = { source = "github", repo = "yt-dlp/yt-dlp", asset = "yt-dlp.exe", portable = true, bin = ".", bin_name = "yt-dlp.exe" }
 
 [[app]]
 name = "qBittorrent"
 desc = "Ad-free BitTorrent client"
 id = "qBittorrent.qBittorrent"
+fallback = { source = "github", repo = "qbittorrent/qBittorrent", asset = "qbittorrent_*_x64_setup.exe", asset_exclude = "*_lt12_*", args = "/S" }
 
 [[app]]
 name = "VLC"
 desc = "Media player that plays almost any format"
 id = "VideoLAN.VLC"
+fallback = { source = "msstore", id = "XPDM1ZW6815MQM" }
 
 [[app]]
 name = "ShareX"
 desc = "Screenshot, screen recording and file upload tool"
 id = "ShareX.ShareX"
+fallback = { source = "github", repo = "ShareX/ShareX", asset = "ShareX-*-portable-x64.zip", portable = true, bin = "." }
 
 [[app]]
 name = "Ditto"
 desc = "Clipboard manager with history and search"
 id = "Ditto.Ditto"
+fallback = { source = "github", repo = "sabrogden/Ditto", asset = "DittoPortable_*.zip", portable = true, bin = "Ditto" }
 
 [[app]]
 name = "qView"
 desc = "Fast and minimal image viewer"
 id = "jurplel.qView"
+fallback = { source = "github", repo = "jurplel/qView", asset = "qView-*-win64.zip", portable = true, bin = "qView" }
 
 [[app]]
 name = "OBS Studio"
 desc = "Screen recording and live streaming studio"
 id = "OBSProject.OBSStudio"
+fallback = { source = "github", repo = "obsproject/obs-studio", asset = "OBS-Studio-*-Windows-x64-Installer.exe", args = "/S", match = "OBS Studio" }
 
 [[app]]
 name = "Blender"
 desc = "3D modelling, animation and rendering suite"
 id = "BlenderFoundation.Blender"
+fallback = { source = "msstore", id = "9PP3C07GTVRH" }
 
 [[app]]
 name = "Unity Hub"
@@ -58,14 +67,15 @@ id = "GIMP.GIMP.3"
 name = "mpv"
 desc = "Minimal media player (shinchiro builds)"
 id = "shinchiro.mpv"
+fallback = { source = "github", repo = "mpv-player/mpv", asset = "mpv-v*-x86_64-pc-windows-msvc.zip", portable = true, bin = "." }
 
 [[app]]
 name = "Audacity"
 desc = "Audio editor and recorder"
 id = "Audacity.Audacity"
+fallback = { source = "github", repo = "audacity/audacity", asset = "audacity-win-*-x86_64.msi" }
 
 [[app]]
 name = "Krita"
 desc = "Digital painting and illustration studio"
 id = "KDE.Krita"
-

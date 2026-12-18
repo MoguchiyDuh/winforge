@@ -39,11 +39,11 @@ pub fn shell(area: Rect) -> Shell {
     };
 }
 
-pub fn body(area: Rect) -> Body {
+pub fn body(area: Rect, show_about: bool) -> Body {
     let sidebar_width = SIDEBAR_WIDTH.min(area.width.saturating_sub(20));
     let [sidebar, rest] =
         Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(20)]).areas(area);
-    if area.width < ABOUT_BREAKPOINT {
+    if !show_about || area.width < ABOUT_BREAKPOINT {
         return Body {
             sidebar,
             list: rest,
@@ -60,11 +60,41 @@ pub fn body(area: Rect) -> Body {
     };
 }
 
-pub fn about_visible(width: u16, forced: bool) -> bool {
-    if forced {
-        return true;
+pub fn about_visible(width: u16, toggled: bool) -> bool {
+    return (width >= ABOUT_BREAKPOINT) != toggled;
+}
+
+pub fn about_split(area: Rect, show_about: bool) -> (Rect, Option<Rect>, bool) {
+    if !show_about {
+        return (area, None, false);
     }
-    return width >= ABOUT_BREAKPOINT;
+    if area.width >= ABOUT_BREAKPOINT {
+        let about_width = (area.width as usize * 28 / 100).clamp(28, 44) as u16;
+        let [content, about] =
+            Layout::horizontal([Constraint::Min(40), Constraint::Length(about_width)])
+                .areas(area);
+        return (content, Some(about), false);
+    }
+    let Some(rect) = about_overlay(area, true) else {
+        return (area, None, false);
+    };
+    return (area, Some(rect), true);
+}
+
+pub fn about_overlay(area: Rect, show_about: bool) -> Option<Rect> {
+    if !show_about || area.width >= ABOUT_BREAKPOINT {
+        return None;
+    }
+    let width = 34.min(area.width.saturating_sub(10));
+    if width == 0 {
+        return None;
+    }
+    return Some(Rect {
+        x: area.x + area.width.saturating_sub(width),
+        y: area.y,
+        width,
+        height: area.height,
+    });
 }
 
 pub fn overlay(area: Rect, max_width: u16, max_height: u16) -> Rect {
@@ -154,20 +184,23 @@ mod tests {
 
     #[test]
     fn about_collapses_below_the_breakpoint() {
-        let wide = body(area(140, 40));
+        let wide = body(area(140, 40), true);
         assert!(wide.about.is_some());
         assert_eq!(wide.sidebar.width, SIDEBAR_WIDTH);
-        let narrow = body(area(100, 40));
+        let narrow = body(area(100, 40), false);
         assert!(narrow.about.is_none());
         assert_eq!(narrow.list.width, 100 - SIDEBAR_WIDTH);
-        let at_breakpoint = body(area(110, 40));
+        let at_breakpoint = body(area(110, 40), true);
         assert!(at_breakpoint.about.is_some());
+        let hidden = body(area(140, 40), false);
+        assert!(hidden.about.is_none());
+        assert_eq!(hidden.list.width, 140 - SIDEBAR_WIDTH);
     }
 
     #[test]
     fn about_width_stays_in_range() {
         for width in [110u16, 120, 160, 200] {
-            let about = body(area(width, 40)).about.unwrap();
+            let about = body(area(width, 40), true).about.unwrap();
             assert!(about.width >= 28 && about.width <= 44, "{width}");
         }
     }
@@ -178,6 +211,8 @@ mod tests {
         assert!(about_visible(110, false));
         assert!(about_visible(80, true));
         assert!(!about_visible(80, false));
+        assert!(!about_visible(110, true));
+        assert!(!about_visible(160, true));
     }
 
     #[test]
