@@ -120,18 +120,19 @@ pub struct App {
 }
 
 impl App {
-    fn new(packs: Vec<Pack>) -> App {
+    fn new(mut packs: Vec<Pack>) -> App {
+        let os = sys::current_os();
+        let build = sys::current_build();
+        for pack in &mut packs {
+            for tweak in &mut pack.tweak {
+                tweak.action.retain(|action| action.applies(os, build));
+            }
+        }
         let packs = Arc::new(packs);
         let evaluator: Arc<dyn status::Evaluator> =
             Arc::new(status::RealEvaluator::new(Arc::clone(&packs)));
         let jobs = Jobs::start(Arc::clone(&packs));
-        return App::assemble(
-            packs,
-            evaluator,
-            sys::current_os(),
-            sys::current_build(),
-            jobs,
-        );
+        return App::assemble(packs, evaluator, os, build, jobs);
     }
 
     fn assemble(
@@ -776,7 +777,7 @@ impl App {
     }
 
     fn job_finished(&mut self, summary: RunSummary) {
-        sys::info("executor", &banner_text(&summary, self.needs_of(&summary.touched)));
+        log::info!(target: "executor", "{}", banner_text(&summary, self.needs_of(&summary.touched)));
         match summary.kind {
             jobs::Kind::Tweaks => {
                 let touched = self.touched_targets(&summary.touched);

@@ -165,7 +165,7 @@ fn change(act: &ServiceAction, which: Which) -> Outcome {
         Err(err) => return Outcome::Failed(err),
     };
     if current.is_none() {
-        sys::info("service", &format!("service {} not found, skipped", act.name));
+        log::info!(target: "service", "service {} not found, skipped", act.name);
         return Outcome::Skipped;
     }
     let out = match sys::run(
@@ -190,9 +190,9 @@ fn change(act: &ServiceAction, which: Which) -> Outcome {
             sys::TIMEOUT_PROBE,
         ) {
             Ok(stop) if !stop.status.success() => {
-                sys::warn("service", &format!("sc stop {} failed, ignored", act.name));
+                log::warn!(target: "service", "sc stop {} failed, ignored", act.name);
             }
-            Err(err) => sys::warn("service", &format!("sc stop {} failed, ignored: {err}", act.name)),
+            Err(err) => log::warn!(target: "service", "sc stop {} failed, ignored: {err}", act.name),
             Ok(_) => {}
         }
     }
@@ -206,9 +206,9 @@ fn stop_quiet(name: &str) {
         sys::TIMEOUT_PROBE,
     ) {
         Ok(stop) if !stop.status.success() => {
-            sys::warn("service", &format!("sc stop {name} failed, ignored"));
+            log::warn!(target: "service", "sc stop {name} failed, ignored");
         }
-        Err(err) => sys::warn("service", &format!("sc stop {name} failed, ignored: {err}")),
+        Err(err) => log::warn!(target: "service", "sc stop {name} failed, ignored: {err}"),
         Ok(_) => {}
     }
 }
@@ -256,7 +256,7 @@ pub fn restore(act: &ServiceAction, state: &ServiceState) -> Outcome {
 fn restore_absent(act: &ServiceAction) -> Outcome {
     match query_start(&act.name) {
         Ok(None) => {
-            sys::info("service", &format!("service {} not found, skipped", act.name));
+            log::info!(target: "service", "service {} not found, skipped", act.name);
             return Outcome::Skipped;
         }
         Ok(Some(_)) => {}
@@ -285,7 +285,7 @@ fn restore_start(act: &ServiceAction, start: ServiceStart, delayed: Option<bool>
     match query_start(&act.name) {
         Ok(Some(_)) => {}
         Ok(None) => {
-            sys::info("service", &format!("service {} not found, skipped", act.name));
+            log::info!(target: "service", "service {} not found, skipped", act.name);
             return Outcome::Skipped;
         }
         Err(err) => return Outcome::Failed(err),

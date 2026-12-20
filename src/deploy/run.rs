@@ -1,3 +1,5 @@
+use log::Level;
+
 use crate::deploy::backend::DeployBackend;
 use crate::deploy::carry::CarryCommand;
 use crate::deploy::driver::LOG_RELATIVE;
@@ -32,32 +34,34 @@ impl RunLog {
         return;
     }
 
-    fn record(&mut self, level: crate::sys::Level, line: impl Into<String>) {
+    fn record(&mut self, level: Level, line: impl Into<String>) {
         let raw = line.into();
-        let formatted = crate::sys::log_at(level, "deploy", &raw);
-        if !formatted.is_empty() {
-            self.lines.push(formatted);
+        if level == Level::Debug && log::max_level() < Level::Debug {
+            return;
         }
+        log::log!(target: "deploy", level, "{raw}");
+        self.lines
+            .push(crate::sys::format_line(level, "deploy", &crate::sys::redact(&raw)));
         return;
     }
 
     pub(super) fn info(&mut self, line: impl Into<String>) {
-        self.record(crate::sys::Level::Info, line);
+        self.record(Level::Info, line);
         return;
     }
 
     pub(super) fn warn(&mut self, line: impl Into<String>) {
-        self.record(crate::sys::Level::Warn, line);
+        self.record(Level::Warn, line);
         return;
     }
 
     pub(super) fn error(&mut self, line: impl Into<String>) {
-        self.record(crate::sys::Level::Error, line);
+        self.record(Level::Error, line);
         return;
     }
 
     pub(super) fn debug(&mut self, line: impl Into<String>) {
-        self.record(crate::sys::Level::Debug, line);
+        self.record(Level::Debug, line);
         return;
     }
 
@@ -89,9 +93,10 @@ impl RunLog {
             Ok(()) => self.written = self.lines.len(),
             Err(err) if !self.warned_write => {
                 self.warned_write = true;
-                crate::sys::warn(
-                    "deploy",
-                    &format!("Can't write the install log at {}: {err}.", self.path),
+                log::warn!(
+                    target: "deploy",
+                    "Can't write the install log at {}: {err}.",
+                    self.path
                 );
             }
             Err(_) => {}
@@ -208,7 +213,7 @@ impl<'a> Run<'a> {
         if !script.trim().is_empty()
             && let Err(err) = self.backend.run_diskpart_script(&script)
         {
-            crate::sys::warn("deploy", &format!("Couldn't release the drive letters: {err}."));
+            log::warn!(target: "deploy", "Couldn't release the drive letters: {err}.");
         }
         return;
     }

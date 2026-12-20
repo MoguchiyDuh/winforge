@@ -84,7 +84,7 @@ pub(super) fn resolve_carry(
             source_root: source_root.clone(),
             destination_root,
             staging_root,
-            booted_windows_old_root: String::from(r"C:\Windows.old"),
+            booted_windows_old_root: String::from(r"%SystemDrive%\Windows.old"),
         },
         filter,
         decision,
@@ -104,18 +104,14 @@ pub(super) fn resolve_carry(
 
 pub(super) fn export_with_volume_identity(export: &RecoveryKeyExport) -> RecoveryKeyExport {
     let mut export = export.clone();
-    if export.volume_guid.is_some() || export.volume_label.is_some() {
+    if export.file_path.is_none()
+        || (export.volume_guid.is_some() && export.volume_label.is_some())
+    {
         return export;
     }
-    let Some(path) = export.file_path.as_deref() else {
+    let Some(root) = usb_root_for_running_exe() else {
         return export;
     };
-    let trimmed = path.trim();
-    let bytes = trimmed.as_bytes();
-    if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
-        return export;
-    }
-    let root = format!("{}:\\", trimmed[..1].to_ascii_uppercase());
     let (guid, label) = volume_identity(&root);
     if export.volume_guid.is_none() {
         export.volume_guid = guid;
@@ -124,6 +120,58 @@ pub(super) fn export_with_volume_identity(export: &RecoveryKeyExport) -> Recover
         export.volume_label = label;
     }
     return export;
+}
+
+fn usb_root_for_running_exe() -> Option<String> {
+    let exe = crate::deploy::backend::running_exe().ok()?;
+    if let Some(root) = root_from_stick_exe(&exe) {
+        return Some(root);
+    }
+    if crate::deploy::backend::is_winpe() {
+        for letter in b'C'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            let marker = Path::new(&root).join(r"ventoy\winforge\winforge.exe");
+            if marker.is_file() {
+                return Some(root);
+            }
+        }
+    }
+    return volume_root_from_path(&exe);
+}
+
+fn root_from_stick_exe(exe: &Path) -> Option<String> {
+    let winforge = exe.parent()?;
+    let ventoy = winforge.parent()?;
+    let root = ventoy.parent()?;
+    if !winforge
+        .file_name()?
+        .to_string_lossy()
+        .eq_ignore_ascii_case("winforge")
+    {
+        return None;
+    }
+    if !ventoy
+        .file_name()?
+        .to_string_lossy()
+        .eq_ignore_ascii_case("ventoy")
+    {
+        return None;
+    }
+    let text = root.to_string_lossy();
+    let trimmed = text.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    return Some(format!("{trimmed}\\"));
+}
+
+fn volume_root_from_path(path: &Path) -> Option<String> {
+    let text = path.to_string_lossy();
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Some(format!("{}:\\", (bytes[0] as char).to_ascii_uppercase()));
+    }
+    return None;
 }
 
 fn map_unlock_credential(unlock: Option<&BitLockerKey>) -> Option<UnlockCredential> {

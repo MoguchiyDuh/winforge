@@ -6,7 +6,6 @@ use std::thread;
 use crate::action::Outcome;
 use crate::executor::{self, AppOp, JobId, Target};
 use crate::schema::{App, Pack};
-use crate::sys;
 use crate::tui::model::TweakRef;
 use crate::winget::{self, AppTask, OpResult, ScanReport, WingetStatus};
 
@@ -179,7 +178,7 @@ impl Jobs {
         let executor = match executor::Executor::start(Arc::clone(&packs), options) {
             Ok(executor) => Some(executor),
             Err(message) => {
-                sys::error("executor", &format!("Background work unavailable: {message}"));
+                log::error!(target: "executor", "Background work unavailable: {message}");
                 let _ = tx.send(Event::Note(format!("Background work unavailable: {message}")));
                 journal_error = Some(message);
                 None
@@ -345,7 +344,7 @@ impl Jobs {
         if let Some(executor) = self.executor.take()
             && let Err(message) = executor.shutdown()
         {
-            sys::error("executor", &format!("Background worker shutdown failed: {message}"));
+            log::error!(target: "executor", "Background worker shutdown failed: {message}");
         }
     }
 
@@ -493,11 +492,11 @@ fn scan(tx: &Sender<Event>) {
     match winget::scan(&apps) {
         Ok(report) => {
             for error in &report.errors {
-                sys::warn("apps", &format!("App scan: {error}"));
+                log::warn!(target: "apps", "App scan: {error}");
             }
             for (id, scan) in &report.github {
                 if let Some(error) = &scan.error {
-                    sys::warn("apps", &format!("App scan for {id}: {error}"));
+                    log::warn!(target: "apps", "App scan for {id}: {error}");
                 }
             }
             let _ = tx.send(Event::ScanFinished {
@@ -506,7 +505,7 @@ fn scan(tx: &Sender<Event>) {
             });
         }
         Err(message) => {
-            sys::error("apps", &format!("App scan failed: {message}"));
+            log::error!(target: "apps", "App scan failed: {message}");
             let _ = tx.send(Event::ScanFinished {
                 report: None,
                 failed: true,
@@ -516,26 +515,26 @@ fn scan(tx: &Sender<Event>) {
 }
 
 fn repair(tx: &Sender<Event>) {
-    sys::info("winget", "WinGet repair started.");
+    log::info!(target: "winget", "WinGet repair started.");
     if !winget::available() {
         let _ = tx.send(Event::Note(String::from(
             "WinGet is missing. Installing it now (needs internet)…",
         )));
         if let Err(message) = winget::ensure() {
-            sys::error("winget", &format!("WinGet install failed: {message}"));
+            log::error!(target: "winget", "WinGet install failed: {message}");
         }
     }
     let mut done = 0;
     let mut failed = 0;
     match winget::repair() {
         Ok(text) => {
-            sys::info("winget", &text);
+            log::info!(target: "winget", "{text}");
             let _ = tx.send(Event::Note(text.clone()));
             let _ = tx.send(Event::WingetDone { message: text });
             done += 1;
         }
         Err(message) => {
-            sys::error("winget", &format!("WinGet repair failed: {message}"));
+            log::error!(target: "winget", "WinGet repair failed: {message}");
             let text = format!("WinGet repair failed: {message}.");
             let _ = tx.send(Event::Note(text.clone()));
             let _ = tx.send(Event::WingetDone { message: text });
@@ -553,7 +552,7 @@ fn repair(tx: &Sender<Event>) {
 }
 
 fn install_winget(tx: &Sender<Event>) {
-    sys::info("winget", "WinGet install started (needs internet).");
+    log::info!(target: "winget", "WinGet install started (needs internet).");
     let _ = tx.send(Event::Note(String::from(
         "Installing WinGet (needs internet)…",
     )));
@@ -562,13 +561,13 @@ fn install_winget(tx: &Sender<Event>) {
     match winget::ensure() {
         Ok(()) => {
             let text = String::from("WinGet installed.");
-            sys::info("winget", &text);
+            log::info!(target: "winget", "{text}");
             let _ = tx.send(Event::WingetDone { message: text });
             done += 1;
         }
         Err(message) => {
             let text = format!("WinGet install failed: {message}.");
-            sys::error("winget", &text);
+            log::error!(target: "winget", "{text}");
             let _ = tx.send(Event::WingetDone { message: text });
             failed += 1;
         }
@@ -595,7 +594,7 @@ fn mas(tx: &Sender<Event>) {
         }
         Err(message) => {
             failed += 1;
-            sys::error("mas", &message);
+            log::error!(target: "mas", "{message}");
             let _ = tx.send(Event::Note(format!("Activation failed: {message}.")));
         }
     }

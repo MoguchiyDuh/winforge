@@ -3,7 +3,7 @@ use std::fmt::Write;
 use super::LogonCommand;
 
 pub const FIRSTBOOT_SCRIPT_RELATIVE: &str = r"Windows\Setup\Scripts\winforge-firstboot.cmd";
-const FIRSTBOOT_SCRIPT_PATH: &str = r"C:\Windows\Setup\Scripts\winforge-firstboot.cmd";
+const FIRSTBOOT_SCRIPT_PATH: &str = r"%SystemRoot%\Setup\Scripts\winforge-firstboot.cmd";
 
 pub fn firstboot_logon_command() -> LogonCommand {
     return LogonCommand::new(
@@ -48,7 +48,9 @@ pub fn firstboot_script(
         );
         log_line(&mut out, "tweaks finished with exit code %errorlevel%");
         log_line(&mut out, "status of every tweak after the run:");
-        let _ = writeln!(out, "\"%WINFORGE_EXE%\" --list >>\"%WINFORGE_LOG%\" 2>&1");
+        let _ = writeln!(out, "\"%WINFORGE_EXE%\" --list >\"%WINFORGE_LOG%.tmp\" 2>&1");
+        let _ = writeln!(out, "type \"%WINFORGE_LOG%.tmp\" >>\"%WINFORGE_LOG%\"");
+        let _ = writeln!(out, "del /f /q \"%WINFORGE_LOG%.tmp\" >nul 2>&1");
         let _ = writeln!(out, "goto :winforge_tweaks_done");
         let _ = writeln!(out, ":winforge_missing");
         log_line(&mut out, "tweaks skipped because %WINFORGE_EXE% is missing");

@@ -338,7 +338,7 @@ encryption = "bitlocker"
 
 [bitlocker]
 pin = "123456"
-export = 'E:\winforge-bitlocker-recovery.txt'
+export = 'winforge-bitlocker-recovery.txt'
 show_on_screen = true
 
 [disk]
@@ -383,7 +383,7 @@ password = "wifi-secret"
         assert_eq!(bitlocker.pin.as_deref(), Some("123456"));
         assert_eq!(
             bitlocker.export.as_deref(),
-            Some(r"E:\winforge-bitlocker-recovery.txt")
+            Some(r"winforge-bitlocker-recovery.txt")
         );
         assert!(bitlocker.show_on_screen);
         let wifi = config.wifi.as_ref().unwrap();
@@ -621,7 +621,7 @@ encryption = "bitlocker"
 
 [bitlocker]
 pin = "123456"
-export = 'E:\winforge-bitlocker-recovery.txt'
+export = 'winforge-bitlocker-recovery.txt'
 show_on_screen = true
 
 [disk]
@@ -651,7 +651,7 @@ password = "wifi-secret"
         assert_eq!(options.bitlocker_pin.as_deref(), Some("123456"));
         assert_eq!(
             options.bitlocker_export.file_path.as_deref(),
-            Some(r"E:\winforge-bitlocker-recovery.txt")
+            Some(r"winforge-bitlocker-recovery.txt")
         );
         assert!(options.bitlocker_export.show_on_screen);
         assert_eq!(options.disk_bus, Some(Bus::Nvme));

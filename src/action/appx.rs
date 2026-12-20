@@ -65,7 +65,7 @@ fn apply_batch_with(
     let text = sys::output_text(&out);
     let (outcomes, logs) = parse_batch(actions, &text);
     for line in logs {
-        sys::info("appx", &line);
+        log::info!(target: "appx", "{line}");
     }
     let mut invalidate_needed = false;
     for (act, outcome) in actions.iter().zip(&outcomes) {

@@ -11,7 +11,7 @@ pub fn packs() -> Vec<Pack> {
         match toml::from_str::<Pack>(text) {
             Ok(pack) => out.extend(pack.for_target(os, build)),
             Err(err) => {
-                sys::error("catalog", &format!("pack {name} failed to parse: {err}"));
+                log::error!(target: "catalog", "pack {name} failed to parse: {err}");
                 eprintln!("winforge: pack {name} failed to parse: {err}");
             }
         }
@@ -25,7 +25,7 @@ pub fn all_packs() -> Vec<Pack> {
         match toml::from_str::<Pack>(text) {
             Ok(pack) => out.push(pack),
             Err(err) => {
-                sys::error("catalog", &format!("pack {name} failed to parse: {err}"));
+                log::error!(target: "catalog", "pack {name} failed to parse: {err}");
                 eprintln!("winforge: pack {name} failed to parse: {err}");
             }
         }
@@ -39,7 +39,7 @@ pub fn app_groups() -> Vec<AppGroup> {
         match toml::from_str::<AppGroup>(text) {
             Ok(group) => out.push(group),
             Err(err) => {
-                sys::error("catalog", &format!("app group {name} failed to parse: {err}"));
+                log::error!(target: "catalog", "app group {name} failed to parse: {err}");
                 eprintln!("winforge: app group {name} failed to parse: {err}");
             }
         }

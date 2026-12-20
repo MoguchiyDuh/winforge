@@ -55,7 +55,7 @@ Apps come from winget, the Microsoft Store or GitHub releases. Some have a fallb
 
 You need a [Ventoy](https://www.ventoy.net) stick with a Windows 10 or 11 ISO on it.
 
-1. On any Windows PC, run `winforge --prepare-usb E:` (your stick's letter). It copies winforge to `E:\ventoy\winforge\` and adds an entry to `E:\ventoy\ventoy.json` so Ventoy starts winforge when you boot the ISO. Add `--capture` to save this PC's name, region, keyboards, timezone and Wi-Fi to a config file on the stick.
+1. On any Windows PC, run `winforge --prepare-usb <drive>` (your stick's letter, for example `D:` or `E:`). It copies winforge to `<drive>\ventoy\winforge\` and adds an entry to `<drive>\ventoy\ventoy.json` so Ventoy starts winforge when you boot the ISO. Add `--capture` to save this PC's name, region, keyboards, timezone and Wi-Fi to a config file on the stick.
 2. Boot the target PC from the stick and pick the Windows ISO. Windows Setup's environment (WinPE) starts winforge instead of the normal installer.
 3. If the stick has `ventoy\winforge\deploy-config.toml`, the install runs without questions. Otherwise winforge walks you through it: disk, how to wipe it, layout, Windows edition, tweaks (the same list as above), account, region and keyboards. Press `?` for keys.
 4. winforge wipes and partitions the disk, writes Windows to it, applies the tweaks it can and restarts. Windows finishes setup on its own, with no setup screens, and stops at the sign-in screen.
@@ -66,7 +66,7 @@ Notes:
 - **Wipe choices:** *Quick* removes the partition table (old data is still recoverable). *Overwrite* writes zeros over the whole disk. *Secure erase* asks the drive's firmware to erase itself (NVMe Sanitize/Format or ATA SANITIZE) and refuses drives that can't. *Preserve* skips the wipe and keeps your selected old files in `C:\Windows.old`. The default is secure erase for SSDs, overwrite for hard disks, quick when unknown.
 - **Edition and activation:** you pick the edition from the ISO and no product key is written. Activate afterwards with your digital license or MAS.
 - **Language:** Windows keeps the ISO's language; your region and keyboards are set for the account.
-- **BitLocker** (optional): the disk is prepared in WinPE, and at first sign-in winforge adds the TPM (or TPM+PIN) protector, saves the recovery password to a file on the stick and turns protection on.
+- **BitLocker** (optional): the disk is prepared in WinPE, and at first sign-in winforge adds the TPM (or TPM+PIN) protector, saves the recovery password to a file on the stick and turns protection on. The export path is relative to the stick root (a leading drive letter is ignored), and winforge finds the stick by volume ID and label at first sign-in, so it works whatever drive letter the stick gets.
 
 Example `deploy-config.toml`:
 
@@ -80,7 +80,7 @@ encryption = "none"                 # none | bitlocker
 
 [bitlocker]                         # only with encryption = "bitlocker"
 pin = "123456"                      # optional, 6-20 digits; omit for TPM only
-export = 'E:\winforge-bitlocker-recovery.txt'
+export = 'winforge-bitlocker-recovery.txt'  # path on the USB stick; no drive letter needed
 show_on_screen = false
 
 [disk]
@@ -118,7 +118,7 @@ Names are tweak ids (see `--list`), `<category>:all`, or `all`. `--jobs <n>` set
 
 ## Logs
 
-Everything goes to `C:\ProgramData\winforge\logs\winforge.log`: tweak runs, app installs, the USB install, the first sign-in run (with the status of every tweak at the end) and BitLocker setup. In WinPE the log is `ventoy\winforge\logs\winforge.log` on the stick. `--verbose` adds the output of every tool. If something goes wrong, this file is what to send.
+winforge and live-killer share one logger: timestamped records in `logs\winforge.log`. On a USB stick the log sits next to the exe (`ventoy\winforge\logs\winforge.log` on the prepared stick); on an installed system it is always `C:\ProgramData\winforge\logs\winforge.log`, wherever the exe runs. This covers tweak runs, app installs, the USB install, WinPE, the first sign-in run (with the status of every tweak at the end) and BitLocker setup. Over 2 MB the log moves to `winforge.log.old` at the next start. Only one winforge runs at a time; a second one exits with "winforge is already running". `--verbose` adds the output of every tool. If something goes wrong, this file is what to send.
 
 ## Pitfalls
 

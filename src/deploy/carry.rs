@@ -637,7 +637,7 @@ impl ReownPlan {
 }
 
 pub fn reown_plan(windows_old_root: &str, account: &str) -> Result<ReownPlan, String> {
-    validate_root(windows_old_root, "Windows.old folder")?;
+    validate_booted_windows_old_root(windows_old_root)?;
     validate_account_name(account)?;
     let root = windows_old_root.trim().trim_end_matches(['\\', '/']).to_owned();
     let grant = format!("{account}:(OI)(CI)F");
@@ -763,10 +763,7 @@ pub fn build_plan(request: &CarryPlanRequest) -> Result<CarryPlan, String> {
     request.filter.validate()?;
     validate_root(&request.roots.source_root, "source folder")?;
     validate_root(&request.roots.destination_root, "destination folder")?;
-    validate_root(
-        &request.roots.booted_windows_old_root,
-        "existing Windows.old folder",
-    )?;
+    validate_booted_windows_old_root(&request.roots.booted_windows_old_root)?;
     let unlock_command =
         require_source_unlocked(request.source_locked, request.unlock.as_ref(), &request.source_drive)?;
     let firstboot = if request.reown {
@@ -904,6 +901,19 @@ fn join_root(root: &str, relative: &str) -> String {
         return rel.replace('/', "\\");
     }
     return format!("{base}\\{}", rel.replace('/', "\\"));
+}
+
+fn validate_booted_windows_old_root(root: &str) -> Result<(), String> {
+    let trimmed = root.trim();
+    let prefix = r"%SystemDrive%\";
+    if trimmed == root
+        && trimmed.len() > prefix.len()
+        && trimmed.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        && !trimmed.contains("..")
+    {
+        return Ok(());
+    }
+    return validate_root(root, "existing Windows.old folder");
 }
 
 fn validate_root(root: &str, label: &str) -> Result<(), String> {

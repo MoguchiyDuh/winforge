@@ -8,6 +8,8 @@ mod elevation;
 mod engine;
 mod executor;
 pub mod journal;
+#[path = "../shared/logger.rs"]
+mod logger;
 mod mas;
 pub mod offline;
 mod schema;
@@ -69,7 +71,7 @@ Install Windows from a USB stick (deploy):
   --wipe <mode>                    wipe = media default; legacy aliases zero-fill, crypto-erase
   winforge --from-config <toml> --image <path> [deploy options]
   --drivers <dir>                  add .inf drivers to the install image
-  --bitlocker-export <path>        save the recovery password to a file on the USB stick
+  --bitlocker-export <path>        save the recovery password to a file on the USB stick (relative path)
   --bitlocker-screen               show the recovery password on screen
   --bitlocker-pin <digits>         set a TPM startup PIN (6 to 20 digits; default TPM only)
   --carry-reown                    give your old Windows.old files to the new user
@@ -96,29 +98,29 @@ struct Cli {
 fn report_error(message: &str) {
     let text = sys::redact(message);
     eprintln!("winforge: {text}");
-    sys::error("main", &text);
+    log::error!(target: "main", "{text}");
 }
 
 fn main() -> ExitCode {
     sys::cleanup_stale_err_logs();
-    if std::env::args().skip(1).any(|arg| arg == "--verbose") {
-        sys::set_debug(true);
-    }
-    sys::init_log();
-    sys::info(
-        "main",
-        &format!(
-            "winforge start v{} pid {}",
-            env!("CARGO_PKG_VERSION"),
-            std::process::id()
-        ),
+    sys::init_log(std::env::args().skip(1).any(|arg| arg == "--verbose"));
+    log::info!(
+        target: "main",
+        "winforge start v{} pid {}",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id()
     );
+    if let Err(message) = sys::claim_instance() {
+        report_error(&message);
+        maybe_wait();
+        return ExitCode::FAILURE;
+    }
     let code = run();
     sys::shutdown_hosts();
     if code == ExitCode::SUCCESS {
-        sys::info("main", "winforge exit ok");
+        log::info!(target: "main", "winforge exit ok");
     } else {
-        sys::error("main", "winforge exit failure");
+        log::error!(target: "main", "winforge exit failure");
     }
     if code != ExitCode::SUCCESS
         && !deploy::backend::is_winpe()
@@ -161,7 +163,7 @@ fn run() -> ExitCode {
         }
         if !sys::is_admin() {
             let message = "Not running as administrator. Some statuses may show as unknown.";
-            sys::warn("main", message);
+            log::warn!(target: "main", "{message}");
             eprintln!("winforge: {message}");
         }
         return cmd_list();
@@ -233,7 +235,7 @@ fn cmd_winget_repair() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(message) => {
-            sys::error("main", &format!("WinGet repair failed: {message}"));
+            log::error!(target: "main", "WinGet repair failed: {message}");
             println!("{}", err(&format!("winforge: {message}")));
             for line in sys::log_tail(40) {
                 println!("  {}", dim(&line));
@@ -332,7 +334,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
 
 fn skip_unavailable(spec: &str) {
     let message = format!("Skipping '{spec}': it isn't available on this Windows version.");
-    sys::warn("main", &message);
+    log::warn!(target: "main", "{message}");
     eprintln!("winforge: {message}");
     return;
 }
@@ -405,7 +407,7 @@ fn execute(packs: &[Pack], selection: &Selection, cli: &Cli) -> ExitCode {
     }
     for id in &skipped {
         let message = format!("Skipping '{id}': it needs administrator rights.");
-        sys::warn("main", &message);
+        log::warn!(target: "main", "{message}");
         eprintln!("winforge: {message}");
     }
     if runnable.is_empty() {
@@ -462,7 +464,7 @@ fn execute(packs: &[Pack], selection: &Selection, cli: &Cli) -> ExitCode {
         Ok(run) => run,
         Err(message) => {
             let message = sys::redact(&message);
-            sys::error("main", &format!("Executor failed: {message}"));
+            log::error!(target: "main", "Executor failed: {message}");
             println!("{}", err(&format!("winforge: {message}")));
             if !skipped.is_empty() {
                 print_skipped_summary(skipped.len());
@@ -504,7 +506,7 @@ fn print_skipped_summary(count: usize) {
             "Skipped {count} tweaks that need administrator rights. Run winforge from an elevated console to apply them."
         )
     };
-    sys::warn("main", &text);
+    log::warn!(target: "main", "{text}");
     eprintln!("winforge: {text}");
 }
 
@@ -517,7 +519,7 @@ fn journal_path_for_run() -> PathBuf {
 
 fn journal_gate(path: &std::path::Path) -> Option<String> {
     let message = journal::Journal::open(path.to_path_buf()).err()?;
-    sys::error("main", &format!("Undo information unavailable: {message}"));
+    log::error!(target: "main", "Undo information unavailable: {message}");
     println!("{}", err(&format!("winforge: {message}")));
     println!(
         "{}",
@@ -688,7 +690,7 @@ fn parse_deploy_args(
                 let value = deploy_value(
                     rest,
                     index,
-                    "--bitlocker-export needs a file path on the USB stick.",
+                    "--bitlocker-export needs a file path on the USB stick, such as winforge-bitlocker-recovery.txt.",
                 )?;
                 overrides.bitlocker_export = Some(value.to_owned());
                 index += 2;
@@ -829,7 +831,7 @@ fn run_prepare_usb(args: &[String]) -> ExitCode {
             if options.capture && !sys::is_admin() && !report.wifi_captured {
                 let message =
                     "Not running as administrator, so the Wi-Fi password was not captured.";
-                sys::warn("main", message);
+                log::warn!(target: "main", "{message}");
                 eprintln!("winforge: {message}");
             }
             for line in &report.lines {
@@ -1128,7 +1130,7 @@ fn gate_build() -> Option<ExitCode> {
         let message = format!(
             "Windows build {build} is too old. Build {MIN_BUILD} (1809) or newer is required."
         );
-        sys::error("main", &format!("cli refused: {message}"));
+        log::error!(target: "main", "cli refused: {message}");
         println!("winforge: {message}");
         maybe_wait();
         return Some(ExitCode::from(1));
@@ -1139,7 +1141,7 @@ fn gate_build() -> Option<ExitCode> {
 fn warn_foreign_user() {
     if let Some(warning) = sys::foreign_user_warning() {
         println!("{}", warn(&format!("winforge: {warning}")));
-        sys::warn("main", &warning);
+        log::warn!(target: "main", "{warning}");
     }
     return;
 }
@@ -1157,12 +1159,12 @@ fn gate_tui() -> Option<ExitCode> {
         }
         match sys::elevate(&relaunch) {
             Ok(()) => {
-                sys::info("main", "relaunched elevated");
+                log::info!(target: "main", "relaunched elevated");
                 return Some(ExitCode::SUCCESS);
             }
             Err(message) => {
                 println!("winforge: {message}");
-                sys::error("main", &format!("Elevation failed: {message}"));
+                log::error!(target: "main", "Elevation failed: {message}");
                 maybe_wait();
                 return Some(ExitCode::FAILURE);
             }
@@ -1186,7 +1188,7 @@ fn require_admin(message: &str) -> Option<ExitCode> {
     if sys::is_admin() {
         return None;
     }
-    sys::error("main", &format!("cli refused: {message}"));
+    log::error!(target: "main", "cli refused: {message}");
     eprintln!("winforge: {message}");
     return Some(ExitCode::FAILURE);
 }

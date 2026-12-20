@@ -1,11 +1,9 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::io;
 
 use winreg::enums::{
-    HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_QUERY_VALUE,
-    KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_DWORD, REG_DWORD_BIG_ENDIAN, REG_EXPAND_SZ,
-    REG_FULL_RESOURCE_DESCRIPTOR, REG_LINK, REG_MULTI_SZ, REG_NONE, REG_QWORD,
+    KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_DWORD, REG_DWORD_BIG_ENDIAN,
+    REG_EXPAND_SZ, REG_FULL_RESOURCE_DESCRIPTOR, REG_LINK, REG_MULTI_SZ, REG_NONE, REG_QWORD,
     REG_RESOURCE_LIST, REG_RESOURCE_REQUIREMENTS_LIST, REG_SZ,
 };
 use winreg::{HKEY, RegKey, RegValue};
@@ -13,6 +11,9 @@ use winreg::{HKEY, RegKey, RegValue};
 use super::{Outcome, Status, Which};
 use crate::journal::RegistryState;
 use crate::schema::{DeleteWord, RegType, RegistryAction, RegistryValue, Value};
+
+#[path = "../../shared/registry.rs"]
+mod shared;
 
 pub fn current(act: &RegistryAction, oneway: bool) -> (Status, String) {
     let cur = match read_current(&act.path, &act.name) {
@@ -194,17 +195,16 @@ fn change(act: &RegistryAction, which: Which) -> Outcome {
 }
 
 fn split_path(path: &str) -> Result<(HKEY, &str), String> {
-    let Some((head, rest)) = path.split_once('\\') else {
-        return Err(format!("registry path is missing a hive prefix: {path}"));
+    return match shared::split_path(path) {
+        Ok(parts) => Ok(parts),
+        Err(shared::SplitError::MissingHive) => {
+            Err(format!("registry path is missing a hive prefix: {path}"))
+        }
+        Err(shared::SplitError::UnknownHive(head)) => Err(format!(
+            "unknown registry hive prefix: {}",
+            head.to_ascii_uppercase()
+        )),
     };
-    let hive = match head.to_ascii_uppercase().as_str() {
-        "HKLM" => HKEY_LOCAL_MACHINE,
-        "HKCU" => HKEY_CURRENT_USER,
-        "HKU" => HKEY_USERS,
-        "HKCR" => HKEY_CLASSES_ROOT,
-        other => return Err(format!("unknown registry hive prefix: {other}")),
-    };
-    return Ok((hive, rest));
 }
 
 fn read_current(path: &str, name: &str) -> Result<Option<RegValue<'static>>, String> {
@@ -490,7 +490,7 @@ fn restore_value(act: &RegistryAction, state: &RegistryState) -> Outcome {
     let key = match root.open_subkey_with_flags(subkey, KEY_QUERY_VALUE | KEY_SET_VALUE) {
         Ok(key) => key,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            crate::sys::info("registry", &format!("registry key {} not found, skipped", act.path));
+            log::info!(target: "registry", "registry key {} not found, skipped", act.path);
             return Outcome::Skipped;
         }
         Err(err) => {
@@ -538,7 +538,7 @@ fn remove_created(root: &RegKey, subkey: &str, created: &[String]) -> Result<(),
     if created.is_empty() {
         return Ok(());
     }
-    let Some((start, segments)) = created_range(subkey, created) else {
+    let Some((start, segments)) = shared::created_range(subkey, created) else {
         return Ok(());
     };
     for depth in (1..=created.len()).rev() {
@@ -548,84 +548,16 @@ fn remove_created(root: &RegKey, subkey: &str, created: &[String]) -> Result<(),
     return Ok(());
 }
 
-fn created_range<'a>(subkey: &'a str, created: &[String]) -> Option<(usize, Vec<&'a str>)> {
-    if created.is_empty() {
-        return None;
-    }
-    let segments: Vec<&str> = subkey.split('\\').filter(|part| !part.is_empty()).collect();
-    if segments.len() < created.len() {
-        return None;
-    }
-    let start = segments.len() - created.len();
-    for (offset, segment) in created.iter().enumerate() {
-        if !segments[start + offset].eq_ignore_ascii_case(segment) {
-            return None;
-        }
-    }
-    return Some((start, segments));
-}
-
 pub fn created_paths(path: &str, created: &[String]) -> Vec<String> {
-    if created.is_empty() {
-        return Vec::new();
-    }
-    let Some((head, subkey)) = path.split_once('\\') else {
-        return Vec::new();
-    };
-    let Some((start, segments)) = created_range(subkey, created) else {
-        return Vec::new();
-    };
-    let mut paths = Vec::with_capacity(created.len());
-    for depth in 1..=created.len() {
-        paths.push(format!("{head}\\{}", segments[..start + depth].join("\\")));
-    }
-    return paths;
-}
-
-fn key_depth(path: &str) -> usize {
-    return path.bytes().filter(|byte| *byte == b'\\').count();
+    return shared::created_paths(path, created);
 }
 
 pub fn sweep_created(paths: &[String]) -> Vec<String> {
-    let mut unique: BTreeMap<String, String> = BTreeMap::new();
-    for path in paths {
-        let key = path.to_lowercase();
-        unique.entry(key).or_insert_with(|| path.clone());
+    let result = shared::sweep_created(paths);
+    for err in &result.errors {
+        log::warn!(target: "registry", "created key sweep failed: {err}");
     }
-    let mut ordered: Vec<String> = unique.into_values().collect();
-    ordered.sort_by(|left, right| {
-        key_depth(right)
-            .cmp(&key_depth(left))
-            .then_with(|| right.len().cmp(&left.len()))
-            .then_with(|| left.cmp(right))
-    });
-    let mut removed = Vec::new();
-    for path in ordered {
-        match delete_empty_path(&path) {
-            Ok(true) => removed.push(path),
-            Ok(false) => {}
-            Err(err) => crate::sys::warn("registry", &format!("created key sweep failed: {err}")),
-        }
-    }
-    return removed;
-}
-
-fn delete_empty_path(path: &str) -> Result<bool, String> {
-    let (hive, subkey) = split_path(path)?;
-    let root = RegKey::predef(hive);
-    let key = match root.open_subkey_with_flags(subkey, KEY_READ) {
-        Ok(key) => key,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(err) => return Err(format!("cannot open registry key {path}: {err}")),
-    };
-    if key.enum_keys().next().is_some() || key.enum_values().next().is_some() {
-        return Ok(false);
-    }
-    return match root.delete_subkey(subkey) {
-        Ok(()) => Ok(true),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(err) => Err(format!("cannot delete registry key {path}: {err}")),
-    };
+    return result.removed;
 }
 
 fn delete_if_empty(root: &RegKey, path: &str) -> Result<(), String> {
@@ -648,6 +580,7 @@ fn delete_if_empty(root: &RegKey, path: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::sync::{Mutex, MutexGuard};
+    use winreg::enums::HKEY_CURRENT_USER;
 
     const TEST_ROOT: &str = r"Software\winforge-test";
 

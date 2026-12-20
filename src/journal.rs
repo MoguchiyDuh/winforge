@@ -5,12 +5,17 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Outcome, registry, service, task};
+use crate::logger::paths;
 use crate::schema::{Action, ServiceStart};
+
+#[path = "../shared/storage.rs"]
+mod storage;
+
+pub use crate::logger::time::{now_rfc3339, rfc3339_from_unix};
 
 pub const VERSION: u32 = 1;
 pub const FILE_NAME: &str = "journal.json";
@@ -235,18 +240,7 @@ impl Journal {
     pub fn save(&self) -> Result<(), String> {
         let text = serde_json::to_string_pretty(&self.data)
             .map_err(|err| format!("cannot serialize journal: {err}"))?;
-        if let Some(parent) = self.path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|err| {
-                format!("cannot create journal directory {}: {err}", parent.display())
-            })?;
-        }
-        let temp = temp_path(&self.path);
-        fs::write(&temp, text.as_bytes())
-            .map_err(|err| format!("cannot write journal {}: {err}", temp.display()))?;
-        fs::rename(&temp, &self.path)
-            .map_err(|err| format!("cannot replace journal {}: {err}", self.path.display()))?;
+        storage::save_atomic(&self.path, text.as_bytes())?;
         return Ok(());
     }
 }
@@ -310,16 +304,13 @@ pub fn run(mut journal: Journal, rx: Receiver<Msg>) {
             journal.apply(&next);
         }
         if let Err(err) = journal.save() {
-            crate::sys::error("journal", &format!("journal save failed: {err}"));
+            log::error!(target: "journal", "journal save failed: {err}");
         }
     }
 }
 
 pub fn default_path() -> PathBuf {
-    let base = env::var_os("ProgramData")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-    return base.join("winforge").join(FILE_NAME);
+    return paths::winforge_dir().join(FILE_NAME);
 }
 
 pub fn user_path() -> PathBuf {
@@ -328,7 +319,7 @@ pub fn user_path() -> PathBuf {
         .unwrap_or_else(|| {
             env::var_os("USERPROFILE")
                 .map(|profile| PathBuf::from(profile).join("AppData").join("Local"))
-                .unwrap_or_else(|| PathBuf::from(r"C:\Users\Default\AppData\Local"))
+                .unwrap_or_else(|| paths::system_drive_path(r"Users\Default\AppData\Local"))
         });
     return base.join("winforge").join(FILE_NAME);
 }
@@ -356,15 +347,6 @@ pub fn user_path_for_sid(sid: &str) -> Option<PathBuf> {
             .join("winforge")
             .join(FILE_NAME),
     );
-}
-
-fn temp_path(path: &Path) -> PathBuf {
-    let mut name = path
-        .file_name()
-        .map(|name| name.to_os_string())
-        .unwrap_or_else(|| FILE_NAME.into());
-    name.push(".tmp");
-    return path.with_file_name(name);
 }
 
 pub fn current_user_sid() -> Option<String> {
@@ -449,35 +431,6 @@ pub fn sweep_created(paths: &[String]) -> Vec<String> {
         format!("{path}\\{name}")
     };
     return format!("task:{full}").to_lowercase();
-}
-
-pub fn now_rfc3339() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|diff| diff.as_secs())
-        .unwrap_or(0);
-    return rfc3339_from_unix(secs);
-}
-
-pub fn rfc3339_from_unix(secs: u64) -> String {
-    let days = (secs / 86400) as i64;
-    let rem = secs % 86400;
-    let z = days + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    return format!(
-        "{year:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    );
 }
 
 #[cfg(test)]
@@ -882,7 +835,7 @@ mod tests {
         }
         journal.save().unwrap();
         assert!(path.exists());
-        assert!(!temp_path(&path).exists());
+        assert!(!storage::temp_path(&path).exists());
         let loaded = Journal::open(path.clone()).unwrap();
         assert_eq!(loaded.entries(), journal.entries());
         assert_eq!(loaded.path(), path.as_path());

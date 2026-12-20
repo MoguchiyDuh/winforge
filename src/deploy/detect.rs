@@ -102,6 +102,11 @@ fn registry_key_exists(path: &str) -> bool {
 fn wpeutil_path() -> Option<PathBuf> {
     let root = env::var_os("SystemRoot")
         .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("SystemDrive")
+                .map(PathBuf::from)
+                .map(|drive| drive.join("Windows"))
+        })
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let path = root.join("System32").join("wpeutil.exe");
     if path.is_file() {

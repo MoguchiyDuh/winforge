@@ -324,7 +324,7 @@ fn run_winget_script(force: bool) -> Result<String, String> {
     let out = sys::run_script_args(script, extra, sys::TIMEOUT_WINGET_SCRIPT)?;
     let text = sys::output_text(&out);
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        sys::debug("winget", &format!("winget.ps1: {}", line.trim()));
+        log::debug!(target: "winget", "winget.ps1: {}", line.trim());
     }
     if !out.status.success() {
         let lines: Vec<&str> = text
@@ -739,10 +739,11 @@ fn execute_winget(app: &App, task: AppTask) -> OpResult {
     let mut code = code;
     let mut text = text;
     if retry_machine_scope(app, task, code) {
-        sys::info("winget", &format!(
+        log::info!(
+            target: "winget",
             "winget install {}: user-scope portable blocked while elevated, retrying with machine scope",
             app.id
-        ));
+        );
         let args = task_args_scoped(app, task, true);
         match run_winget(&exe, &args) {
             Ok(result) => {
@@ -755,20 +756,22 @@ fn execute_winget(app: &App, task: AppTask) -> OpResult {
     if code != 0
         && let Some(line) = text.lines().rev().find(|line| !line.trim().is_empty())
     {
-        sys::error("winget", &format!(
+        log::error!(
+            target: "winget",
             "winget {} {} [{}] failed: {}",
             task.verb(),
             app.id,
             app.package_id(),
             line.trim()
-        ));
+        );
     }
-    sys::info("winget", &format!(
+    log::info!(
+        target: "winget",
         "winget {} {} [{}] exit {code}",
         task.verb(),
         app.id,
         app.package_id()
-    ));
+    );
     return classify(task, code);
 }
 
@@ -1039,10 +1042,13 @@ fn github_install(app: &App) -> OpResult {
     if let Err(err) = download(&asset.url, &path) {
         return OpResult::Failed(err);
     }
-    sys::info("winget", &format!(
+    log::info!(
+        target: "winget",
         "github {}: {} {}",
-        app.id, release.tag_name, asset.name
-    ));
+        app.id,
+        release.tag_name,
+        asset.name
+    );
     let result = run_installer(&path, app.args.as_deref());
     let _ = fs::remove_file(&path);
     return result;
@@ -1142,9 +1148,9 @@ fn run_process(program: &Path, args: &[String], msi: bool) -> OpResult {
             .rev()
             .find(|line| !line.trim().is_empty())
     {
-        sys::warn("installer", &format!("{}: {}", program.display(), line.trim()));
+        log::warn!(target: "installer", "{}: {}", program.display(), line.trim());
     }
-    sys::info("installer", &format!("{} exit {code}", program.display()));
+    log::info!(target: "installer", "{} exit {code}", program.display());
     return classify_installer(code, msi);
 }
 
@@ -1425,10 +1431,13 @@ fn portable_install(app: &App) -> OpResult {
     if let Err(err) = download(&asset.url, &temp) {
         return OpResult::Failed(err);
     }
-    sys::info("winget", &format!(
+    log::info!(
+        target: "winget",
         "github {}: {} {} (portable)",
-        app.id, release.tag_name, asset.name
-    ));
+        app.id,
+        release.tag_name,
+        asset.name
+    );
     let extension = asset.extension().to_lowercase();
     let result = match extension.as_str() {
         "zip" => extract_zip(&temp, &plan),
@@ -1579,7 +1588,7 @@ fn run_post_step(program: &str, args: &[String], path: &str) -> Result<(), Strin
     };
     let text = sys::output_text(&out);
     for line in text.lines().filter(|line| !line.trim().is_empty()).take(3) {
-        sys::debug("post", &format!("post: {}", line.trim()));
+        log::debug!(target: "post", "post: {}", line.trim());
     }
     if !out.status.success() {
         return Err(format!("exit {}", out.status.code().unwrap_or(-1)));

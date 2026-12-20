@@ -176,7 +176,7 @@ mod tests {
         assert!(oobe.contains("<SynchronousCommand wcm:action=\"add\">"));
         assert!(oobe.contains("<Order>1</Order>"));
         assert!(oobe.contains(
-            "<CommandLine>cmd.exe /c &quot;C:\\Windows\\Setup\\Scripts\\winforge-firstboot.cmd&quot;</CommandLine>"
+            "<CommandLine>cmd.exe /c &quot;%SystemRoot%\\Setup\\Scripts\\winforge-firstboot.cmd&quot;</CommandLine>"
         ));
         assert!(!oobe.contains("UILanguage"));
         return;
@@ -277,12 +277,15 @@ mod tests {
             .find("\"%WINFORGE_EXE%\" --select nagle-off folder-type-discovery --apply --yes")
             .expect("apply command");
         let status = script
-            .find("\"%WINFORGE_EXE%\" --list >>\"%WINFORGE_LOG%\" 2>&1")
+            .find("\"%WINFORGE_EXE%\" --list >\"%WINFORGE_LOG%.tmp\" 2>&1")
             .expect("status line");
+        let status_append = script
+            .find("type \"%WINFORGE_LOG%.tmp\" >>\"%WINFORGE_LOG%\"")
+            .expect("status append line");
         let scrub = script
             .find("del /f /q \"%SystemRoot%\\Panther\\unattend.xml\"")
             .expect("scrub line");
-        assert!(setup < apply && apply < status && status < scrub);
+        assert!(setup < apply && apply < status && status < status_append && status_append < scrub);
         assert!(script.contains("if not exist \"%WINFORGE_EXE%\" goto :winforge_missing"));
         assert!(script.contains("first logon: tweaks finished with exit code %errorlevel%"));
         assert!(!script.contains("%errorlevel%>>"));
@@ -301,7 +304,7 @@ mod tests {
         assert!(empty.contains("del /f /q \"%SystemRoot%\\Panther\\unattend.xml\""));
         assert_eq!(
             firstboot_logon_command().command_line,
-            r#"cmd.exe /c "C:\Windows\Setup\Scripts\winforge-firstboot.cmd""#
+            r#"cmd.exe /c "%SystemRoot%\Setup\Scripts\winforge-firstboot.cmd""#
         );
         assert_eq!(FIRSTBOOT_SCRIPT_RELATIVE, r"Windows\Setup\Scripts\winforge-firstboot.cmd");
         return;

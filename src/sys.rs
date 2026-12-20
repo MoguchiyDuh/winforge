@@ -1,48 +1,47 @@
-use std::cell::RefCell;
 use std::env;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, LocalFree};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LocalFree,
+};
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{
-    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
+    GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::System::Console::{
     ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE,
     STD_OUTPUT_HANDLE, SetConsoleMode,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, GetCurrentProcess, OpenProcess, OpenProcessToken,
+    CREATE_NO_WINDOW, CreateMutexW, GetCurrentProcess, OpenProcess, OpenProcessToken,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
 use crate::schema::{Build, Os};
 
+#[allow(dead_code)]
+#[path = "../shared/win.rs"]
+mod win;
+#[allow(unused_imports)]
+pub use win::{
+    drain, from_wide_nul, is_admin, output_text, powershell_exe, run, run_env, system32, to_wide,
+    wait_captured, wide, wide_path,
+};
+
 pub const TIMEOUT_PROBE: Duration = Duration::from_secs(30);
 pub const TIMEOUT_SCRIPT: Duration = Duration::from_secs(900);
 pub const TIMEOUT_WINGET_INSTALL: Duration = Duration::from_secs(1800);
 pub const TIMEOUT_WINGET_SCRIPT: Duration = Duration::from_secs(900);
-
-pub fn system32(rel: &str) -> PathBuf {
-    let root = env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    return root.join("System32").join(rel);
-}
-
-pub fn powershell_exe() -> PathBuf {
-    return system32(r"WindowsPowerShell\v1.0\powershell.exe");
-}
 
 pub fn cmd_exe() -> PathBuf {
     return system32("cmd.exe");
@@ -144,26 +143,6 @@ pub fn current_os() -> Option<Os> {
     return *OS.get_or_init(|| windows_build().ok().map(Os::from_build));
 }
 
-pub fn is_admin() -> bool {
-    unsafe {
-        let mut token = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return false;
-        }
-        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
-        let mut returned = 0u32;
-        let ok = GetTokenInformation(
-            token,
-            TokenElevation,
-            &mut elevation as *mut TOKEN_ELEVATION as *mut core::ffi::c_void,
-            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
-            &mut returned,
-        );
-        CloseHandle(token);
-        return ok != 0 && elevation.TokenIsElevated != 0;
-    }
-}
-
 static ORIGIN_SID: OnceLock<Option<String>> = OnceLock::new();
 
 pub fn set_origin_sid(sid: Option<String>) {
@@ -220,6 +199,38 @@ pub fn current_user_sid() -> Option<String> {
     }
 }
 
+static INSTANCE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn claim_instance() -> Result<(), String> {
+    let name = to_wide(r"Global\winforge");
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        let code = GetLastError();
+        if handle.is_null() {
+            if code == ERROR_ACCESS_DENIED {
+                return Err(String::from("winforge is already running."));
+            }
+            return Err(format!("Couldn't create the single-instance lock: error {code}."));
+        }
+        if code == ERROR_ALREADY_EXISTS {
+            CloseHandle(handle);
+            return Err(String::from("winforge is already running."));
+        }
+        INSTANCE.store(handle as usize, Ordering::SeqCst);
+    }
+    return Ok(());
+}
+
+pub fn release_instance() {
+    let handle = INSTANCE.swap(0, Ordering::SeqCst);
+    if handle != 0 {
+        unsafe {
+            CloseHandle(handle as HANDLE);
+        }
+    }
+    return;
+}
+
 pub fn elevate(args: &[String]) -> Result<(), String> {
     let exe = env::current_exe()
         .map_err(|err| format!("Couldn't find the winforge exe path: {err}."))?
@@ -246,6 +257,7 @@ pub fn elevate(args: &[String]) -> Result<(), String> {
         Some(wide) => wide.as_ptr(),
         None => std::ptr::null(),
     };
+    release_instance();
     unsafe {
         let result = ShellExecuteW(
             std::ptr::null_mut(),
@@ -260,32 +272,6 @@ pub fn elevate(args: &[String]) -> Result<(), String> {
         }
         return Err(String::from("Administrator rights are needed. Approve the Windows prompt and try again."));
     }
-}
-
-pub fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<Output, String> {
-    return run_env(program, args, None, timeout);
-}
-
-pub fn run_env(
-    program: &Path,
-    args: &[&str],
-    env: Option<(&str, &str)>,
-    timeout: Duration,
-) -> Result<Output, String> {
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some((key, value)) = env {
-        command.env(key, value);
-    }
-    let child = command
-        .spawn()
-        .map_err(|err| format!("Couldn't run {}: {err}.", program.display()))?;
-    return wait_captured(child, timeout, &program.display().to_string());
 }
 
 pub fn split_args(text: &str) -> Vec<String> {
@@ -823,7 +809,8 @@ pub fn cleanup_stale_err_logs() {
 const APPX_WORKER_CLEANUP: &str = "$ErrorActionPreference = 'SilentlyContinue'\n\
 $tasks = @(Get-ScheduledTask -TaskName 'winforge-appx-*' -ErrorAction SilentlyContinue)\n\
 foreach ($item in $tasks) { Unregister-ScheduledTask -TaskName $item.TaskName -TaskPath $item.TaskPath -Confirm:$false -ErrorAction SilentlyContinue }\n\
-$files = @(Get-ChildItem -Path 'C:\\ProgramData\\winforge\\appx-remove-*.ps1', 'C:\\ProgramData\\winforge\\appx-remove-*.result' -ErrorAction SilentlyContinue)\n\
+$dir = Join-Path $env:ProgramData 'winforge'\n\
+$files = @(Get-ChildItem -Path (Join-Path $dir 'appx-remove-*.ps1'), (Join-Path $dir 'appx-remove-*.result') -ErrorAction SilentlyContinue)\n\
 foreach ($entry in $files) { Remove-Item -LiteralPath $entry.FullName -Force -ErrorAction SilentlyContinue }\n\
 Write-Output (\"Removed {0} scheduled task entries and {1} leftover files.\" -f $tasks.Count, $files.Count)\n\
 exit 0\n";
@@ -857,63 +844,6 @@ fn ps_host_run_on(lane: Lane, line: &str, timeout: Duration) -> Result<Output, S
 }
 
 
-fn wait_captured(mut child: Child, timeout: Duration, program: &str) -> Result<Output, String> {
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let stdout_reader = thread::spawn(move || drain(stdout));
-    let stderr_reader = thread::spawn(move || drain(stderr));
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = stdout_reader.join();
-                    let _ = stderr_reader.join();
-                    return Err(format!("{program} timed out after {timeout:?}."));
-                }
-                thread::sleep(Duration::from_millis(100));
-            }
-            Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("Couldn't wait for {program}: {err}."));
-            }
-        }
-    };
-    let stdout_bytes = stdout_reader.join().unwrap_or_default();
-    let stderr_bytes = stderr_reader.join().unwrap_or_default();
-    return Ok(Output {
-        status,
-        stdout: stdout_bytes,
-        stderr: stderr_bytes,
-    });
-}
-
-fn drain<R: Read>(pipe: Option<R>) -> Vec<u8> {
-    let Some(mut pipe) = pipe else {
-        return Vec::new();
-    };
-    let mut buf = Vec::new();
-    let _ = pipe.read_to_end(&mut buf);
-    return buf;
-}
-
-pub fn output_text(out: &Output) -> String {
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let mut text = stdout.trim_end().to_owned();
-    if !stderr.trim().is_empty() {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(stderr.trim_end());
-    }
-    return text;
-}
-
 pub fn write_temp(prefix: &str, ext: &str, data: &[u8]) -> Result<PathBuf, String> {
     let path = temp_file(&format!(
         "{prefix}-{}-{}.{ext}",
@@ -935,381 +865,9 @@ fn nanos() -> u128 {
         .unwrap_or(0);
 }
 
-pub fn timestamp() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = (secs / 86400) as i64;
-    let rem = secs % 86400;
-    let z = days + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    return format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        year,
-        m,
-        d,
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    );
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Level {
-    Error,
-    Warn,
-    Info,
-    Debug,
-}
-
-impl Level {
-    fn label(self) -> &'static str {
-        return match self {
-            Level::Error => "ERROR",
-            Level::Warn => "WARN",
-            Level::Info => "INFO",
-            Level::Debug => "DEBUG",
-        };
-    }
-}
-
-const LOG_FILE_NAME: &str = "winforge.log";
-const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
-const LOG_BACKUPS: u32 = 2;
-const LOG_RING_LINES: usize = 500;
-
-static DEBUG_LOG: AtomicBool = AtomicBool::new(false);
-
-pub fn set_debug(enabled: bool) {
-    DEBUG_LOG.store(enabled, Ordering::Relaxed);
-    return;
-}
-
-pub fn debug_enabled() -> bool {
-    return DEBUG_LOG.load(Ordering::Relaxed);
-}
-
-fn backup_path(path: &Path, index: u32) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(format!(".{index}"));
-    return PathBuf::from(name);
-}
-
-fn rotate_log(path: &Path) {
-    let size = match fs::metadata(path) {
-        Ok(meta) => meta.len(),
-        Err(_) => return,
-    };
-    if size < LOG_MAX_BYTES {
-        return;
-    }
-    let _ = fs::remove_file(backup_path(path, LOG_BACKUPS));
-    let mut index = LOG_BACKUPS;
-    while index > 1 {
-        let from = backup_path(path, index - 1);
-        let to = backup_path(path, index);
-        if from.exists() {
-            let _ = fs::rename(&from, &to);
-        }
-        index -= 1;
-    }
-    let _ = fs::rename(path, backup_path(path, 1));
-    return;
-}
-
-fn log_candidates() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if system32("winpeshl.exe").is_file() {
-        if let Some(dir) = runtime_dir() {
-            out.push(dir.join("logs").join(LOG_FILE_NAME));
-        }
-        out.push(
-            env::temp_dir()
-                .join("winforge")
-                .join("logs")
-                .join(LOG_FILE_NAME),
-        );
-        return out;
-    }
-    let program_data = env::var_os("ProgramData")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-    out.push(
-        program_data
-            .join("winforge")
-            .join("logs")
-            .join(LOG_FILE_NAME),
-    );
-    if let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        out.push(local.join("winforge").join("logs").join(LOG_FILE_NAME));
-    }
-    out.push(
-        env::temp_dir()
-            .join("winforge")
-            .join("logs")
-            .join(LOG_FILE_NAME),
-    );
-    return out;
-}
-
-pub fn log_file_path() -> Option<PathBuf> {
-    let state = LOG.lock().unwrap_or_else(|err| err.into_inner());
-    if let Some(path) = &state.path {
-        return Some(path.clone());
-    }
-    drop(state);
-    return log_candidates().into_iter().next();
-}
-
-pub fn format_line(level: Level, component: &str, message: &str) -> String {
-    let trimmed = component.trim();
-    let component = if trimmed.is_empty() {
-        "winforge"
-    } else {
-        trimmed
-    };
-    return format!(
-        "{} {:<5} {}: {}",
-        timestamp(),
-        level.label(),
-        component,
-        message
-    );
-}
-
-struct LogState {
-    lines: Vec<String>,
-    file: Option<File>,
-    path: Option<PathBuf>,
-    warned: bool,
-}
-
-static LOG: Mutex<LogState> = Mutex::new(LogState {
-    lines: Vec::new(),
-    file: None,
-    path: None,
-    warned: false,
-});
-
-static SECRETS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-pub fn register_secret(secret: &str) {
-    let trimmed = secret.trim();
-    if trimmed.chars().count() < 4 {
-        return;
-    }
-    let mut secrets = SECRETS.lock().unwrap_or_else(|err| err.into_inner());
-    if secrets.iter().any(|existing| existing == trimmed) {
-        return;
-    }
-    secrets.push(trimmed.to_owned());
-    secrets.sort_by(|left, right| right.chars().count().cmp(&left.chars().count()));
-}
-
-pub fn register_secrets<'a>(secrets: impl IntoIterator<Item = &'a str>) {
-    for secret in secrets {
-        register_secret(secret);
-    }
-}
-
-fn redact_with(secrets: &[String], text: &str) -> String {
-    let mut usable = secrets
-        .iter()
-        .map(String::as_str)
-        .filter(|secret| secret.chars().count() >= 4)
-        .collect::<Vec<&str>>();
-    usable.sort_by(|left, right| right.chars().count().cmp(&left.chars().count()));
-    let mut out = text.to_owned();
-    for secret in usable {
-        out = out.replace(secret, "<redacted>");
-    }
-    return out;
-}
-
-pub fn redact(text: &str) -> String {
-    let secrets = SECRETS.lock().unwrap_or_else(|err| err.into_inner());
-    return redact_with(&secrets, text);
-}
-
-thread_local! {
-    static TAG: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-pub struct LogTag(Option<String>);
-
-impl Drop for LogTag {
-    fn drop(&mut self) {
-        let previous = self.0.take();
-        let _ = TAG.try_with(|cell| {
-            *cell.borrow_mut() = previous;
-        });
-    }
-}
-
-pub fn tag(tweak: &str) -> LogTag {
-    let previous = TAG
-        .try_with(|cell| cell.borrow_mut().replace(tweak.to_owned()))
-        .unwrap_or(None);
-    return LogTag(previous);
-}
-
-pub fn runtime_dir() -> Option<PathBuf> {
-    return env::current_exe().ok()?.parent().map(Path::to_path_buf);
-}
-
-fn push_ring(lines: &mut Vec<String>, line: String) {
-    lines.push(line);
-    if lines.len() > LOG_RING_LINES {
-        let overflow = lines.len() - LOG_RING_LINES;
-        lines.drain(0..overflow);
-    }
-    return;
-}
-
-fn warn_state(state: &mut LogState, message: String) {
-    if state.warned {
-        return;
-    }
-    state.warned = true;
-    eprintln!("winforge: {message}");
-    let line = format_line(Level::Warn, "log", &redact(&message));
-    push_ring(&mut state.lines, line);
-    return;
-}
-
-fn open_log(state: &mut LogState) {
-    if state.file.is_some() {
-        return;
-    }
-    let candidates = log_candidates();
-    if state.path.is_none() {
-        state.path = candidates.first().cloned();
-    }
-    let mut last_error: Option<(PathBuf, io::Error)> = None;
-    for path in candidates {
-        let Some(parent) = path.parent() else {
-            continue;
-        };
-        if let Err(err) = fs::create_dir_all(parent) {
-            last_error = Some((path, err));
-            continue;
-        }
-        rotate_log(&path);
-        match OpenOptions::new().create(true).append(true).open(&path) {
-            Ok(file) => {
-                state.path = Some(path);
-                state.file = Some(file);
-                return;
-            }
-            Err(err) => last_error = Some((path, err)),
-        }
-    }
-    let message = match last_error {
-        Some((path, err)) => format!("Couldn't write the log {}: {err}.", path.display()),
-        None => String::from("Can't find the log folder."),
-    };
-    warn_state(state, message);
-    return;
-}
-
-pub fn init_log() -> Option<PathBuf> {
-    if let Ok(value) = env::var("WINFORGE_LOG_LEVEL")
-        && value.trim().eq_ignore_ascii_case("debug")
-    {
-        set_debug(true);
-    }
-    let mut state = LOG.lock().unwrap_or_else(|err| err.into_inner());
-    open_log(&mut state);
-    return state.path.clone();
-}
-
-pub fn log_at(level: Level, component: &str, line: &str) -> String {
-    if level == Level::Debug && !debug_enabled() {
-        return String::new();
-    }
-    let tag = TAG.try_with(|cell| cell.borrow().clone()).unwrap_or(None);
-    let component = match (component.trim(), tag) {
-        ("", Some(tag)) => format!("tweak:{tag}"),
-        ("", None) => String::from("winforge"),
-        (value, _) => value.to_owned(),
-    };
-    let text = format_line(level, &component, &redact(line));
-    let mut state = LOG.lock().unwrap_or_else(|err| err.into_inner());
-    push_ring(&mut state.lines, text.clone());
-    open_log(&mut state);
-    let failure = match state.file.as_mut() {
-        Some(file) => writeln!(file, "{text}").err(),
-        None => None,
-    };
-    if let Some(err) = failure {
-        let path = state
-            .path
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| String::from("<unknown>"));
-        state.file = None;
-        warn_state(&mut state, format!("Couldn't write the log {path}: {err}."));
-        return text;
-    }
-    let over_limit = state
-        .file
-        .as_ref()
-        .and_then(|file| file.metadata().ok())
-        .map(|meta| meta.len() >= LOG_MAX_BYTES)
-        .unwrap_or(false);
-    if over_limit
-        && let Some(path) = state.path.clone()
-    {
-        state.file = None;
-        rotate_log(&path);
-        open_log(&mut state);
-    }
-    return text;
-}
-
-pub fn info(component: &str, line: &str) {
-    let _ = log_at(Level::Info, component, line);
-    return;
-}
-
-pub fn warn(component: &str, line: &str) {
-    let _ = log_at(Level::Warn, component, line);
-    return;
-}
-
-pub fn error(component: &str, line: &str) {
-    let _ = log_at(Level::Error, component, line);
-    return;
-}
-
-pub fn debug(component: &str, line: &str) {
-    let _ = log_at(Level::Debug, component, line);
-    return;
-}
-
-pub fn log(line: &str) {
-    let _ = log_at(Level::Info, "", line);
-    return;
-}
-
-pub fn log_tail(max: usize) -> Vec<String> {
-    let state = LOG.lock().unwrap_or_else(|err| err.into_inner());
-    let start = state.lines.len().saturating_sub(max);
-    return state.lines[start..].to_vec();
-}
-
-fn to_wide(value: &str) -> Vec<u16> {
-    return value.encode_utf16().chain(std::iter::once(0)).collect();
-}
+pub use crate::logger::{
+    format_line, init_log, log_file_path, log_tail, redact, register_secret, register_secrets, tag,
+};
 
 #[cfg(test)]
 mod tests {
@@ -1562,85 +1120,6 @@ mod tests {
             host.exec("x", TIMEOUT_PROBE).unwrap_err(),
             "no powershell"
         );
-    }
-
-    #[test]
-    fn log_lines_carry_the_thread_tag() {
-        let marker = format!("tag-{}", rand_suffix());
-        let inner = format!("inner {marker}");
-        let outer = format!("outer {marker}");
-        {
-            let _tag = tag(&marker);
-            log(&inner);
-        }
-        log(&outer);
-        let lines = log_tail(500);
-        let tagged = lines
-            .iter()
-            .find(|line| line.ends_with(&inner))
-            .expect("tagged line missing");
-        assert!(tagged.contains(&format!("tweak:{marker}: {inner}")), "{tagged}");
-        let plain = lines
-            .iter()
-            .find(|line| line.ends_with(&outer))
-            .expect("untagged line missing");
-        assert!(plain.contains(&format!("winforge: {outer}")), "{plain}");
-        assert!(!plain.contains(&format!("tweak:{marker}")), "{plain}");
-    }
-
-    #[test]
-    fn log_path_is_a_single_rotating_file_under_logs() {
-        let candidates = log_candidates();
-        assert!(!candidates.is_empty());
-        let first = &candidates[0];
-        assert_eq!(first.file_name().unwrap(), "winforge.log");
-        assert_eq!(first.parent().unwrap().file_name().unwrap(), "logs");
-        let path = log_file_path().unwrap();
-        assert_eq!(path.file_name().unwrap(), "winforge.log");
-    }
-
-    #[test]
-    fn log_rotation_keeps_two_backups() {
-        let dir = env::temp_dir().join(format!("winforge-log-test-{}", rand_suffix()));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("winforge.log");
-        let big = vec![b'x'; (LOG_MAX_BYTES as usize) + 1];
-        fs::write(&path, &big).unwrap();
-        fs::write(backup_path(&path, 1), b"older").unwrap();
-        rotate_log(&path);
-        assert!(!path.exists());
-        assert_eq!(fs::read(backup_path(&path, 1)).unwrap(), big);
-        assert_eq!(fs::read(backup_path(&path, 2)).unwrap(), b"older");
-        fs::write(&path, &big).unwrap();
-        rotate_log(&path);
-        assert_eq!(fs::read(backup_path(&path, 1)).unwrap(), big);
-        assert_eq!(fs::read(backup_path(&path, 2)).unwrap(), big);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn formatted_lines_have_timestamp_level_and_component() {
-        let line = format_line(Level::Warn, "deploy", "hello");
-        assert!(line.ends_with(" WARN  deploy: hello"), "{line}");
-        assert_eq!(line.as_bytes().get(4), Some(&b'-'));
-        assert!(line.contains('T') && line.ends_with("hello"));
-        let info = format_line(Level::Info, "tweak:abc", "ok");
-        assert!(info.ends_with(" INFO  tweak:abc: ok"), "{info}");
-    }
-
-    #[test]
-    fn registered_secrets_are_redacted_from_log_lines() {
-        let secret = format!("sec-{}", rand_suffix());
-        let marker = format!("marker-{}", rand_suffix());
-        register_secret(&secret);
-        log(&format!("{marker} {secret}"));
-        let lines = log_tail(500);
-        let line = lines
-            .iter()
-            .find(|line| line.contains(&marker))
-            .expect("logged line missing");
-        assert!(!line.contains(&secret), "{line}");
-        assert!(line.contains("<redacted>"), "{line}");
     }
 
     #[test]

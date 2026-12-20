@@ -5,7 +5,7 @@ use crate::deploy::disks::Bus;
 use crate::unattend::{Element, document};
 
 pub const WIFI_PROFILE_RELATIVE: &str = r"ProgramData\winforge\wifi.xml";
-pub const WIFI_PROFILE_BOOTED: &str = r"C:\ProgramData\winforge\wifi.xml";
+pub const WIFI_PROFILE_BOOTED: &str = r"%ProgramData%\winforge\wifi.xml";
 pub const DEFAULT_SYSTEM_VOLUME: &str = "C:";
 pub const FVE_POLICY_PATH: &str = r"HKLM\SOFTWARE\Policies\Microsoft\FVE";
 pub const FVE_PIN_POLICY: [(&str, u32); 3] = [
@@ -14,8 +14,6 @@ pub const FVE_PIN_POLICY: [(&str, u32); 3] = [
     ("UseTPMPIN", 2),
 ];
 pub const BITLOCKER_FIRSTBOOT_RELATIVE: &str = r"Windows\Setup\Scripts\winforge-bitlocker.ps1";
-pub const BITLOCKER_FIRSTBOOT_SCRIPT: &str = r"C:\Windows\Setup\Scripts\winforge-bitlocker.ps1";
-pub const BITLOCKER_FIRSTBOOT_LOG: &str = r"C:\ProgramData\winforge\logs\winforge.log";
 
 const PC_NAME_FORBIDDEN: &str = "{|}~[\\]^':;<=>?@!\"#$%`()+/.,*&";
 
@@ -218,17 +216,23 @@ pub fn bitlocker_plan(
     if let Some(pin) = pin {
         secrets.push(pin);
     }
+    let normalized_export = RecoveryKeyExport {
+        file_path: export_file.clone(),
+        show_on_screen: export.show_on_screen,
+        volume_guid: export.volume_guid.clone(),
+        volume_label: export.volume_label.clone(),
+    };
     return Ok(BitLockerPlan {
         preprovision,
         firstboot_script,
         firstboot_lines,
-        export: export.clone(),
+        export: normalized_export,
         info: vec![
             String::from(
                 "BitLocker is off unless you turn it on. With BitLocker on, winforge prepares it in WinPE, then adds a TPM (or TPM+PIN) protector and a recovery password at first sign-in and turns on protection.",
             ),
             String::from(
-                "At first sign-in a checked script turns on BitLocker and logs to C:\\ProgramData\\winforge\\logs\\winforge.log. It sets the startup PIN policy, removes old key protectors after adding the new ones, and deletes itself when done.",
+                "At first sign-in a checked script turns on BitLocker and logs to ProgramData\\winforge\\logs\\winforge.log. It sets the startup PIN policy, removes old key protectors after adding the new ones, and deletes itself when done.",
             ),
         ],
         secrets,
@@ -240,32 +244,7 @@ fn validate_recovery_export(
     system_volume: &str,
 ) -> Result<Option<String>, String> {
     let file = match export.file_path.as_deref() {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err(String::from("Enter a file path for the BitLocker recovery password, or use --bitlocker-screen."));
-            }
-            if trimmed.chars().any(|ch| ch.is_control() || ch == '"') {
-                return Err(format!("Invalid BitLocker recovery password file path: '{raw}'."));
-            }
-            let bytes = trimmed.as_bytes();
-            if bytes.len() < 4
-                || !bytes[0].is_ascii_alphabetic()
-                || bytes[1] != b':'
-                || !matches!(bytes[2], b'\\' | b'/')
-            {
-                return Err(format!(
-                    "The BitLocker recovery password file path must be a full path with a drive letter, such as E:\\winforge-bitlocker-recovery.txt: '{raw}'."
-                ));
-            }
-            let path_volume = format!("{}:", &trimmed[..1]);
-            if path_volume.eq_ignore_ascii_case(system_volume) {
-                return Err(format!(
-                    "The BitLocker recovery password file must be on the USB stick, not on the encrypted Windows drive {system_volume}: '{raw}'."
-                ));
-            }
-            Some(trimmed.to_owned())
-        }
+        Some(raw) => Some(normalize_recovery_export_path(raw, system_volume)?),
         None => None,
     };
     if file.is_none() && !export.show_on_screen {
@@ -274,6 +253,67 @@ fn validate_recovery_export(
         ));
     }
     return Ok(file);
+}
+
+fn normalize_recovery_export_path(raw: &str, system_volume: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(String::from(
+            "Enter a file path for the BitLocker recovery password, or use --bitlocker-screen.",
+        ));
+    }
+    if trimmed.chars().any(|ch| ch.is_control() || ch == '"') {
+        return Err(format!(
+            "Invalid BitLocker recovery password file path: '{raw}'."
+        ));
+    }
+    let mut text = trimmed.replace('/', "\\");
+    if text.starts_with("\\\\") {
+        return Err(format!(
+            "The BitLocker recovery password file path must be on the USB stick, not a network path: '{raw}'."
+        ));
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let path_volume = format!("{}:", &text[..1]);
+        if path_volume.eq_ignore_ascii_case(system_volume) {
+            return Err(format!(
+                "The BitLocker recovery password file must be on the USB stick, not on the encrypted Windows drive {system_volume}: '{raw}'."
+            ));
+        }
+        text = text[2..].to_owned();
+    }
+    if trimmed.ends_with(['\\', '/']) {
+        return Err(format!(
+            "The BitLocker recovery password file path must name a file, not a folder: '{raw}'."
+        ));
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in text.trim_start_matches('\\').split('\\') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return Err(format!(
+                "The BitLocker recovery password file path can't contain '..': '{raw}'."
+            ));
+        }
+        if part
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '<' | '>' | ':' | '|' | '?' | '*'))
+        {
+            return Err(format!(
+                "Invalid BitLocker recovery password file path: '{raw}'."
+            ));
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        return Err(format!(
+            "Enter a file path for the BitLocker recovery password, or use --bitlocker-screen: '{raw}'."
+        ));
+    }
+    return Ok(parts.join("\\"));
 }
 
 fn ps_quote(text: &str) -> String {
@@ -344,13 +384,16 @@ fn bitlocker_firstboot_script(
 }
 
 const BITLOCKER_FIRSTBOOT_TEMPLATE: &str = r#"$ErrorActionPreference = 'Stop'
-$Volume = '__WF_VOLUME__'
+$Volume = $env:SystemDrive
+if (-not $Volume) { $Volume = '__WF_VOLUME__' }
 $Pin = '__WF_PIN__'
 $ExportFile = '__WF_EXPORT_FILE__'
 $ExportVolumeGuid = '__WF_EXPORT_GUID__'
 $ExportVolumeLabel = '__WF_EXPORT_LABEL__'
 $ShowOnScreen = __WF_SHOW_ON_SCREEN__
-$LogPath = 'C:\ProgramData\winforge\logs\winforge.log'
+$ProgramData = $env:ProgramData
+if (-not $ProgramData) { $ProgramData = Join-Path $env:SystemDrive 'ProgramData' }
+$LogPath = Join-Path $ProgramData 'winforge\logs\winforge.log'
 
 function Write-Log {
     param([string]$Message, [string]$Level = 'INFO')
@@ -397,26 +440,61 @@ function Join-VolumePath {
     return ($base + $RelativePath.TrimStart('\'))
 }
 
+function Get-VolumeRoot {
+    param($Volume)
+    if ($Volume.DriveLetter) {
+        $letter = ([string]$Volume.DriveLetter).Trim().TrimEnd('\')
+        if ($letter) { return ($letter + '\') }
+    }
+    if ($Volume.DeviceID) {
+        $device = ([string]$Volume.DeviceID).Trim()
+        if ($device -and -not $device.EndsWith('\')) { $device = $device + '\' }
+        if ($device) { return $device }
+    }
+    return $null
+}
+
+function Test-SystemVolume {
+    param($Volume)
+    $systemDrive = ([string]$env:SystemDrive).Trim().TrimEnd('\')
+    if (-not $systemDrive) { return $false }
+    if ($Volume.DriveLetter) {
+        $letter = ([string]$Volume.DriveLetter).Trim().TrimEnd('\')
+        if ($letter -and $letter.Equals($systemDrive, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Test-UsbStickVolume {
+    param($Volume)
+    if (Test-SystemVolume $Volume) { return $false }
+    $root = Get-VolumeRoot $Volume
+    if (-not $root) { return $false }
+    return (Test-Path -LiteralPath (Join-VolumePath $root 'ventoy\winforge\winforge.exe'))
+}
+
 function Resolve-ExportPath {
     if (-not $ExportFile) { return $null }
-    $relative = Split-Path -Leaf $ExportFile
-    $originalRoot = [System.IO.Path]::GetPathRoot($ExportFile)
-    if ($originalRoot -and $ExportFile.StartsWith($originalRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-        $relative = $ExportFile.Substring($originalRoot.Length).TrimStart('\')
+    $relative = $ExportFile.Trim()
+    $originalRoot = [System.IO.Path]::GetPathRoot($relative)
+    if ($originalRoot -and $relative.StartsWith($originalRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $relative = $relative.Substring($originalRoot.Length)
     }
-    if (-not $relative) { $relative = Split-Path -Leaf $ExportFile }
+    $relative = $relative.TrimStart('\')
+    if (-not $relative) { return $null }
     $volumes = @()
     try {
         $volumes = @(Get-CimInstance -ClassName Win32_Volume -ErrorAction SilentlyContinue)
     } catch {}
     if ($ExportVolumeGuid) {
-        $guid = $ExportVolumeGuid.TrimEnd('\') + '\'
+        $guid = $ExportVolumeGuid.TrimEnd('\')
         foreach ($vol in $volumes) {
-            if ($vol.DeviceID -and $vol.DeviceID.Equals($guid, [System.StringComparison]::OrdinalIgnoreCase) -and $vol.DriveLetter) {
-                return (Join-VolumePath $vol.DriveLetter $relative)
+            if ($vol.DeviceID -and $vol.DeviceID.TrimEnd('\').Equals($guid, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $root = Get-VolumeRoot $vol
+                if ($root) { return (Join-VolumePath $root $relative) }
             }
         }
-        $direct = Join-VolumePath $guid $relative
+        $direct = Join-VolumePath ($guid + '\') $relative
         $directDir = Split-Path -Parent $direct
         if ($directDir -and (Test-Path -LiteralPath $directDir)) {
             return $direct
@@ -424,14 +502,24 @@ function Resolve-ExportPath {
     }
     if ($ExportVolumeLabel) {
         foreach ($vol in $volumes) {
-            if ($vol.Label -and $vol.Label -eq $ExportVolumeLabel -and $vol.DriveLetter) {
-                return (Join-VolumePath $vol.DriveLetter $relative)
+            if (Test-SystemVolume $vol) { continue }
+            if ($vol.Label -and $vol.Label -eq $ExportVolumeLabel) {
+                $root = Get-VolumeRoot $vol
+                if ($root) { return (Join-VolumePath $root $relative) }
             }
         }
     }
-    $parent = Split-Path -Parent $ExportFile
-    if ($parent -and (Test-Path -LiteralPath $parent)) {
-        return $ExportFile
+    foreach ($vol in $volumes) {
+        if (Test-UsbStickVolume $vol) {
+            $root = Get-VolumeRoot $vol
+            if ($root) { return (Join-VolumePath $root $relative) }
+        }
+    }
+    if ([System.IO.Path]::IsPathRooted($ExportFile)) {
+        $parent = Split-Path -Parent $ExportFile
+        if ($parent -and (Test-Path -LiteralPath $parent)) {
+            return $ExportFile
+        }
     }
     return $null
 }
@@ -490,6 +578,13 @@ try {
         throw ('BitLocker recovery export destination not found: ' + $ExportFile)
     }
     if ($exportPath) {
+        $systemDrive = ([string]$env:SystemDrive).TrimEnd('\')
+        if ($systemDrive) {
+            $systemRoot = $systemDrive + '\'
+            if ($exportPath.StartsWith($systemRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw ('BitLocker recovery export must be on the USB stick, not on the Windows drive: ' + $ExportFile)
+            }
+        }
         $exportDir = Split-Path -Parent $exportPath
         if ($exportDir -and -not (Test-Path -LiteralPath $exportDir)) {
             New-Item -ItemType Directory -Path $exportDir -Force | Out-Null
@@ -1050,7 +1145,7 @@ password = "pass"
 
     #[test]
     fn bitlocker_plan_preprovisions_and_finalizes_with_tpm_and_exports_key() {
-        let export = RecoveryKeyExport::usb_file(r"E:\winforge-bitlocker-recovery.txt");
+        let export = RecoveryKeyExport::usb_file("winforge-bitlocker-recovery.txt");
         let plan = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &export).unwrap();
         assert_eq!(
             plan.preprovision.render(),
@@ -1064,9 +1159,10 @@ password = "pass"
         assert!(plan.firstboot_lines[3].contains("WriteAllBytes"));
         assert!(plan.firstboot_lines[3].contains("Remove-Item"));
         let script = &plan.firstboot_script;
-        assert!(script.contains("$Volume = 'C:'"));
+        assert!(script.contains("$Volume = $env:SystemDrive"));
+        assert!(script.contains("if (-not $Volume) { $Volume = 'C:' }"));
         assert!(script.contains("$Pin = ''"));
-        assert!(script.contains(r"$ExportFile = 'E:\winforge-bitlocker-recovery.txt'"));
+        assert!(script.contains(r"$ExportFile = 'winforge-bitlocker-recovery.txt'"));
         assert!(script.contains("$ShowOnScreen = $false"));
         assert!(script.contains("$addArgs = @('-protectors', '-add', $Volume, '-rp')"));
         assert!(script.contains("$addArgs += '-tpm'"));
@@ -1103,12 +1199,12 @@ password = "pass"
         )
         .unwrap();
         let script = &plan.firstboot_script;
-        assert!(script.contains(r"$ExportFile = 'E:\__WF_PIN__\__WF_EXPORT_LABEL__\recovery.txt'"));
+        assert!(script.contains(r"$ExportFile = '__WF_PIN__\__WF_EXPORT_LABEL__\recovery.txt'"));
         assert!(script.contains(r"$ExportVolumeGuid = '\\?\Volume{__WF_VOLUME__}\'"));
         assert!(script.contains(r"$ExportVolumeLabel = '__WF_SHOW_ON_SCREEN__'"));
         assert!(script.contains("$ShowOnScreen = $false"));
         assert!(script.contains("$Pin = '123456'"));
-        assert!(script.contains("$Volume = 'C:'"));
+        assert!(script.contains("$Volume = $env:SystemDrive"));
         return;
     }
 
@@ -1118,7 +1214,7 @@ password = "pass"
         let pin = BitLockerProtector::TpmPin(String::from("123456"));
         let plan = bitlocker_plan("W:", r"C:\", &pin, &export).unwrap();
         let script = &plan.firstboot_script;
-        assert!(script.contains("$Volume = 'C:'"));
+        assert!(script.contains("$Volume = $env:SystemDrive"));
         assert!(script.contains("$Pin = '123456'"));
         assert!(script.contains("$addArgs += @('-tpmandpin', $Pin)"));
         assert!(script.contains("UseAdvancedStartup"));
@@ -1164,15 +1260,19 @@ password = "pass"
         };
         let plan = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &export).unwrap();
         let script = &plan.firstboot_script;
+        assert!(script.contains(r"$ExportFile = 'recovery.txt'"));
         assert!(script.contains(
             r"$ExportVolumeGuid = '\\?\Volume{11111111-2222-3333-4444-555555555555}\'"
         ));
         assert!(script.contains("$ExportVolumeLabel = 'Ventoy'"));
         assert!(script.contains("Resolve-ExportPath"));
-        assert!(script.contains("DeviceID.Equals($guid"));
+        assert!(script.contains("Get-VolumeRoot"));
+        assert!(script.contains("Test-SystemVolume"));
+        assert!(script.contains("Test-UsbStickVolume"));
+        assert!(script.contains("DeviceID.TrimEnd"));
         assert!(script.contains("$vol.Label -eq $ExportVolumeLabel"));
-        assert!(script.contains("Join-VolumePath $vol.DriveLetter $relative"));
-        assert!(script.contains("$ExportFile.Substring($originalRoot.Length)"));
+        assert!(script.contains("Join-VolumePath $root $relative"));
+        assert!(script.contains("$relative.Substring($originalRoot.Length)"));
         assert!(script.contains("return $ExportFile"));
         return;
     }
@@ -1185,7 +1285,12 @@ password = "pass"
         let empty = RecoveryKeyExport::usb_file("  ");
         assert!(bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &empty).is_err());
         let relative = RecoveryKeyExport::usb_file(r"recovery.txt");
-        assert!(bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &relative).is_err());
+        let plan = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &relative).unwrap();
+        assert!(plan
+            .firstboot_script
+            .contains(r"$ExportFile = 'recovery.txt'"));
+        let traversal = RecoveryKeyExport::usb_file(r"..\recovery.txt");
+        assert!(bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &traversal).is_err());
         let system = RecoveryKeyExport::usb_file(r"C:\recovery.txt");
         let err = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &system).unwrap_err();
         assert!(err.contains("encrypted Windows drive"), "{err}");
@@ -1193,7 +1298,7 @@ password = "pass"
         let plan = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &both).unwrap();
         assert!(plan
             .firstboot_script
-            .contains(r"$ExportFile = 'E:\recovery.txt'"));
+            .contains(r"$ExportFile = 'recovery.txt'"));
         assert!(plan.firstboot_script.contains("$ShowOnScreen = $true"));
         let screen_only = RecoveryKeyExport::screen();
         let plan = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &screen_only).unwrap();
@@ -1354,7 +1459,7 @@ password = "wifi-secret"
             lines,
             vec![
                 String::from(
-                    r"netsh wlan add profile filename=C:\ProgramData\winforge\wifi.xml user=all"
+                    r"netsh wlan add profile filename=%ProgramData%\winforge\wifi.xml user=all"
                 ),
                 String::from("netsh wlan connect name=HomeNet"),
             ]
@@ -1400,7 +1505,7 @@ ssid = "Guest&Net"
             plan.firstboot_lines(),
             vec![
                 String::from(
-                    r"netsh wlan add profile filename=C:\ProgramData\winforge\wifi.xml user=all"
+                    r"netsh wlan add profile filename=%ProgramData%\winforge\wifi.xml user=all"
                 ),
                 String::from(r#"netsh wlan connect "name=Guest&Net""#),
             ]

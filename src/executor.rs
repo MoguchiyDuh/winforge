@@ -378,18 +378,18 @@ impl Post for Refresh {
         }];
         match sys::run_script(script, sys::TIMEOUT_SCRIPT) {
             Ok(out) if out.status.success() => {
-                sys::info("refresh", "refresh.ps1 done");
+                log::info!(target: "refresh", "refresh.ps1 done");
             }
             Ok(out) => {
                 let code = out.status.code().unwrap_or(-1);
-                sys::error("refresh", &format!("refresh.ps1 exit {code}"));
+                log::error!(target: "refresh", "refresh.ps1 exit {code}");
                 lines.push(PostLine {
                     text: format!("winforge: refresh exited {code}"),
                     warn: true,
                 });
             }
             Err(message) => {
-                sys::error("refresh", &format!("refresh.ps1 failed: {message}"));
+                log::error!(target: "refresh", "refresh.ps1 failed: {message}");
                 lines.push(PostLine {
                     text: format!("winforge: refresh failed: {message}"),
                     warn: true,
@@ -1102,7 +1102,7 @@ fn submit_tweaks(shared: &Shared, mode: Mode, targets: &[Target]) -> JobId {
     send(&shared.tx, Event::JobQueued { job, mode });
     for pack in involved(&valid) {
         if let Some(entry) = shared.packs.get(pack) {
-            sys::info("executor", &format!("== {} {} begin", mode.verb(), entry.meta.id));
+            log::info!(target: "executor", "== {} {} begin", mode.verb(), entry.meta.id);
         }
     }
     for target in &valid {
@@ -1242,21 +1242,22 @@ fn did_work(meta: &JobMeta) -> bool {
 fn finish_job(shared: &Shared, job: JobId, meta: &JobMeta) {
     if meta.mode == Mode::Reset && !meta.created.is_empty() {
         for path in shared.backend.sweep_created(&meta.created) {
-            sys::info("executor", &format!("removed empty registry key {path}"));
+            log::info!(target: "executor", "removed empty registry key {path}");
         }
     }
     for (pack, counts) in &meta.counts {
         let Some(entry) = shared.packs.get(*pack) else {
             continue;
         };
-        sys::info("executor", &format!(
+        log::info!(
+            target: "executor",
             "== {} {} done: {} done, {} skipped, {} failed",
             meta.mode.verb(),
             entry.meta.id,
             counts.0,
             counts.1,
             counts.2
-        ));
+        );
     }
     let post = if meta.targets.is_empty()
         || !did_work(meta)
@@ -1404,7 +1405,7 @@ fn run_tweak(
     if mode == Mode::Reset && tweak.oneway() {
         if uses_appx_worker(tweak) {
             for line in shared.backend.cleanup_worker_leftovers() {
-                sys::log(&line);
+                log::info!("{line}");
             }
         }
         for (index, action) in tweak.action.iter().enumerate() {
@@ -1414,7 +1415,7 @@ fn run_tweak(
                 tweak.id,
                 action::describe(action)
             );
-            sys::log(&line);
+            log::info!("{line}");
             result.skipped += 1;
             send(
                 &shared.tx,
@@ -1580,7 +1581,7 @@ fn batch_kind(action: &Action, mode: Mode) -> Option<bool> {
 
 fn log_timed(line: &str, elapsed: Duration) -> String {
     let timed = format!("{line} [{} ms]", elapsed.as_millis());
-    sys::log(&timed);
+    log::info!("{timed}");
     return timed;
 }
 
@@ -1672,7 +1673,7 @@ fn record_capture(
         Ok(Some(state)) => state,
         Ok(None) => return,
         Err(err) => {
-            sys::error("capture", &format!("capture {} failed: {err}", tweak.id));
+            log::error!(target: "capture", "capture {} failed: {err}", tweak.id);
             return;
         }
     };
@@ -1686,7 +1687,7 @@ fn record_capture(
                 }
             }
             Ok(None) => {}
-            Err(err) => sys::error("capture", &format!("capture {} failed: {err}", tweak.id)),
+            Err(err) => log::error!(target: "capture", "capture {} failed: {err}", tweak.id),
         }
     }
     shared.store.capture(key.to_owned(), &tweak.id, state);
@@ -1812,10 +1813,7 @@ impl Store {
             if let Some(user_path) = user_path.as_deref()
                 && let Err(err) = adopt_user_journal(&mut shared, user_path)
             {
-                sys::warn(
-                    "journal",
-                    &format!("per-user journal {}: {err}", user_path.display()),
-                );
+                log::warn!(target: "journal", "per-user journal {}: {err}", user_path.display());
             }
             let owned = shared.entries().keys().cloned().collect();
             let writer = journal::Writer::spawn(shared_path)?;

@@ -219,7 +219,7 @@ fn change(act: &TaskAction, which: Which) -> Outcome {
     match query_state(&id) {
         Ok(Some(_)) => {}
         Ok(None) => {
-            sys::info("task", &format!("task {id} not found, skipped"));
+            log::info!(target: "task", "task {id} not found, skipped");
             return Outcome::Skipped;
         }
         Err(err) => return Outcome::Failed(err),
@@ -271,7 +271,7 @@ fn restore_absent(act: &TaskAction) -> Outcome {
     let id = task_id(&act.path, &act.name);
     match query_state(&id) {
         Ok(None) => {
-            sys::info("task", &format!("task {id} not found, skipped"));
+            log::info!(target: "task", "task {id} not found, skipped");
             return Outcome::Skipped;
         }
         Ok(Some(_)) => {}
@@ -299,7 +299,7 @@ fn restore_enabled(act: &TaskAction, enabled: bool) -> Outcome {
     match query_state(&id) {
         Ok(Some(_)) => {}
         Ok(None) => {
-            sys::info("task", &format!("task {id} not found, skipped"));
+            log::info!(target: "task", "task {id} not found, skipped");
             return Outcome::Skipped;
         }
         Err(err) => return Outcome::Failed(err),
@@ -483,7 +483,7 @@ fn change_many_with(
     let outcomes = parse_batch(ops, &text);
     for (op, outcome) in ops.iter().zip(&outcomes) {
         if *outcome == Outcome::Skipped {
-            sys::info("task", &format!("task {} not found, skipped", op.id));
+            log::info!(target: "task", "task {} not found, skipped", op.id);
         }
     }
     return outcomes;

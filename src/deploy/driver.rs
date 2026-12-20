@@ -15,7 +15,7 @@ use crate::deploy::steps::{label, plan_steps, run_step};
 use crate::offline;
 use crate::schema::Pack;
 
-pub const EXE_DEST: &str = r"C:\ProgramData\winforge\winforge.exe";
+pub const EXE_DEST: &str = r"%ProgramData%\winforge\winforge.exe";
 
 pub(super) const LOG_RELATIVE: &str = r"ProgramData\winforge\logs\winforge.log";
 pub(super) const UNATTEND_RELATIVE: &str = r"Windows\Panther\unattend.xml";
@@ -387,13 +387,7 @@ apply = 1
         let Some(path) = crate::sys::log_file_path() else {
             return String::new();
         };
-        let mut text = fs::read_to_string(&path).unwrap_or_default();
-        for suffix in [".1", ".2"] {
-            let mut backup = path.as_os_str().to_os_string();
-            backup.push(suffix);
-            text.push_str(&fs::read_to_string(backup).unwrap_or_default());
-        }
-        return text;
+        return fs::read_to_string(&path).unwrap_or_default();
     }
     fn disk(number: u32, model: &str, bytes: u64) -> Disk {
         use crate::deploy::disks::Bus;
@@ -408,6 +402,7 @@ apply = 1
         };
     }
     fn plan() -> DeployPlan {
+        crate::sys::init_log(false);
         let target = disk(1, "Test SSD", 256 * GIB);
         let layout = layout::Layout::WholeDisk;
         let partition_plan = layout::plan(target.size_bytes, &layout).unwrap();
@@ -1014,13 +1009,13 @@ apply = "remove"
         assert!(!unattend.contains("<settings pass=\"specialize\">"));
         assert!(unattend.contains("<settings pass=\"oobeSystem\">"));
         assert!(unattend.contains("<FirstLogonCommands>"));
-        assert!(unattend.contains("cmd.exe /c &quot;C:\\Windows\\Setup\\Scripts\\winforge-firstboot.cmd&quot;"));
+        assert!(unattend.contains("cmd.exe /c &quot;%SystemRoot%\\Setup\\Scripts\\winforge-firstboot.cmd&quot;"));
         assert!(!unattend.contains("--select"));
         assert!(!unattend.contains("hunter2-secret"));
         let firstboot = backend.file_text(r"W:\Windows\Setup\Scripts\winforge-firstboot.cmd");
         assert!(firstboot.contains(" boot-one "));
         assert!(firstboot.contains(" user-one "));
-        assert!(firstboot.contains(r"C:\ProgramData\winforge\winforge.exe"));
+        assert!(firstboot.contains(r"%ProgramData%\winforge\winforge.exe"));
         let log = report.log.clone();
         assert!(log.contains("dism /Apply-Image /ImageFile:D:\\sources\\install.wim /Index:3 /ApplyDir:W:\\"));
         assert!(log.contains("create partition efi size=300"));
@@ -2161,7 +2156,7 @@ apply = "both"
         assert!(script.contains("$addArgs += @('-tpmandpin', $Pin)"));
         assert!(script.contains("'-protectors', '-delete', $Volume, '-id', $oldId"));
         assert!(script.contains("UseAdvancedStartup"));
-        assert!(script.contains(r"$ExportFile = 'E:\winforge-bitlocker-recovery.txt'"));
+        assert!(script.contains(r"$ExportFile = 'winforge-bitlocker-recovery.txt'"));
         assert!(script.contains("[System.IO.File]::WriteAllText($exportPath"));
         assert!(script.contains("WriteAllBytes($selfPath"));
         let boot = call_pos(&backend, "install_boot_files");
@@ -2279,7 +2274,7 @@ password = "wifi-secret"
         let firstboot = backend.file_text(r"W:\Windows\Setup\Scripts\winforge-firstboot.cmd");
         assert!(!firstboot.contains("tzutil"));
         let add = firstboot
-            .find("netsh wlan add profile filename=C:\\ProgramData\\winforge\\wifi.xml user=all")
+            .find(r"netsh wlan add profile filename=%ProgramData%\winforge\wifi.xml user=all")
             .expect("wifi add line");
         let connect = firstboot
             .find("netsh wlan connect name=HomeNet")
@@ -2436,9 +2431,9 @@ password = "secret"
         };
         execute_with_packs(&plan, &packs(), &options, &mut backend).unwrap();
         let firstboot = backend.file_text(r"W:\Windows\Setup\Scripts\winforge-firstboot.cmd");
-        assert!(firstboot.contains(r"takeown /f C:\Windows.old /r /d y /a"));
-        assert!(firstboot.contains(r"icacls C:\Windows.old /setowner alice /t /c /q"));
-        assert!(firstboot.contains(r"icacls C:\Windows.old /grant alice:(OI)(CI)F /t /c /q"));
+        assert!(firstboot.contains(r"takeown /f %SystemDrive%\Windows.old /r /d y /a"));
+        assert!(firstboot.contains(r"icacls %SystemDrive%\Windows.old /setowner alice /t /c /q"));
+        assert!(firstboot.contains(r"icacls %SystemDrive%\Windows.old /grant alice:(OI)(CI)F /t /c /q"));
         let mut default_backend = FakeBackend {
             carry_probe: Some(carry_probe(r"W:\", "W:", false, None)),
             ..FakeBackend::default()

@@ -197,7 +197,7 @@ impl WipeOption {
             WipeOption::Overwrite => plan::wipe_mode_detail(WipeMode::Overwrite),
             WipeOption::SecureErase => plan::wipe_mode_detail(WipeMode::SecureErase),
             WipeOption::Preserve => {
-                "No wipe. Keeps your selected old files and AppData\\Roaming in C:\\Windows.old."
+                "No wipe. Keeps your selected old files and AppData\\Roaming in Windows.old."
             }
             WipeOption::Cancel => "Stop and change nothing.",
         };

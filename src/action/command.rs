@@ -163,7 +163,7 @@ fn apply_combined_with(
         }
     };
     if let Some(text) = logged {
-        sys::debug("command", &text);
+        log::debug!(target: "command", "{text}");
     }
     return outcome;
 }
@@ -202,7 +202,7 @@ fn change_with(
     }
     let text = sys::output_text(&out);
     if !text.trim().is_empty() {
-        sys::debug("command", text.trim());
+        log::debug!(target: "command", "{}", text.trim());
     }
     return Outcome::Done;
 }

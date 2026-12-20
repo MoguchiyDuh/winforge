@@ -158,7 +158,7 @@ pub fn parse_args(args: &[String]) -> Result<PrepareOptions, String> {
     }
     let Some(drive) = drive else {
         return Err(String::from(
-            "--prepare-usb needs a Ventoy USB stick drive letter, for example E:.",
+            "--prepare-usb needs the Ventoy USB stick drive letter.",
         ));
     };
     let drive = normalize_drive(&drive)?;
@@ -195,18 +195,18 @@ pub fn normalize_drive(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     let mut chars = trimmed.chars();
     let Some(letter) = chars.next() else {
-        return Err(String::from("Enter a USB stick drive letter, for example E:."));
+        return Err(String::from("Enter the USB stick drive letter."));
     };
     if !letter.is_ascii_alphabetic() {
-        return Err(format!("Invalid drive '{raw}'. Use a drive letter like E:."));
+        return Err(format!("Invalid drive '{raw}'. Use a drive letter such as D:."));
     }
     for ch in chars {
         if ch != ':' && ch != '\\' && ch != '/' {
-            return Err(format!("Invalid drive '{raw}'. Use a drive letter like E:."));
+            return Err(format!("Invalid drive '{raw}'. Use a drive letter such as D:."));
         }
     }
     if trimmed.len() > 3 {
-        return Err(format!("Invalid drive '{raw}'. Use a drive letter like E:."));
+        return Err(format!("Invalid drive '{raw}'. Use a drive letter such as D:."));
     }
     return Ok(format!("{}:\\", letter.to_ascii_uppercase()));
 }
@@ -224,7 +224,7 @@ pub fn launch_script() -> String {
         "set \"WF_ROOT=%~1\"",
         "if \"%WF_ROOT:~-1%\"==\"\\\" set \"WF_ROOT=%WF_ROOT:~0,-1%\"",
         "if not defined WF_ROOT for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist \"%%D:\\ventoy\\winforge\\winforge.exe\" set \"WF_ROOT=%%D:\"",
-        "if not defined WF_ROOT echo [winforge] Can't find the USB stick. Pass a drive letter such as E:.",
+        "if not defined WF_ROOT echo [winforge] Can't find the USB stick. Pass its drive letter.",
         "if not defined WF_ROOT pause",
         "if not defined WF_ROOT exit /b 1",
         "if not exist \"%WF_ROOT%\\ventoy\\winforge\\logs\" mkdir \"%WF_ROOT%\\ventoy\\winforge\\logs\"",
