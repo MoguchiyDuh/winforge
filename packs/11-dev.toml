@@ -6,6 +6,7 @@ name = "WSL 2 features on"
 group = "WSL 2"
 desc = "Turns on the Windows Subsystem for Linux and Virtual Machine Platform features that WSL 2 needs, downloading them from Windows Update. Requires internet and a reboot; the virtual machine layer conflicts with some anti-cheat and other hypervisors."
 needs = "reboot"
+conflicts = ["vbs-hvci-off"]
 preset = "manual"
 stage = "firstboot"
 
@@ -135,8 +136,10 @@ if ($rule) {
 reset = '''
 $ErrorActionPreference = 'Stop'
 $rule = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
-if ($rule) {
-    Disable-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction Stop
+if ($rule -and $rule.Group) {
+    Enable-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction Stop
+} elseif ($rule) {
+    Remove-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction Stop
 }
 '''
 check = '''

@@ -1,4 +1,4 @@
-meta = { id = "ai", title = "AI & Copilot", description = "Recall and Click to Do off at policy level and removable as a feature, Copilot install blocked through Edge Update and the Copilot app removed, Ask Copilot removed from search, AI features stripped from Notepad, Paint, Office and Edge, Windows AI service off" }
+meta = { id = "ai", title = "AI & Copilot", description = "Recall and Click to Do off at policy level and removable as a feature, Copilot policies and app removal, extra AI packages and stored AI data removed, Ask Copilot removed from search, AI features stripped from Notepad, Paint, Office and Edge, Windows AI service off" }
 
 [[tweak]]
 id = "ai-recall-off"
@@ -57,6 +57,14 @@ path = 'HKCU\Software\Policies\Microsoft\Windows\WindowsAI'
 name = "DisableClickToDo"
 regtype = "dword"
 apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "RecallPin"
+regtype = "dword"
+apply = 0
 reset = { delete = true }
 
 [[tweak]]
@@ -160,7 +168,7 @@ name = "Copilot: app and Windows AI core package removed"
 group = "Copilot"
 desc = "Removes the Copilot app and the Windows AI core package for every user, including the staged copies that feature updates install from. Copilot and the AI features that depend on the core package stop working. Cannot be undone."
 needs = "logoff"
-preset = "max"
+preset = "std"
 stage = "offline"
 oneway = true
 
@@ -171,6 +179,7 @@ apply = "both"
 
 [[tweak.action]]
 type = "command"
+os = "11"
 apply = '''
 $ErrorActionPreference = 'Stop'
 $name = 'MicrosoftWindows.Client.CoreAI'
@@ -669,3 +678,168 @@ type = "service"
 name = "WSAIFabricSvc"
 apply = "disabled"
 reset = "auto"
+
+[[tweak]]
+id = "copilot-policy-off"
+name = "Copilot: Windows Copilot policy off"
+group = "Copilot"
+desc = "Turns Windows Copilot off through policy for every user and hides the Copilot button, so Copilot cannot be opened from the taskbar or apps. The Copilot app is removed by its own tweak."
+preset = "min"
+stage = "offline"
+os = "11"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot'
+name = "TurnOffWindowsCopilot"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Policies\Microsoft\Windows\WindowsCopilot'
+name = "TurnOffWindowsCopilot"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\Shell\Copilot'
+name = "IsCopilotAvailable"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowCopilotButton"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "ai-packages-remove"
+name = "AI packages: extra AI components removed"
+group = "Copilot"
+desc = "Removes the remaining Windows AI packages for every user, including staged copies: AIX, Writing Assistant, WindowsWorkload and aimgr. Cannot be undone."
+needs = "logoff"
+preset = "std"
+stage = "offline"
+oneway = true
+
+[[tweak.action]]
+type = "appx"
+pattern = "MicrosoftWindows.Client.AIX"
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = "Microsoft.WritingAssistant"
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = "WindowsWorkload.*"
+apply = "both"
+
+[[tweak.action]]
+type = "appx"
+pattern = "aimgr"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "MicrosoftWindows.Client.AIX"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "Microsoft.WritingAssistant"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "WindowsWorkload.*"
+apply = "both"
+
+[[tweak.offline]]
+type = "appx"
+pattern = "aimgr"
+apply = "both"
+
+[[tweak]]
+id = "ai-data-cleanup"
+name = "AI data: Recall snapshots and AI leftovers removed"
+group = "AI cleanup"
+desc = "Deletes stored Recall snapshots, CoreAI platform data and AI package data for every user, freeing the space snapshots used. Recall and on-device AI features stop working until reset."
+preset = "std"
+stage = "firstboot"
+os = "11"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$patterns = @('*copilot*', 'microsoftwindows.client.coreai*', 'microsoft.aifabric.cbs*', 'microsoftwindows.client.aix*', 'microsoft.writingassistant*', 'windowsworkload.*', 'aimgr', 'aimgr_*')
+$roots = @()
+if ($env:LOCALAPPDATA) { $roots += $env:LOCALAPPDATA }
+$users = Join-Path $env:SystemDrive 'Users'
+if (Test-Path -LiteralPath $users) {
+    foreach ($d in Get-ChildItem -LiteralPath $users -Directory -ErrorAction SilentlyContinue) {
+        $local = Join-Path $d.FullName 'AppData\Local'
+        if (Test-Path -LiteralPath $local) { $roots += $local }
+    }
+}
+$targets = @()
+foreach ($root in ($roots | Sort-Object -Unique)) {
+    foreach ($d in Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue) {
+        if ($d.Name.ToLowerInvariant().StartsWith('coreaiplatform')) { $targets += $d.FullName }
+    }
+    $pkgs = Join-Path $root 'Packages'
+    if (Test-Path -LiteralPath $pkgs) {
+        foreach ($d in Get-ChildItem -LiteralPath $pkgs -Directory -ErrorAction SilentlyContinue) {
+            $name = $d.Name.ToLowerInvariant()
+            foreach ($p in $patterns) {
+                if ($name -like $p) { $targets += $d.FullName; break }
+            }
+        }
+    }
+}
+$targets = @($targets | Sort-Object -Unique)
+$failed = 0
+foreach ($t in $targets) {
+    try { Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction Stop } catch { $failed++ }
+}
+if ($failed -gt 0) { Write-Output "could not remove $failed AI data folder(s)"; exit 1 }
+exit 0
+'''
+reset = 'exit 0'
+check = '''
+$patterns = @('*copilot*', 'microsoftwindows.client.coreai*', 'microsoft.aifabric.cbs*', 'microsoftwindows.client.aix*', 'microsoft.writingassistant*', 'windowsworkload.*', 'aimgr', 'aimgr_*')
+$roots = @()
+if ($env:LOCALAPPDATA) { $roots += $env:LOCALAPPDATA }
+$users = Join-Path $env:SystemDrive 'Users'
+if (Test-Path -LiteralPath $users) {
+    foreach ($d in Get-ChildItem -LiteralPath $users -Directory -ErrorAction SilentlyContinue) {
+        $local = Join-Path $d.FullName 'AppData\Local'
+        if (Test-Path -LiteralPath $local) { $roots += $local }
+    }
+}
+foreach ($root in ($roots | Sort-Object -Unique)) {
+    foreach ($d in Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue) {
+        if ($d.Name.ToLowerInvariant().StartsWith('coreaiplatform')) { exit 1 }
+    }
+    $pkgs = Join-Path $root 'Packages'
+    if (Test-Path -LiteralPath $pkgs) {
+        foreach ($d in Get-ChildItem -LiteralPath $pkgs -Directory -ErrorAction SilentlyContinue) {
+            $name = $d.Name.ToLowerInvariant()
+            foreach ($p in $patterns) {
+                if ($name -like $p) { exit 1 }
+            }
+        }
+    }
+}
+exit 0
+'''

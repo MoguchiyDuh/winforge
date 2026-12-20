@@ -2,9 +2,9 @@ meta = { id = "privacy", title = "Privacy & telemetry", description = "Diagnosti
 
 [[tweak]]
 id = "telemetry-registry"
-name = "Telemetry: ad ID, tailored tips, speech, input and feedback values"
+name = "Telemetry: ad ID, tailored tips, typing data and feedback values"
 group = "Diagnostic data"
-desc = "Turns off the advertising ID, diagnostic-data-driven tips and offers, online speech recognition, inking and typing personalisation, Start app-launch tracking and feedback prompts, and opts PowerShell and .NET tools out of telemetry. Suggestions and dictation stop improving from your usage."
+desc = "Turns off the advertising ID, diagnostic-data-driven tips and offers, sending typing data to Microsoft, Start app-launch tracking and feedback prompts, and opts PowerShell and .NET tools out of telemetry."
 needs = "logoff"
 preset = "min"
 stage = "offline"
@@ -27,16 +27,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-os = "10"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy'
-name = "TailoredExperiencesWithDiagnosticDataEnabled"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-os = "11"
 path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy'
 name = "TailoredExperiencesWithDiagnosticDataEnabled"
 regtype = "dword"
@@ -53,14 +43,6 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKCU\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy'
-name = "HasAccepted"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
 path = 'HKCU\Software\Microsoft\Input\TIPC'
 name = "Enabled"
 regtype = "dword"
@@ -71,22 +53,6 @@ reset = { delete = true }
 type = "registry"
 path = 'HKLM\SOFTWARE\Microsoft\Input\TIPC'
 name = "Enabled"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\InputPersonalization\TrainedDataStore'
-name = "HarvestContacts"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Personalization\Settings'
-name = "AcceptedPrivacyPolicy"
 regtype = "dword"
 apply = 0
 reset = 1
@@ -400,7 +366,7 @@ name = "App compatibility: shim engine, PCA and troubleshooting off"
 group = "App compatibility"
 desc = "Turns off the application compatibility engine, the Program Compatibility Assistant, compatibility troubleshooting and the Compatibility tab in file properties. Many older installers and some antivirus installers stop working, and Windows no longer offers compatibility fixes."
 needs = "reboot"
-preset = "max"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -474,7 +440,7 @@ name = "Location: service, provider, sensors and consent off"
 group = "Activity & location"
 desc = "Turns off the location service and denies location access to apps, scripts and sensors for this PC and your account. Maps, weather, Find My Device and automatic time zone stop working or become inaccurate."
 needs = "reboot"
-preset = "min"
+preset = "std"
 stage = "offline"
 
 [[tweak.action]]
@@ -541,30 +507,12 @@ regtype = "sz"
 apply = "Deny"
 reset = { delete = true }
 
-[[tweak.action]]
-type = "registry"
-os = "10"
-path = 'HKLM\SYSTEM\Maps'
-name = "AutoUpdateEnabled"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-os = "11"
-path = 'HKLM\SYSTEM\Maps'
-name = "AutoUpdateEnabled"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
 [[tweak]]
 id = "find-my-device"
 name = "Location: Find My Device registration off"
 group = "Activity & location"
 desc = "Stops Windows registering this PC with your Microsoft account for Find My Device, so the device can no longer be located or locked from the account website. Other location uses are unaffected."
-preset = "min"
+preset = "std"
 stage = "offline"
 
 [[tweak.action]]
@@ -577,9 +525,9 @@ reset = { delete = true }
 
 [[tweak]]
 id = "consumer-features"
-name = "Ads: promoted apps, soft landing and account content off"
+name = "Ads: promoted apps, Spotlight and account content off"
 group = "Ads & suggestions"
-desc = "Stops Windows suggesting and auto-installing promoted Store apps and showing Microsoft account tips, third-party suggestions and Spotlight panels in Settings and Action Center. Documented for Enterprise, Education and IoT editions only, so on Home and Pro it may do little."
+desc = "Stops promoted Store app installs and turns off every Windows Spotlight feature for this account: Settings, Action Center, welcome experience, lock screen, account tips and third-party suggestions. The machine-wide part is documented for Enterprise and Education only."
 needs = "reboot"
 preset = "min"
 stage = "offline"
@@ -610,7 +558,7 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+path = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
 name = "DisableThirdPartySuggestions"
 regtype = "dword"
 apply = 1
@@ -618,24 +566,8 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
-name = "DisableWindowsSpotlightOnActionCenter"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
-name = "DisableWindowsSpotlightOnSettings"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
-name = "DisableWindowsSpotlightWindowsWelcomeExperience"
+path = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableWindowsSpotlightFeatures"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
@@ -670,8 +602,18 @@ type = "registry"
 path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
 name = "SubscribedContent-338388Enabled"
 regtype = "dword"
+os = "11"
 apply = 0
 reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338388Enabled"
+regtype = "dword"
+apply = 0
+reset = 1
 
 [[tweak.action]]
 type = "registry"
@@ -769,21 +711,12 @@ regtype = "dword"
 apply = 0
 reset = 1
 
-[[tweak]]
-id = "consumer-spotlight"
-name = "Ads: Spotlight suggestions off for this account"
-group = "Ads & suggestions"
-desc = "Turns off Windows Spotlight suggestions and promotional content for this account, including the Spotlight panes in Settings and on the lock screen. Spotlight pictures already downloaded stay until the lock screen background is changed."
-needs = "logoff"
-preset = "min"
-stage = "offline"
-
 [[tweak.action]]
 type = "registry"
-path = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
-name = "DisableWindowsSpotlightFeatures"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement'
+name = "ScoobeSystemSettingEnabled"
 regtype = "dword"
-apply = 1
+apply = 0
 reset = { delete = true }
 
 [[tweak]]
@@ -845,11 +778,20 @@ regtype = "dword"
 apply = 1
 reset = { delete = true }
 
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_AccountNotifications"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
 [[tweak]]
 id = "cortana-user-search"
-name = "Search: web results and Cortana consent off"
+name = "Search: web results, cloud search and Cortana off"
 group = "Search & typing"
-desc = "Stops the Start menu search box from sending your queries to Bing for web answers, and on Windows 10 withdraws the Cortana consent flag. Files, apps and settings still search locally."
+desc = "Stops Start menu search from sending queries to Bing and blocks cloud search, so search cannot query OneDrive, SharePoint or Microsoft's servers. On Windows 10 it also blocks Cortana, including above the lock screen. Files, apps and settings still search locally."
 needs = "logoff"
 preset = "min"
 stage = "offline"
@@ -878,15 +820,6 @@ name = "CortanaConsent"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
-
-[[tweak]]
-id = "cortana-search-policy"
-name = "Search: Cortana and cloud search blocked by policy"
-group = "Search & typing"
-desc = "Blocks Cortana and cloud search by policy, including the above-lock-screen prompt on Windows 10, so search cannot query OneDrive, SharePoint or Microsoft's servers. Windows 11 has no Cortana app, so only cloud search is affected there."
-needs = "logoff"
-preset = "min"
-stage = "offline"
 
 [[tweak.action]]
 type = "registry"
@@ -918,10 +851,34 @@ reset = { delete = true }
 id = "telemetry-input-personalization"
 name = "Typing: online speech and implicit inking/typing learning off"
 group = "Search & typing"
-desc = "Turns off online speech recognition and stops Windows learning your typing and handwriting patterns from implicit collection. Dictation and voice typing stop working, and text suggestions stop improving."
+desc = "Turns off online speech recognition, contact harvesting and the inking and typing personalisation consent, and stops Windows learning your typing and handwriting patterns from implicit collection. Dictation and voice typing stop working, and text suggestions stop improving."
 needs = "logoff"
-preset = "min"
+preset = "std"
 stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy'
+name = "HasAccepted"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\InputPersonalization\TrainedDataStore'
+name = "HarvestContacts"
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Personalization\Settings'
+name = "AcceptedPrivacyPolicy"
+regtype = "dword"
+apply = 0
+reset = 1
 
 [[tweak.action]]
 type = "registry"

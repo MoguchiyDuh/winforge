@@ -1,4 +1,4 @@
-meta = { id = "performance", title = "Performance", description = "CPU and multimedia priorities, memory compression, SysMain, svchost splitting, Game DVR, GPU scheduling, visual effects, network throttling, search indexing, background maintenance and CPU mitigations. Max removes background CPU, memory and GPU cost regardless of consequences; the risky knobs stay manual." }
+meta = { id = "performance", title = "Performance", description = "CPU and multimedia priorities, memory compression, SysMain, svchost splitting, Game DVR, GPU scheduling, visual effects, Nagle, search indexing, background maintenance and CPU mitigations. Max removes background CPU, memory and GPU cost regardless of consequences, VBS included; Spectre mitigations, the page file and the hit-or-miss GPU and IPv4/IPv6 knobs stay manual." }
 
 [[tweak]]
 id = "power-throttling-off"
@@ -15,63 +15,6 @@ path = 'HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
 name = "PowerThrottlingOff"
 regtype = "dword"
 apply = 1
-reset = { delete = true }
-
-[[tweak]]
-id = "ifeo-perfoptions"
-name = "Lower priority for indexing and shell helpers"
-group = "CPU & scheduling"
-desc = "Windows Search indexing and two background shell processes run at lower CPU and disk priority so foreground programs are served first. Applies when each process next starts; searching and folder windows can feel slower while indexing runs."
-needs = "logoff"
-preset = "max"
-stage = "offline"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchIndexer.exe\PerfOptions'
-name = "CpuPriorityClass"
-regtype = "dword"
-apply = 5
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchIndexer.exe\PerfOptions'
-name = "IoPriority"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\fontdrvhost.exe\PerfOptions'
-name = "CpuPriorityClass"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\fontdrvhost.exe\PerfOptions'
-name = "IoPriority"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sihost.exe\PerfOptions'
-name = "CpuPriorityClass"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sihost.exe\PerfOptions'
-name = "IoPriority"
-regtype = "dword"
-apply = 0
 reset = { delete = true }
 
 [[tweak]]
@@ -347,7 +290,6 @@ name = "Visual effects: best performance preset"
 group = "GPU & display"
 desc = "Turns off most animations and visual effects, roughly the Adjust for best performance preset: window, menu and taskbar animation, fades, drag contents, icon-label shadows and Aero Peek. Font smoothing and thumbnails stay, so Settings shows Custom; menu delay drops to 200 ms."
 needs = "logoff"
-conflicts = ["animations-off"]
 preset = "max"
 stage = "offline"
 
@@ -473,29 +415,12 @@ apply = 1
 reset = 0
 
 [[tweak]]
-id = "network-throttling-off"
-name = "Multimedia network throttling off"
-group = "Network"
-desc = "Lifts the limit Windows puts on ordinary network traffic while audio or video plays. Microsoft no longer documents the setting and no measurement shows a benefit; nothing changes on an idle network."
-needs = "reboot"
-preset = "max"
-stage = "offline"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
-name = "NetworkThrottlingIndex"
-regtype = "dword"
-apply = 0xFFFFFFFF
-reset = 10
-
-[[tweak]]
 id = "nagle-off"
 name = "Nagle off, low-latency TCP per adapter"
 group = "Network"
 desc = "Makes Windows acknowledge every network packet immediately instead of batching acknowledgements, cutting round-trip latency in games and small requests. Sends more packets and uses more CPU, Microsoft advises against it, and adapters added later keep the default."
 needs = "reboot"
-preset = "manual"
+preset = "max"
 stage = "firstboot"
 
 [[tweak.action]]
@@ -614,7 +539,7 @@ name = "Cloud push notifications off"
 group = "Background work"
 desc = "Blocks cloud push notifications, the channel apps and management tools use for server-sent alerts. Local notifications keep working; Store apps stop receiving pushes and management push stops."
 needs = "logoff"
-preset = "max"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -631,7 +556,8 @@ name = "VBS and Memory Integrity off"
 group = "Mitigations"
 desc = "Turns off virtualization-based security, Memory Integrity and the hypervisor at boot. Frees a few percent of CPU in some games but breaks WSL2, Hyper-V, Windows Sandbox and Credential Guard, and removes the protection that keeps malicious drivers out of the kernel. Some anti-cheat needs it on."
 needs = "reboot"
-preset = "manual"
+conflicts = ["wsl2-features"]
+preset = "max"
 stage = "firstboot"
 danger = true
 

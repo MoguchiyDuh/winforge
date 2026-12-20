@@ -1,4 +1,4 @@
-meta = { id = "security", title = "Security", description = "Defender off via policy, preferences, services, drivers and scan tasks, Windows Security autostart and nags off, SmartScreen off, UAC prompts off and the firewall off; Tamper Protection must already be off" }
+meta = { id = "security", title = "Security", description = "Defender off via policy, preferences, services, drivers and scan tasks, Windows Security tray and nags off, SmartScreen off, UAC prompts off and the firewall off; Tamper Protection must already be off" }
 
 [[tweak]]
 id = "defender-policy"
@@ -217,14 +217,15 @@ foreach ($n in @('DisableRealtimeMonitoring', 'DisableBehaviorMonitoring', 'Disa
 }
 if ([int]$p.MAPSReporting -eq 0) { $applied++ } elseif ([int]$p.MAPSReporting -eq 2) { $default++ } else { exit 2 }
 if ([int]$p.SubmitSamplesConsent -eq 2) { $applied++ } elseif ([int]$p.SubmitSamplesConsent -eq 1) { $default++ } else { exit 2 }
-if ([int]$p.PUAProtection -eq 0) { $applied++ } elseif ([int]$p.PUAProtection -eq 2) { $default++ } else { exit 2 }
+if ([int]$p.PUAProtection -eq 0) { $applied++; if ([Environment]::OSVersion.Version.Build -lt 22000) { $default++ } } elseif ([int]$p.PUAProtection -eq 2) { $default++ } else { exit 2 }
 if ($applied -eq 9) { exit 0 }
 if ($default -eq 9) { exit 1 }
 exit 2
 '''
 reset = '''
+$pua = if ([Environment]::OSVersion.Version.Build -ge 22000) { 'AuditMode' } else { 'Disabled' }
 try {
-    Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -DisableRemovableDriveScanning $true -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection AuditMode -EnableNetworkProtection Disabled -ErrorAction Stop
+    Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -DisableRemovableDriveScanning $true -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection $pua -EnableNetworkProtection Disabled -ErrorAction Stop
 } catch {
     $svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
     if ($null -ne $svc -and $svc.Status -eq 'Running') { Write-Output $_.Exception.Message; exit 5 }
@@ -234,7 +235,7 @@ try {
         '$ok = $false',
         'for ($i = 0; $i -lt 60 -and -not $ok; $i++) {',
         '    try {',
-        '        Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -DisableRemovableDriveScanning $true -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection AuditMode -EnableNetworkProtection Disabled -ErrorAction Stop',
+        ('        Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -DisableRemovableDriveScanning $true -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection ' + $pua + ' -EnableNetworkProtection Disabled -ErrorAction Stop'),
         '        $ok = $true',
         '    } catch { Start-Sleep -Seconds 5 }',
         '}',
@@ -594,82 +595,6 @@ apply = "disabled"
 reset = "auto"
 
 [[tweak]]
-id = "defender-tamperprotection"
-name = "Defender: require Tamper Protection off"
-group = "Defender"
-desc = "Checks that Tamper Protection is turned off in Windows Security. If it is still on, this row fails and asks you to turn it off; nothing can switch it off from the registry. Tamper Protection is the guard that stops other programs from changing Defender settings."
-preset = "max"
-stage = "offline"
-
-[[tweak.action]]
-type = "command"
-apply = '''
-$tp = $null
-try { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch {}
-if ($tp -eq $true) { Write-Output 'turn off Tamper Protection in Windows Security first'; exit 5 }
-exit 0
-'''
-check = '''
-$tp = $null
-try { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch { exit 0 }
-if ($tp -eq $true) { exit 1 }
-exit 0
-'''
-reset = '''
-exit 0
-'''
-
-[[tweak.offline]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows Defender\Features'
-name = "TamperProtection"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak]]
-id = "defender-realtime-suspend"
-name = "Defender: suspend real-time monitoring"
-group = "Defender"
-desc = "Pauses Defender real-time scanning, so files are no longer checked as they are opened or downloaded. Windows Security shows a red warning while it is off. Requires Tamper Protection to be off first. Leaves the PC without real-time antivirus."
-preset = "max"
-stage = "firstboot"
-
-[[tweak.action]]
-type = "command"
-apply = '''
-$tp = $null
-try { $tp = (Get-MpComputerStatus -ErrorAction Stop).IsTamperProtected } catch {}
-if ($tp -eq $true) { Write-Output 'turn off Tamper Protection in Windows Security first'; exit 5 }
-try {
-    Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
-} catch {
-    $start = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend' -Name Start -ErrorAction SilentlyContinue).Start
-    if ($start -eq 4) { exit 0 }
-    Write-Output $_.Exception.Message
-    exit 5
-}
-'''
-check = '''
-try { $p = Get-MpPreference -ErrorAction Stop } catch {
-    $start = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\WinDefend' -Name Start -ErrorAction SilentlyContinue).Start
-    if ($start -eq 4) { exit 0 }
-    exit 2
-}
-if ($p.DisableRealtimeMonitoring -eq $true) { exit 0 }
-if ($p.DisableRealtimeMonitoring -eq $false) { exit 1 }
-exit 2
-'''
-reset = '''
-try {
-    Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
-} catch {
-    $svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
-    if ($null -ne $svc -and $svc.Status -eq 'Running') { Write-Output $_.Exception.Message; exit 5 }
-}
-'''
-
-[[tweak]]
 id = "defender-scan-tasks"
 name = "Defender: disable scheduled scans"
 group = "Defender"
@@ -781,23 +706,6 @@ foreach ($t in $tasks) {
 '''
 
 [[tweak]]
-id = "securityhealth-autostart"
-name = "Security Center: remove tray autostart"
-group = "Security Center"
-desc = "Removes the Windows Security shield from the notification area, so the tray no longer shows Defender and firewall state at a glance. The app still opens from the Start menu."
-needs = "logoff"
-preset = "max"
-stage = "offline"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
-name = "SecurityHealth"
-regtype = "expandsz"
-apply = { delete = true }
-reset = '%windir%\system32\SecurityHealthSystray.exe'
-
-[[tweak]]
 id = "securityhealth-account-state"
 name = "Security Center: clear Microsoft account nag"
 group = "Security Center"
@@ -904,6 +812,14 @@ reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
+path = 'HKCU\Software\Microsoft\Edge\SmartScreenEnabled'
+name = ""
+regtype = "dword"
+apply = 0
+reset = 1
+
+[[tweak.action]]
+type = "registry"
 path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer'
 name = "SmartScreenEnabled"
 regtype = "sz"
@@ -931,7 +847,7 @@ id = "uac-never-notify"
 name = "UAC: never notify"
 group = "SmartScreen, UAC, Firewall"
 desc = "Stops User Account Control prompting: programs started by an administrator get full rights without asking and the screen no longer dims. Standard users are still refused elevation. Leaves the PC open to malware that silently gains administrator rights."
-preset = "max"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -963,7 +879,7 @@ id = "firewall-disable"
 name = "Firewall: all profiles off"
 group = "SmartScreen, UAC, Firewall"
 desc = "Turns off Windows Firewall on domain, private and public networks, so nothing filters incoming connections and services listening on this PC are reachable from the network. Leaves the PC without a firewall."
-preset = "max"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]

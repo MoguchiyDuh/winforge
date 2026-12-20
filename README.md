@@ -19,7 +19,7 @@ To undo, select the same tweaks and press `U`. Press `?` at any time for every k
 
 ## Tweaks
 
-233 tweaks in 11 categories:
+226 tweaks in 11 categories:
 
 | category | what's in it |
 |---|---|
@@ -31,15 +31,19 @@ To undo, select the same tweaks and press `U`. Press `?` at any time for every k
 | Performance | CPU scheduling, memory, GPU, network, search indexing, background work |
 | Power & storage | power plans, sleep and hibernation, disk cleanup, System Restore |
 | Background services | services and scheduled tasks you don't need |
-| Security | Defender off, Security Center, SmartScreen, UAC, firewall (Maximum only) |
+| Security | Defender off, Security Center, SmartScreen, UAC, firewall |
 | Personal | theme, wallpaper, cursor, taskbar layout, input (never in a preset) |
 | Dev & services | WSL2, OpenSSH server, long paths (never in a preset) |
 
-**Presets** build on each other: Minimal (42) ⊂ Standard (120) ⊂ Maximum (173). Minimal is privacy and AI cleanup. Standard adds Explorer/taskbar cleanup, app removal, services and update control. Maximum also turns off Defender, SmartScreen, UAC, the firewall and Windows Update. Your security settings stay as Windows ships them in Minimal and Standard. 60 tweaks are never in a preset; pick them yourself.
+**Presets** build on each other: Minimal (47) ⊂ Standard (111) ⊂ Maximum (151). 75 tweaks are never in a preset; pick them yourself.
 
-Each row shows its state: `●` applied, `○` Windows default, `◐` partly applied, `?` unknown, `─` not on this PC. `⚠` marks risky rows and `one-way` marks removals. Tweaks that don't exist on your Windows version (7 are Windows 10 only, 17 Windows 11 only) are dimmed.
+- **Minimal** belongs on every PC: telemetry, ads and suggestions, Recall and Copilot policies, and bloat nobody uses.
+- **Standard** is for everyday use and gaming. Microsoft's own apps go: Edge, OneDrive, Teams, Outlook, Copilot, Phone Link, Widgets, the Xbox app and the Store extras. Explorer, taskbar and Start are cleaned up. Windows Update stops pushing feature upgrades, drivers and Store updates, and stops restarting while you're signed in.
+- **Maximum** takes back every bit of performance, whatever it breaks: Defender, SmartScreen, VBS and Memory Integrity, automatic updates, search indexing, SysMain, memory compression, background maintenance and power saving on mains all go. Windows stops repairing itself: no restore points, no recovery environment, no crash dumps, no troubleshooters, no Update Medic. A broken install means reinstalling. It doesn't care about games whose anti-cheat needs VBS (see Pitfalls).
 
-**Undo:** before winforge changes anything for the first time, it saves the current value in `C:\ProgramData\winforge\journal.json`. Undo puts exactly that value back, and removes keys winforge created. Without a saved value (another PC, or a command-type tweak), undo writes the Windows default instead. **One-way** tweaks (app removals, Edge/OneDrive/IE removal and similar, 20 in total) can't be undone; winforge asks twice before running them.
+Each row shows its state: `●` applied, `○` Windows default, `◐` partly applied, `?` unknown, `─` not on this PC. `⚠` marks risky rows and `one-way` marks removals. Tweaks that don't exist on your Windows version (7 are Windows 10 only, 16 Windows 11 only) are dimmed.
+
+**Undo:** before winforge changes anything for the first time, it saves the current value in `C:\ProgramData\winforge\journal.json`. Undo puts exactly that value back, and removes keys winforge created. Without a saved value (another PC, or a command-type tweak), undo writes the Windows default instead. **One-way** tweaks (app removals, Edge/OneDrive/IE removal and similar, 22 in total) can't be undone; winforge asks twice before running them.
 
 ## Apps
 
@@ -123,6 +127,7 @@ winforge and live-killer share one logger: timestamped records in `logs\winforge
 ## Pitfalls
 
 - **Maximum and Defender:** turn **Tamper Protection** off in Windows Security first, or the Defender tweaks refuse to run. Defender is switched off during one automatic Safe Mode restart; that's on purpose.
+- **Maximum and anti-cheat:** Maximum turns off VBS and the hypervisor. Games whose anti-cheat requires them won't start, and neither will WSL2, Hyper-V or Windows Sandbox. Untick `vbs-hvci-off` if you need any of them.
 - **Tweaks apply to the admin account that runs winforge.** If you elevate with a different admin's password, per-user tweaks land in that profile; winforge warns you.
 - Some Windows 11 taskbar settings are protected and can't be written; the row then shows as failed. Change them in Settings.
 - Windows doesn't let programs change default apps: pick "Open with → Windows Photo Viewer" yourself once.

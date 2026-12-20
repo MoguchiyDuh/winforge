@@ -1,50 +1,157 @@
-meta = { id = "power", title = "Power & storage", description = "High performance plan, processor boost, PCIe, NIC and USB power saving, sleep and hibernation, Storage Sense and reserved storage, disk cleanup actions, page file repair and System Restore. Max keeps every device and core awake; the invasive and one-shot items stay manual." }
+meta = { id = "power", title = "Power & storage", description = "Best performance power mode on mains, Ultimate Performance plan, processor boost, PCIe, NIC and USB power saving, sleep and hibernation, Storage Sense and reserved storage, disk cleanup actions, crash dumps, page file repair, System Restore and the recovery environment. Std sets Best performance on mains only; max runs Ultimate Performance on mains, keeps stock battery behaviour and strips every self-repair and rollback store." }
 
 [[tweak]]
-id = "power-plan-high-performance"
-name = "High performance plan active"
+id = "power-mode-best-on-ac"
+name = "Power mode: best performance when plugged in"
 group = "Power plan"
-desc = "Switches the active plan from Balanced to High performance, which keeps the CPU clocked higher, stops parking idle cores and turns off disk and PCIe power saving. Uses more power and runs hotter; a laptop loses a lot of battery life, and no throughput gain is measured."
+desc = "Keeps the Balanced plan and sets the power mode to Best performance while plugged in, so a laptop stops holding back on mains power. On battery, the power mode, screen and sleep timers stay as Windows set them. Changing the power mode in Settings undoes this."
+preset = "std"
+stage = "firstboot"
+
+[[tweak.action]]
+type = "command"
+os = "11"
+apply = '''
+if (-not ('WinforgeOverlay' -as [type])) {
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WinforgeOverlay { [DllImport("powrprof.dll")] public static extern uint PowerSetUserConfiguredACPowerMode(ref Guid g); }'
+}
+$g = [guid]'ded574b5-45a0-4f42-8737-46345c09c238'
+$r = [WinforgeOverlay]::PowerSetUserConfiguredACPowerMode([ref]$g)
+if ($r -ne 0) { Write-Output "Windows refused to change the power mode (error $r)"; exit 1 }
+exit 0
+'''
+reset = '''
+if (-not ('WinforgeOverlay' -as [type])) {
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WinforgeOverlay { [DllImport("powrprof.dll")] public static extern uint PowerSetUserConfiguredACPowerMode(ref Guid g); }'
+}
+$g = [guid]::Empty
+$r = [WinforgeOverlay]::PowerSetUserConfiguredACPowerMode([ref]$g)
+if ($r -ne 0) { Write-Output "Windows refused to change the power mode (error $r)"; exit 1 }
+exit 0
+'''
+check = '''
+$v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' -Name ActiveOverlayAcPowerScheme -ErrorAction SilentlyContinue).ActiveOverlayAcPowerScheme
+if ($v -eq 'ded574b5-45a0-4f42-8737-46345c09c238') { exit 0 }
+exit 1
+'''
+
+[[tweak.action]]
+type = "command"
+os = "10"
+apply = '''
+if (-not ('WinforgeOverlay' -as [type])) {
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WinforgeOverlay { [DllImport("powrprof.dll")] public static extern uint PowerSetActiveOverlayScheme(Guid g); }'
+}
+Add-Type -AssemblyName System.Windows.Forms
+if ([System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Offline') { Write-Output 'running on battery: plug in the charger and apply again'; exit 1 }
+$r = [WinforgeOverlay]::PowerSetActiveOverlayScheme([guid]'ded574b5-45a0-4f42-8737-46345c09c238')
+if ($r -ne 0) { Write-Output "Windows refused to change the power mode (error $r)"; exit 1 }
+exit 0
+'''
+reset = '''
+if (-not ('WinforgeOverlay' -as [type])) {
+    Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WinforgeOverlay { [DllImport("powrprof.dll")] public static extern uint PowerSetActiveOverlayScheme(Guid g); }'
+}
+Add-Type -AssemblyName System.Windows.Forms
+if ([System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Offline') { Write-Output 'running on battery: plug in the charger and reset again'; exit 1 }
+$r = [WinforgeOverlay]::PowerSetActiveOverlayScheme([guid]::Empty)
+if ($r -ne 0) { Write-Output "Windows refused to change the power mode (error $r)"; exit 1 }
+exit 0
+'''
+check = '''
+$v = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' -Name ActiveOverlayAcPowerScheme -ErrorAction SilentlyContinue).ActiveOverlayAcPowerScheme
+if ($v -eq 'ded574b5-45a0-4f42-8737-46345c09c238') { exit 0 }
+exit 1
+'''
+
+[[tweak]]
+id = "power-plan-ultimate"
+name = "Ultimate Performance plan active"
+group = "Power plan"
+desc = "Switches to a copy of the Ultimate Performance plan. Plugged in, the CPU stays at full clock, PCIe and USB power saving are off and the PC never sleeps. On battery, stock Balanced timers and CPU limits stay. For desktops; runs hot."
+conflicts = ["processor-boost", "core-parking-off", "advanced-pcie-lspm-off", "usb-selective-suspend-off", "usb3-lpm-off"]
 preset = "max"
 stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
 apply = '''
-$hp = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
-$name = 'winforge High performance'
-$list = @(powercfg /list 2>$null)
-if (@($list | Where-Object { $_ -match [regex]::Escape($hp) }).Count -gt 0) {
-    powercfg /setactive $hp
-    if ($LASTEXITCODE -eq 0) { exit 0 }
-    exit 1
-}
+$name = 'winforge Ultimate Performance'
+$balanced = '381b4222-f694-41f0-9685-ff5bb260df2e'
 $guid = $null
-foreach ($l in @(powercfg /duplicatescheme $hp 2>$null)) {
-    if ($l -match '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})') { $guid = $matches[1] }
+foreach ($l in @(powercfg /list 2>$null)) {
+    if ($l -match [regex]::Escape($name) -and $l -match '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})') { $guid = $matches[1] }
 }
-if (-not $guid) { exit 1 }
-powercfg /changename $guid $name
+if (-not $guid) {
+    foreach ($base in @('e9a42b02-d5df-448d-aa00-03f14749eb61', '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c')) {
+        foreach ($l in @(powercfg /duplicatescheme $base 2>$null)) {
+            if ($l -match '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})') { $guid = $matches[1] }
+        }
+        if ($guid) { break }
+    }
+    if (-not $guid) { Write-Output 'Windows refused to create the plan'; exit 1 }
+    powercfg /changename $guid $name | Out-Null
+}
+$ac = @(
+    @('54533251-82be-4824-96c1-47b60b740d00', '45bcc044-d885-43e2-8605-ee0ec6e96b59', 100),
+    @('54533251-82be-4824-96c1-47b60b740d00', 'be337238-0d82-4146-a960-4f3749d470c7', 2),
+    @('54533251-82be-4824-96c1-47b60b740d00', '893dee8e-2bef-41e0-89c6-b55d0929964c', 100),
+    @('54533251-82be-4824-96c1-47b60b740d00', 'bc5038f7-23e0-4960-96da-33abaf5935ec', 100),
+    @('54533251-82be-4824-96c1-47b60b740d00', '0cc5b647-c1df-4637-891a-dec35c318583', 100),
+    @('501a4d13-42af-4429-9fd1-a8218c268e20', 'ee12f906-d277-404b-b6da-e5fa1a576df5', 0),
+    @('2a737441-1930-4402-8d77-b2bebba308a3', '48e6b7a6-50f5-4782-a5d4-53bb8f07e226', 0),
+    @('2a737441-1930-4402-8d77-b2bebba308a3', 'd4e98f31-5ffe-4ce1-be31-1b38b384c009', 0),
+    @('0012ee47-9041-4b5d-9b77-535fba8b1442', '6738e2c4-e8a5-4a42-b16a-e040e769756e', 0),
+    @('238c9fa8-0aad-41ed-83f4-97be242c8f20', '29f6c1db-86da-48c5-9fdb-f2b67b1f44da', 0),
+    @('238c9fa8-0aad-41ed-83f4-97be242c8f20', '9d7815a6-7ee4-497e-8888-515a05f02364', 0)
+)
+foreach ($s in $ac) {
+    powercfg /setacvalueindex $guid $s[0] $s[1] $s[2] 2>$null | Out-Null
+}
+$dc = @(
+    @('7516b95f-f776-4464-8c53-06167f40cc99', '3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e'),
+    @('7516b95f-f776-4464-8c53-06167f40cc99', '17aaa29b-8b43-4b94-aafe-35f64daaf1ee'),
+    @('0012ee47-9041-4b5d-9b77-535fba8b1442', '6738e2c4-e8a5-4a42-b16a-e040e769756e'),
+    @('238c9fa8-0aad-41ed-83f4-97be242c8f20', '29f6c1db-86da-48c5-9fdb-f2b67b1f44da'),
+    @('238c9fa8-0aad-41ed-83f4-97be242c8f20', '9d7815a6-7ee4-497e-8888-515a05f02364'),
+    @('238c9fa8-0aad-41ed-83f4-97be242c8f20', '94ac6d29-73ce-41a6-809f-6363ba21b47e'),
+    @('54533251-82be-4824-96c1-47b60b740d00', '45bcc044-d885-43e2-8605-ee0ec6e96b59'),
+    @('54533251-82be-4824-96c1-47b60b740d00', '893dee8e-2bef-41e0-89c6-b55d0929964c'),
+    @('54533251-82be-4824-96c1-47b60b740d00', '0cc5b647-c1df-4637-891a-dec35c318583'),
+    @('501a4d13-42af-4429-9fd1-a8218c268e20', 'ee12f906-d277-404b-b6da-e5fa1a576df5'),
+    @('2a737441-1930-4402-8d77-b2bebba308a3', '48e6b7a6-50f5-4782-a5d4-53bb8f07e226'),
+    @('2a737441-1930-4402-8d77-b2bebba308a3', 'd4e98f31-5ffe-4ce1-be31-1b38b384c009')
+)
+foreach ($s in $dc) {
+    $v = @(powercfg /qh $balanced $s[0] $s[1] 2>$null | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+    if ($v.Count -lt 2) { continue }
+    powercfg /setdcvalueindex $guid $s[0] $s[1] ([Convert]::ToInt64($v[-1].Substring(2), 16)) 2>$null | Out-Null
+}
 powercfg /setactive $guid
-if ($LASTEXITCODE -ne 0) { exit 1 }
+if ($LASTEXITCODE -ne 0) { Write-Output 'Windows refused to switch to the plan'; exit 1 }
 exit 0
 '''
 reset = '''
 powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e
-$name = 'winforge High performance'
+if ($LASTEXITCODE -ne 0) { Write-Output 'Windows refused to switch back to Balanced'; exit 1 }
 foreach ($l in @(powercfg /list 2>$null)) {
-    if ($l -notmatch [regex]::Escape($name)) { continue }
-    if ($l -match '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})') { powercfg /delete $matches[1] }
+    if ($l -notmatch 'winforge (Ultimate Performance|High performance)') { continue }
+    if ($l -match '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})') { powercfg /delete $matches[1] | Out-Null }
 }
 exit 0
 '''
 check = '''
 $a = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' -Name ActivePowerScheme -ErrorAction SilentlyContinue).ActivePowerScheme
 if (-not $a) { exit 2 }
-if ($a -eq '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c') { exit 0 }
 $line = @(powercfg /list 2>$null | Where-Object { $_ -match [regex]::Escape($a) })[0]
-if ($line -and $line -match [regex]::Escape('winforge High performance')) { exit 0 }
-exit 1
+if (-not $line -or $line -notmatch [regex]::Escape('winforge Ultimate Performance')) {
+    if ($line -match [regex]::Escape('winforge High performance')) { exit 2 }
+    exit 1
+}
+$v = @(powercfg /qh $a 238c9fa8-0aad-41ed-83f4-97be242c8f20 29f6c1db-86da-48c5-9fdb-f2b67b1f44da 2>$null | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
+if ($v.Count -lt 2) { exit 2 }
+if ([Convert]::ToInt64($v[-2].Substring(2), 16) -ne 0) { exit 2 }
+exit 0
 '''
 
 [[tweak]]
@@ -52,7 +159,8 @@ id = "processor-boost"
 name = "Processor boost policy 100 percent on AC"
 group = "Power plan"
 desc = "Lets the CPU boost closer to its maximum above the base clock while plugged in instead of backing off earlier for power or heat. Only affects short bursts of work, runs hotter, and battery settings are left alone."
-preset = "max"
+conflicts = ["power-plan-ultimate"]
+preset = "manual"
 stage = "firstboot"
 
 [[tweak.action]]
@@ -85,39 +193,12 @@ id = "advanced-pcie-lspm-off"
 name = "PCIe link state power management off"
 group = "Power plan"
 desc = "Stops PCIe devices such as NVMe drives and graphics cards from dropping into low-power link states. Can remove stutter and wake-up hitches on some hardware; uses more idle power and runs hotter."
-preset = "max"
+conflicts = ["power-plan-ultimate"]
+preset = "manual"
 stage = "firstboot"
 
 [[tweak.action]]
 type = "command"
-os = "10"
-apply = '''
-powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
-powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
-powercfg /setactive SCHEME_CURRENT
-exit 0
-'''
-reset = '''
-powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2
-powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2
-powercfg /setactive SCHEME_CURRENT
-exit 0
-'''
-check = '''
-$q = powercfg /qh SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 2>$null
-if (-not $q) { exit 2 }
-$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
-if ($v.Count -lt 2) { exit 2 }
-$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
-$dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
-if ($ac -eq 0 -and $dc -eq 0) { exit 0 }
-if ($ac -eq 2 -and $dc -eq 2) { exit 1 }
-exit 2
-'''
-
-[[tweak.action]]
-type = "command"
-os = "11"
 apply = '''
 powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
 powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0
@@ -146,7 +227,7 @@ exit 2
 id = "nic-power"
 name = "NIC power saving off"
 group = "Power plan"
-desc = "Stops Windows turning network adapters off to save power, which fixes some dropped connections and wake-on-LAN failures. Costs a little idle power; adapters added later are not covered unless this is applied again."
+desc = "Stops Windows turning network adapters off to save power, which fixes some dropped connections. The adapter then also cannot wake the PC, so wake-on-LAN from sleep stops working. Adapters added later are not covered unless this is applied again."
 needs = "reboot"
 preset = "max"
 stage = "firstboot"
@@ -216,7 +297,8 @@ id = "usb-selective-suspend-off"
 name = "USB selective suspend off"
 group = "Power plan"
 desc = "Stops Windows suspending idle USB devices. Fixes USB audio, MIDI and dongle dropouts; uses more battery on a laptop."
-preset = "max"
+conflicts = ["power-plan-ultimate"]
+preset = "manual"
 stage = "firstboot"
 
 [[tweak.action]]
@@ -250,7 +332,8 @@ id = "usb3-lpm-off"
 name = "USB 3 link power management off"
 group = "Power plan"
 desc = "Turns off USB 3 link power management so ports never enter their low-power states. Fixes some USB 3 hubs and enclosures that keep dropping out; runs hotter and uses more power."
-preset = "max"
+conflicts = ["power-plan-ultimate"]
+preset = "manual"
 stage = "firstboot"
 
 [[tweak.action]]
@@ -284,7 +367,8 @@ id = "core-parking-off"
 name = "Core parking off"
 group = "Power plan"
 desc = "Keeps every CPU core unparked on battery as well as on mains power, so all cores are ready the moment work arrives. Uses more battery and idle power; desktops already keep every core unparked."
-preset = "max"
+conflicts = ["power-plan-ultimate"]
+preset = "manual"
 stage = "firstboot"
 
 [[tweak.action]]
@@ -311,68 +395,6 @@ $dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
 if ($ac -eq 100 -and $dc -eq 100) { exit 0 }
 if ($ac -eq 100 -and $dc -eq 10) { exit 1 }
 exit 2
-'''
-
-[[tweak]]
-id = "epp-performance"
-name = "Energy performance preference: performance"
-group = "Power plan"
-desc = "Biases the CPU energy-to-performance preference toward performance while plugged in. Moves the boost ramp and costs power; only CPUs with hardware power management react to it, and many desktop chips ignore it."
-preset = "max"
-stage = "firstboot"
-
-[[tweak.action]]
-type = "command"
-os = "10"
-apply = '''
-powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 0
-powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 50
-powercfg /setactive SCHEME_CURRENT
-if ($LASTEXITCODE -ne 0) { exit 1 }
-exit 0
-'''
-reset = '''
-powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 33
-powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 50
-powercfg /setactive SCHEME_CURRENT
-exit 0
-'''
-check = '''
-$q = powercfg /qh SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 2>$null
-if (-not $q) { exit 2 }
-$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
-if ($v.Count -lt 2) { exit 2 }
-$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
-$dc = [Convert]::ToInt64($v[-1].Substring(2), 16)
-if ($ac -eq 0 -and $dc -eq 50) { exit 0 }
-if ($ac -eq 33 -and $dc -eq 50) { exit 1 }
-exit 2
-'''
-
-[[tweak.action]]
-type = "command"
-os = "11"
-apply = '''
-powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 0
-powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 50
-powercfg /setactive SCHEME_CURRENT
-if ($LASTEXITCODE -ne 0) { exit 1 }
-exit 0
-'''
-reset = '''
-powercfg /setacvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 0
-powercfg /setdcvalueindex SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 50
-powercfg /setactive SCHEME_CURRENT
-exit 0
-'''
-check = '''
-$q = powercfg /qh SCHEME_CURRENT 54533251-82be-4824-96c1-47b60b740d00 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 2>$null
-if (-not $q) { exit 2 }
-$v = @($q | Select-String '0x[0-9a-fA-F]+' -AllMatches | ForEach-Object { $_.Matches[-1].Value })
-if ($v.Count -lt 2) { exit 2 }
-$ac = [Convert]::ToInt64($v[-2].Substring(2), 16)
-if ($ac -eq 0) { exit 0 }
-exit 1
 '''
 
 [[tweak]]
@@ -605,6 +627,7 @@ name = "Hibernation off"
 group = "Sleep & hibernation"
 desc = "Turns hibernation off and deletes the hibernation file, which takes about 40% of RAM on disk. Hibernate, hybrid sleep and Fast Startup are gone and booting takes longer; machines that have hibernation off are left alone."
 needs = "reboot"
+conflicts = ["hibernate-in-menu"]
 preset = "max"
 stage = "firstboot"
 
@@ -659,6 +682,7 @@ name = "Hibernate in the power menu"
 group = "Sleep & hibernation"
 desc = "Adds Hibernate to the Start menu power button. Hidden by default, and it needs hibernation enabled, so it does nothing on a machine that turned hibernation off."
 needs = "logoff"
+conflicts = ["hibernate-off"]
 preset = "manual"
 stage = "offline"
 
@@ -768,14 +792,31 @@ reset = 2
 id = "storage-sense-tuning"
 name = "Storage Sense tuned to a daily cleanup"
 group = "Disk & cleanup"
-desc = "Keeps Storage Sense on but runs it daily to delete temporary files and empty the Recycle Bin after 30 days, instead of only when disk space runs low. The daily temporary-file option needs Windows 11 26H2 or newer."
+desc = "Turns Storage Sense on and runs it daily to delete temporary files and empty the Recycle Bin after 30 days, instead of only when disk space runs low."
 conflicts = ["storage-sense-off"]
 preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
 type = "registry"
-build = "26300"
+os = "10"
+path = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
+name = "01"
+regtype = "dword"
+apply = 1
+reset = 0
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
+name = "01"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
 path = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
 name = "04"
 regtype = "dword"
@@ -861,7 +902,7 @@ stage = "firstboot"
 [[tweak.action]]
 type = "command"
 apply = '''
-try { Optimize-Volume -DriveLetter $env:SystemDrive.Substring(0,1) -ReTrim -ErrorAction Stop | Out-Null } catch { exit 1 }
+try { Optimize-Volume -DriveLetter $env:SystemDrive.Substring(0,1) -ReTrim -ErrorAction Stop | Out-Null } catch { Write-Output "Windows could not run TRIM on this drive: $(($_.Exception.Message -split "`r?`n")[0].Trim())"; exit 1 }
 exit 0
 '''
 reset = 'exit 0'
@@ -874,20 +915,20 @@ exit 1
 
 [[tweak]]
 id = "dism-cleanup"
-name = "Clean up the component store"
+name = "Component store: superseded components removed"
 group = "Disk & cleanup"
-desc = "Deletes superseded update components from the Windows component store while keeping the grace period that lets recent updates be uninstalled. Reclaims disk space; older updates become uninstallable after that period."
-preset = "manual"
+desc = "Deletes every superseded component from the Windows component store and makes the installed updates the new baseline. Reclaims the most disk space; installed updates can no longer be uninstalled. Takes several minutes. Cannot be undone."
+preset = "max"
 stage = "firstboot"
+oneway = true
 
 [[tweak.action]]
 type = "command"
 apply = '''
-& "$env:SystemRoot\System32\Dism.exe" /Online /Cleanup-Image /StartComponentCleanup
+& "$env:SystemRoot\System32\Dism.exe" /Online /Cleanup-Image /StartComponentCleanup /ResetBase
 if ($LASTEXITCODE -ne 0) { exit 1 }
 exit 0
 '''
-reset = 'exit 0'
 check = 'exit 0'
 
 [[tweak]]
@@ -931,32 +972,41 @@ name = "Small crash dumps only"
 group = "Disk & cleanup"
 desc = "Switches crash dumps to a 256 KB minidump instead of the full kernel dump, so a blue screen writes far less to disk. Enough for most support cases; not enough for deep kernel debugging."
 needs = "reboot"
+conflicts = ["crashdump-off"]
 preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
 type = "registry"
-os = "10"
 path = 'HKLM\SYSTEM\CurrentControlSet\Control\CrashControl'
 name = "CrashDumpEnabled"
 regtype = "dword"
 apply = 3
 reset = 7
 
+[[tweak]]
+id = "crashdump-off"
+name = "Crash dumps off"
+group = "Disk & cleanup"
+desc = "Stops Windows writing any memory dump on a blue screen, so no MEMORY.DMP or minidump takes disk space and a system-managed page file no longer grows to hold one. The cause of a crash can no longer be analysed."
+needs = "reboot"
+conflicts = ["crashdump-small"]
+preset = "max"
+stage = "offline"
+
 [[tweak.action]]
 type = "registry"
-os = "11"
 path = 'HKLM\SYSTEM\CurrentControlSet\Control\CrashControl'
 name = "CrashDumpEnabled"
 regtype = "dword"
-apply = 3
-reset = 3
+apply = 0
+reset = 7
 
 [[tweak]]
 id = "system-restore-off"
 name = "System Restore off"
 group = "System Restore"
-desc = "Turns System Restore off on the system drive and frees the space its restore points use. You lose rollback after a bad driver, update or app install; turning it back on later starts collecting points from scratch."
+desc = "Turns System Restore off and, on Windows 11 24H2 and later, Point-in-time restore too, freeing restore points and snapshots. You lose rollback after a bad driver, update or app install; turning it back on later starts collecting points from scratch."
 preset = "max"
 stage = "offline"
 
@@ -980,13 +1030,33 @@ reset = { delete = true }
 type = "command"
 apply = '''
 try { Disable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction Stop } catch { }
+try { Disable-ScheduledTask -TaskPath '\Microsoft\Windows\SystemRestore\' -TaskName 'SR' -ErrorAction Stop | Out-Null } catch { }
+$pitr = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Recovery\PITR\Snapshots'
+if (Test-Path -LiteralPath $pitr) {
+    foreach ($k in Get-ChildItem -LiteralPath $pitr -ErrorAction SilentlyContinue) {
+        $id = $k.PSChildName
+        if ($id -match '^\{[0-9A-Fa-f-]+\}$') {
+            & "$env:SystemRoot\System32\vssadmin.exe" delete shadows "/shadow=$id" /quiet 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) { Remove-Item -LiteralPath $k.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
+}
 exit 0
 '''
-reset = 'Enable-ComputerRestore -Drive "$env:SystemDrive\"'
+reset = '''
+$ok = $true
+try { Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction Stop } catch { Write-Output $_.Exception.Message; $ok = $false }
+try { Enable-ScheduledTask -TaskPath '\Microsoft\Windows\SystemRestore\' -TaskName 'SR' -ErrorAction Stop | Out-Null } catch { }
+if ($ok) { exit 0 }
+exit 1
+'''
 check = '''
 $v = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore' -Name DisableSR -ErrorAction SilentlyContinue).DisableSR
-if ($v -eq 1) { exit 0 }
-exit 1
+$t = Get-ScheduledTask -TaskPath '\Microsoft\Windows\SystemRestore\' -TaskName 'SR' -ErrorAction SilentlyContinue
+$taskOff = (-not $t) -or ($t.State -eq 'Disabled')
+if ($v -eq 1 -and $taskOff) { exit 0 }
+if ($v -ne 1 -and -not $taskOff) { exit 1 }
+exit 2
 '''
 
 [[tweak.action]]
@@ -1012,6 +1082,16 @@ name = "DiskPercent"
 regtype = "dword"
 apply = 0
 reset = 15
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+build = "26100"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Recovery\PITR\Settings'
+name = "Active_UX"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
 
 [[tweak.offline]]
 type = "registry"
@@ -1053,17 +1133,49 @@ regtype = "dword"
 apply = 0
 reset = 15
 
+[[tweak.offline]]
+type = "registry"
+os = "11"
+build = "26100"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\Recovery\PITR\Settings'
+name = "Active_UX"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
 [[tweak]]
-id = "task-systemrestore-sr"
-name = "System Restore checkpoint task off"
+id = "winre-off"
+name = "Windows Recovery Environment removed"
 group = "System Restore"
-desc = "Disables the scheduled task that creates a restore point before updates and other system changes. No checkpoints are made automatically, so a bad change leaves nothing to roll back to."
+desc = "Disables the Windows Recovery Environment and deletes its image, freeing about 1 GB. Startup Repair, Reset this PC and the advanced startup menu stop working; a PC that no longer boots needs install media. Cannot be undone."
 preset = "max"
 stage = "firstboot"
+oneway = true
 
 [[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\SystemRestore\'
-name = "SR"
-apply = "disabled"
-reset = "enabled"
+type = "command"
+apply = '''
+$ErrorActionPreference = 'Continue'
+& "$env:SystemRoot\System32\ReAgentc.exe" /disable | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Output 'reagentc /disable failed'; exit 1 }
+$wim = "$env:SystemRoot\System32\Recovery\Winre.wim"
+if (Test-Path -LiteralPath $wim) {
+    & takeown.exe /f $wim /a | Out-Null
+    & icacls.exe $wim /grant '*S-1-5-32-544:F' | Out-Null
+    try { Remove-Item -LiteralPath $wim -Force -ErrorAction Stop } catch { Write-Output $_.Exception.Message; exit 1 }
+}
+exit 0
+'''
+check = '''
+$wim = "$env:SystemRoot\System32\Recovery\Winre.wim"
+$xml = "$env:SystemRoot\System32\Recovery\ReAgent.xml"
+$id = $null
+if (Test-Path -LiteralPath $xml) {
+    try { [xml]$r = Get-Content -LiteralPath $xml -Raw -ErrorAction Stop } catch { exit 2 }
+    $id = $r.WindowsRE.WinreBCD.id
+}
+$off = (-not $id) -or ($id -eq '{00000000-0000-0000-0000-000000000000}')
+if ($off -and -not (Test-Path -LiteralPath $wim)) { exit 0 }
+if (-not $off) { exit 1 }
+exit 2
+'''

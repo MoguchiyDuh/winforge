@@ -285,16 +285,6 @@ stage = "offline"
 
 [[tweak.action]]
 type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
-name = "Autorun"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-os = "11"
 path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
 name = "Autorun"
 regtype = "dword"
@@ -303,16 +293,6 @@ reset = 3
 
 [[tweak.action]]
 type = "registry"
-os = "10"
-path = 'HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
-name = "Autorun"
-regtype = "dword"
-apply = 0
-reset = 1
-
-[[tweak.action]]
-type = "registry"
-os = "11"
 path = 'HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Thumbnail Cache'
 name = "Autorun"
 regtype = "dword"
@@ -396,7 +376,7 @@ name = "Context menu: block shell extension handlers"
 desc = "Removes Give access to, Send to, Restore previous versions, Scan with Microsoft Defender, Pin to Start, Pin to taskbar, the NVIDIA desktop entries and Troubleshoot compatibility from right-click menus. Those actions stay unavailable until the tweak is undone."
 needs = "explorer"
 group = "Context menu"
-preset = "std"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -656,7 +636,7 @@ name = "Taskbar: Meet Now and Cortana buttons off"
 desc = "Removes the Meet Now and Cortana buttons from the Windows 10 taskbar, leaving more room for app icons. Both are leftovers from features Microsoft has retired."
 needs = "explorer"
 group = "Taskbar"
-preset = "std"
+preset = "min"
 stage = "offline"
 os = "10"
 
@@ -707,24 +687,6 @@ type = "registry"
 os = "10"
 path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
 name = "ShowWindowsInkWorkspaceButton"
-regtype = "dword"
-apply = 0
-reset = { delete = true }
-
-[[tweak]]
-id = "taskbar-chat-off"
-name = "Taskbar: Chat button off"
-desc = "Removes the Chat button from the Windows 11 taskbar. Only builds that still have the button, 22H2 to 23H2, show any change; from 24H2 on, Chat is not on the taskbar anyway."
-needs = "explorer"
-group = "Taskbar"
-preset = "std"
-stage = "offline"
-os = "11"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
-name = "TaskbarMn"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
@@ -822,11 +784,10 @@ reset = { delete = true }
 [[tweak]]
 id = "backup-nag-off"
 name = "Notifications: Windows Backup reminder off"
-desc = "Stops the Windows Backup notification that keeps asking you to set up backup or OneDrive. It only silences that reminder; backups you set up yourself are unaffected. Windows 11 only."
+desc = "Stops the Windows Backup notification that keeps asking you to set up backup or OneDrive. It only silences that reminder; backups you set up yourself are unaffected."
 group = "Notifications & nags"
-preset = "std"
+preset = "min"
 stage = "offline"
-os = "11"
 
 [[tweak.action]]
 type = "registry"
@@ -841,7 +802,7 @@ id = "wu-upgrade-nags-off"
 name = "Windows Update: upgrade and restart notices off"
 desc = "Hides the upgrade-available notice, the old Windows 10 upgrade app link and the restart reminders in Windows Update. With restart reminders gone, update restarts happen with less warning."
 group = "Notifications & nags"
-preset = "manual"
+preset = "std"
 stage = "offline"
 
 [[tweak.action]]
@@ -940,7 +901,7 @@ id = "autoplay-off"
 name = "AutoPlay: no prompt on media insert"
 desc = "Inserting a disc, USB drive or memory card no longer opens the AutoPlay prompt or starts a program for its contents. The drive still appears in File Explorer and opens when you double-click it."
 group = "Popups & hotkeys"
-preset = "std"
+preset = "min"
 stage = "offline"
 
 [[tweak.action]]
@@ -956,7 +917,7 @@ id = "autorun-off"
 name = "AutoPlay: autorun.inf ignored on all drives"
 desc = "Windows ignores autorun.inf on every type of drive, so a USB stick, disc or network drive cannot start a program or open the AutoPlay prompt by itself. You can still open files from the drive yourself."
 group = "Popups & hotkeys"
-preset = "std"
+preset = "min"
 stage = "offline"
 
 [[tweak.action]]

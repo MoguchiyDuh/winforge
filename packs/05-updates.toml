@@ -1,4 +1,4 @@
-meta = { id = "updates", title = "Windows Update", description = "Insider builds off, feature updates held for a year and pinned to the installed release, no automatic restart while signed in, driver installs off, the legacy automatic-update stop with the 2038 pause, a 35-day pause, 30-day quality deferral, Windows Update settings access off, Store app updates off, Delivery Optimization peering off" }
+meta = { id = "updates", title = "Windows Update", description = "Insider builds off, feature updates pinned to the installed release, no automatic restart while signed in, driver installs off, the legacy automatic-update stop with the 2038 pause, Update Medic off, a 35-day pause, 30-day quality deferral, Windows Update settings access off, Store app updates off, Delivery Optimization peering off" }
 
 [[tweak]]
 id = "wu-insider-off"
@@ -16,34 +16,18 @@ regtype = "dword"
 apply = 0
 reset = { delete = true }
 
-[[tweak]]
-id = "wu-defer-feature-365"
-name = "Updates: feature updates held for a year"
-desc = "New Windows feature updates are held back for up to a year instead of arriving as soon as they are released. Security updates keep installing on their normal schedule."
-group = "Updates"
-preset = "std"
-stage = "offline"
-
 [[tweak.action]]
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-name = "DeferFeatureUpdates"
+name = "ManagePreviewBuildsPolicyValue"
 regtype = "dword"
 apply = 1
-reset = { delete = true }
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-name = "DeferFeatureUpdatesPeriodInDays"
-regtype = "dword"
-apply = 365
 reset = { delete = true }
 
 [[tweak]]
 id = "wu-target-release"
 name = "Updates: pin feature updates to this version"
-desc = "Pins feature updates to the Windows version already installed, so a newer release is never offered even after the deferral ends. You stay on that version until you undo this or it reaches end of service."
+desc = "Pins feature updates to the Windows version already installed, so a newer release is never offered. Windows still moves the PC on by itself 60 days after that version reaches end of service."
 group = "Updates"
 preset = "std"
 stage = "firstboot"
@@ -110,7 +94,7 @@ id = "wu-drivers-off"
 name = "Updates: no driver installs from Windows Update"
 desc = "Windows Update stops installing device drivers and driver metadata. New hardware then needs a driver from the manufacturer or Device Manager, and device apps or icons delivered with downloaded metadata may be missing."
 group = "Updates"
-preset = "manual"
+preset = "std"
 stage = "offline"
 
 [[tweak.action]]
@@ -211,6 +195,14 @@ regtype = "dword"
 apply = 1
 reset = { delete = true }
 
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+name = "AUOptions"
+regtype = "dword"
+apply = 4
+reset = { delete = true }
+
 [[tweak]]
 id = "wu-auto-updates-off"
 name = "Updates: automatic updates off, paused until 2038"
@@ -284,6 +276,24 @@ apply = "2038-01-19T03:14:07Z"
 reset = { delete = true }
 
 [[tweak]]
+id = "wu-medic-off"
+name = "Updates: Update Medic service off"
+desc = "Disables the Windows Update Medic service, so Windows stops repairing and re-enabling its update components and services on its own. A broken Windows Update stays broken until this is undone."
+group = "Updates"
+needs = "reboot"
+preset = "max"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Services\WaaSMedicSvc'
+name = "Start"
+regtype = "dword"
+elevation = "trustedinstaller"
+apply = 4
+reset = 3
+
+[[tweak]]
 id = "wu-pause-window"
 name = "Updates: pause updates for 35 days"
 desc = "Pauses feature and quality updates for 35 days from today, then Windows Update resumes by itself. Security updates are held during that time; applying it again restarts the window."
@@ -345,7 +355,7 @@ id = "store-autoupdate-off"
 name = "Updates: Microsoft Store app updates off"
 desc = "Stops the Microsoft Store downloading and installing app updates on its own; you update apps yourself from the Store Library page. The Store's manual update check keeps working."
 group = "Updates"
-preset = "manual"
+preset = "std"
 stage = "offline"
 
 [[tweak.action]]

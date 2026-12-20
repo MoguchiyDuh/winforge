@@ -1,4 +1,4 @@
-meta = { id = "services", title = "Background services", description = "Optional service shutdowns grouped by what they cost: consumer bloat, background services that run by default, legacy network helpers, incoming remote help, and low-value vendor maintenance tasks" }
+meta = { id = "services", title = "Background services", description = "Optional service shutdowns grouped by what they cost: consumer bloat, background services that run by default including diagnostics and troubleshooting, legacy network helpers, incoming remote help, and low-value vendor maintenance tasks" }
 
 [[tweak]]
 id = "svc-xblauthmanager"
@@ -6,7 +6,7 @@ name = "Xbox Live sign-in service off"
 group = "Bloat services"
 desc = "Stops the Xbox Live sign-in service, so the Xbox app, Game Pass and games that sign in with a Microsoft or Xbox account cannot start. Store games that use Xbox services are affected too."
 needs = "reboot"
-preset = "std"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -21,7 +21,7 @@ name = "Xbox cloud saves off"
 group = "Bloat services"
 desc = "Stops Xbox cloud saves, so game progress no longer syncs between this PC and other PCs or consoles. Saves already stored on this PC are kept."
 needs = "reboot"
-preset = "std"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -36,7 +36,7 @@ name = "Xbox Live networking off"
 group = "Bloat services"
 desc = "Stops the Xbox Live networking service used for multiplayer, matchmaking and friends lists in Xbox and Game Pass titles. Games that use only their own online services keep working."
 needs = "reboot"
-preset = "std"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -51,7 +51,7 @@ name = "Retail demo service off"
 group = "Bloat services"
 desc = "Turns off the in-store demonstration mode that resets the PC when a shopper walks away. Home and work PCs never use it, so nothing changes."
 needs = "reboot"
-preset = "std"
+preset = "min"
 stage = "offline"
 
 [[tweak.action]]
@@ -66,7 +66,7 @@ name = "Media Player network sharing off"
 group = "Bloat services"
 desc = "Stops Windows Media Player media sharing, so this PC no longer publishes its music and video library to TVs and other devices on the network. Local playback is unchanged."
 needs = "reboot"
-preset = "std"
+preset = "min"
 stage = "offline"
 
 [[tweak.action]]
@@ -81,7 +81,7 @@ name = "Wallet service off"
 group = "Bloat services"
 desc = "Stops the old Microsoft Wallet service that held saved payment and loyalty cards. Wallet is no longer part of Windows, so expect no visible change."
 needs = "reboot"
-preset = "std"
+preset = "min"
 stage = "offline"
 
 [[tweak.action]]
@@ -96,7 +96,7 @@ name = "Secure element and tap-to-pay off"
 group = "Bloat services"
 desc = "Stops the secure-element service behind tap-to-pay, so paying by tapping the PC or using a security key that needs the secure element stops working."
 needs = "reboot"
-preset = "std"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -111,7 +111,7 @@ name = "Phone link service off"
 group = "Bloat services"
 desc = "Stops the phone service behind Phone Link, so your phone no longer pairs with this PC for calls, texts and notifications. Cellular modems and some voice apps need it too."
 needs = "reboot"
-preset = "std"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -126,7 +126,7 @@ name = "Windows Insider service off"
 group = "Bloat services"
 desc = "Stops the Windows Insider service, so the PC can no longer enroll in or receive Insider Preview builds. Normal Windows updates are unaffected."
 needs = "reboot"
-preset = "std"
+preset = "min"
 stage = "offline"
 
 [[tweak.action]]
@@ -136,27 +136,12 @@ apply = "disabled"
 reset = "manual"
 
 [[tweak]]
-id = "svc-mapsbroker"
-name = "Offline map data service off"
-group = "Bloat services"
-desc = "Stops the map data service, so the Maps app cannot download or update offline maps. Apps that only show maps from the internet are unaffected."
-needs = "reboot"
-preset = "std"
-stage = "offline"
-
-[[tweak.action]]
-type = "service"
-name = "MapsBroker"
-apply = "disabled"
-reset = "delayed"
-
-[[tweak]]
 id = "spooler-disable"
 name = "Print Spooler off"
 group = "Running by default"
 desc = "Disables the Print Spooler, so nothing prints, including PDF printers, and installed printers disappear until it is turned back on. Also removes the component abused by printer-worm attacks such as PrintNightmare."
 needs = "reboot"
-preset = "max"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -191,9 +176,17 @@ stage = "offline"
 
 [[tweak.action]]
 type = "service"
+os = "11"
 name = "PcaSvc"
 apply = "disabled"
 reset = "delayed"
+
+[[tweak.action]]
+type = "service"
+os = "10"
+name = "PcaSvc"
+apply = "disabled"
+reset = "manual"
 
 [[tweak]]
 id = "svc-trkwks"
@@ -209,6 +202,56 @@ type = "service"
 name = "TrkWks"
 apply = "disabled"
 reset = "auto"
+
+[[tweak]]
+id = "svc-diagnostics"
+name = "Diagnostic services off"
+group = "Running by default"
+desc = "Disables the Diagnostic Policy Service and its two diagnostic hosts, so Windows stops detecting problems and logging app resource usage in the background. Troubleshooters stop working and the data usage and per-app battery pages in Settings stay empty."
+needs = "reboot"
+preset = "max"
+stage = "offline"
+
+[[tweak.action]]
+type = "service"
+name = "DPS"
+apply = "disabled"
+reset = "auto"
+
+[[tweak.action]]
+type = "service"
+name = "WdiServiceHost"
+apply = "disabled"
+reset = "manual"
+
+[[tweak.action]]
+type = "service"
+name = "WdiSystemHost"
+apply = "disabled"
+reset = "manual"
+
+[[tweak]]
+id = "troubleshooting-off"
+name = "Recommended troubleshooting off"
+group = "Running by default"
+desc = "Stops Windows and Microsoft running recommended troubleshooters on their own and disables the service behind them. Troubleshooters you start by hand still run."
+needs = "reboot"
+preset = "max"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Troubleshooting\AllowRecommendations'
+name = "TroubleshootingAllowRecommendations"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "service"
+name = "TroubleshootingSvc"
+apply = "disabled"
+reset = "manual"
 
 [[tweak]]
 id = "svc-storsvc"
@@ -332,21 +375,6 @@ apply = "disabled"
 reset = "manual"
 
 [[tweak]]
-id = "svc-lfsvc"
-name = "Location service off"
-group = "Network & legacy"
-desc = "Stops the location service, so apps can no longer get this PC's position and features such as Find my device and automatic time zone stop working."
-needs = "reboot"
-preset = "manual"
-stage = "offline"
-
-[[tweak.action]]
-type = "service"
-name = "lfsvc"
-apply = "disabled"
-reset = "manual"
-
-[[tweak]]
 id = "remote-assistance-off"
 name = "Incoming Remote Assistance off"
 group = "Remote access"
@@ -374,16 +402,9 @@ reset = 1
 id = "tasks-vendor-maintenance"
 name = "Vendor maintenance tasks off"
 group = "Scheduled tasks"
-desc = "Turns off the scheduled tasks behind offline map updates, family safety reports, Office actions, startup app logging and the backup migration helper. Feature updates bring them back, so re-apply afterwards."
+desc = "Turns off the scheduled tasks behind family safety reports, Office actions, startup app logging and the backup migration helper. Feature updates bring them back, so re-apply afterwards."
 preset = "std"
 stage = "firstboot"
-
-[[tweak.action]]
-type = "task"
-path = '\Microsoft\Windows\Maps\'
-name = "MapsUpdateTask"
-apply = "disabled"
-reset = "disabled"
 
 [[tweak.action]]
 type = "task"

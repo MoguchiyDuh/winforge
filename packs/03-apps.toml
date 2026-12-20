@@ -215,7 +215,7 @@ name = "Edge: update services disabled"
 group = "Edge updates & removal"
 desc = "Disables the three background services Edge installs to keep the browser and its updater current, so nothing checks for Edge updates. Edge keeps working; updates have to be installed by hand after re-enabling them."
 needs = "reboot"
-preset = "std"
+preset = "max"
 stage = "offline"
 
 [[tweak.action]]
@@ -241,7 +241,7 @@ id = "edge-updater-tasks"
 name = "Edge: update scheduled tasks disabled"
 group = "Edge updates & removal"
 desc = "Disables the scheduled tasks Edge Update creates at boot to check for new Edge versions. The tasks stay in Task Scheduler, so resetting re-enables them instead of recreating them."
-preset = "std"
+preset = "max"
 stage = "firstboot"
 
 [[tweak.action]]
@@ -275,7 +275,8 @@ exit 1
 id = "edge-uninstall"
 name = "Edge: forced uninstall"
 group = "Edge updates & removal"
-desc = "Force-uninstalls Microsoft Edge, its shortcuts and its startup entries but keeps your profile, bookmarks and passwords. WebView2 and the apps that embed it keep working; PWAs and widgets hosted by the Edge browser stop working. Getting Edge back means downloading it again. Cannot be undone."
+desc = "Force-uninstalls Microsoft Edge with its shortcuts, startup entries and browser registration, keeping your profile, bookmarks and passwords. WebView2 apps keep working; Edge-hosted PWAs and widgets stop. Getting Edge back means downloading it again. Cannot be undone."
+needs = "explorer"
 preset = "std"
 stage = "user"
 oneway = true
@@ -349,16 +350,6 @@ if ((Test-Path -LiteralPath $key) -or @($exes | Where-Object { Test-Path -Litera
 exit 0
 '''
 
-[[tweak]]
-id = "edge-registration"
-name = "Edge: drop app registration"
-group = "Edge updates & removal"
-desc = "Removes Edge from the Default apps list and from the Start menu internet clients, so Windows stops offering it as a browser. Only useful once Edge itself is uninstalled, a reinstall recreates both. Cannot be undone."
-needs = "explorer"
-preset = "std"
-stage = "firstboot"
-oneway = true
-
 [[tweak.action]]
 type = "command"
 apply = '''
@@ -413,23 +404,6 @@ name = "System.IsPinnedToNameSpaceTree"
 regtype = "dword"
 apply = 0
 reset = 1
-
-[[tweak]]
-id = "onedrive-kfm-block"
-name = "OneDrive: folder backup prompt blocked"
-group = "OneDrive"
-desc = "Stops OneDrive from offering to move Desktop, Documents and Pictures into OneDrive, so those folders stay on the local disk and are never uploaded. OneDrive still syncs files you put in it yourself. Applies after the next sign-in."
-needs = "logoff"
-preset = "std"
-stage = "offline"
-
-[[tweak.action]]
-type = "registry"
-path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\OneDrive'
-name = "KFMBlockOptIn"
-regtype = "dword"
-apply = 1
-reset = { delete = true }
 
 [[tweak]]
 id = "onedrive-remove"
@@ -783,7 +757,7 @@ id = "appx-cortana"
 name = "Appx: Cortana"
 group = "Store apps"
 desc = "Removes the Cortana app on Windows 10, so it disappears from the Start menu and the search box. Cortana search and voice stop working while typed search still finds your files. Windows 11 no longer ships the app. Cannot be undone."
-preset = "std"
+preset = "min"
 stage = "offline"
 os = "10"
 oneway = true
@@ -922,7 +896,7 @@ name = "Appx: Xbox identity and TCUI"
 group = "Store apps"
 desc = "Removes the Xbox identity provider and the Xbox user-interface broker. Xbox and Game Pass sign-in stops working and some Store games can no longer validate their licences, including games started through Steam. Cannot be undone."
 needs = "reboot"
-preset = "max"
+preset = "manual"
 stage = "offline"
 oneway = true
 
@@ -942,7 +916,7 @@ name = "Appx: inbox apps (Notepad, Photos, Paint, ...)"
 group = "Store apps"
 desc = "Removes Notepad, Photos, Media Player, Paint, Camera, Clock, Sound Recorder, Quick Assist, the Windows Security app and the app-compatibility helper. Add the legacy fallbacks first if text, image and media files should still open in the classic apps. Cannot be undone."
 needs = "logoff"
-preset = "max"
+preset = "manual"
 stage = "offline"
 oneway = true
 
@@ -1265,7 +1239,7 @@ name = "Notepad: classic Notepad for text files"
 group = "Legacy fallbacks"
 desc = "Makes Windows' own classic Notepad the handler for text files and makes sure the Notepad system component is installed, so .txt files open without the Store Notepad app. If Windows still asks which app to use, pick Notepad once under Open with."
 needs = "logoff"
-preset = "max"
+preset = "manual"
 stage = "firstboot"
 
 [[tweak.action]]
@@ -1281,7 +1255,7 @@ reset = { delete = true }
 type = "command"
 apply = '''
 $ErrorActionPreference = 'Continue'
-$name = 'Microsoft.Windows.Notepad.System~~~~0.0.1.0'
+$name = if ([Environment]::OSVersion.Version.Build -ge 22000) { 'Microsoft.Windows.Notepad.System~~~~0.0.1.0' } else { 'Microsoft.Windows.Notepad~~~~0.0.1.0' }
 $cap = Get-WindowsCapability -Online -Name $name -ErrorAction SilentlyContinue
 if ($cap -and $cap.State -eq 'Installed') { exit 0 }
 try { Add-WindowsCapability -Online -Name $name -ErrorAction Stop | Out-Null } catch { Write-Host "cannot install classic Notepad: $($_.Exception.Message)"; exit 1 }
@@ -1289,14 +1263,15 @@ exit 0
 '''
 reset = '''
 $ErrorActionPreference = 'Continue'
-$name = 'Microsoft.Windows.Notepad.System~~~~0.0.1.0'
+$name = if ([Environment]::OSVersion.Version.Build -ge 22000) { 'Microsoft.Windows.Notepad.System~~~~0.0.1.0' } else { 'Microsoft.Windows.Notepad~~~~0.0.1.0' }
 $cap = Get-WindowsCapability -Online -Name $name -ErrorAction SilentlyContinue
 if ($cap -and $cap.State -eq 'Installed') { exit 0 }
 try { Add-WindowsCapability -Online -Name $name -ErrorAction Stop | Out-Null } catch { exit 0 }
 exit 0
 '''
 check = '''
-$cap = Get-WindowsCapability -Online -Name 'Microsoft.Windows.Notepad.System~~~~0.0.1.0' -ErrorAction SilentlyContinue
+$name = if ([Environment]::OSVersion.Version.Build -ge 22000) { 'Microsoft.Windows.Notepad.System~~~~0.0.1.0' } else { 'Microsoft.Windows.Notepad~~~~0.0.1.0' }
+$cap = Get-WindowsCapability -Online -Name $name -ErrorAction SilentlyContinue
 if (-not $cap -or $cap.State -ne 'Installed') { exit 1 }
 $cv = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion')
 if ($null -eq $cv) { exit 2 }
@@ -1319,7 +1294,7 @@ name = "Photos: Windows Photo Viewer for images"
 group = "Legacy fallbacks"
 desc = "Registers Windows Photo Viewer for bmp, gif, jpeg, jpg, png, jfif, jpe, dib and wdp files so it appears in the Open with list again. Windows does not let a tool change the per-user default, so pick Windows Photo Viewer once in Open with for each type you want it for."
 needs = "explorer"
-preset = "max"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
@@ -1399,7 +1374,7 @@ id = "legacy-media-player"
 name = "Media: Windows Media Player"
 group = "Legacy fallbacks"
 desc = "Makes sure the legacy Windows Media Player component is installed, so audio and video files still have a player once the Media Player app is gone. Windows Media Player already handles most audio and video formats for every user by default."
-preset = "max"
+preset = "manual"
 stage = "firstboot"
 
 [[tweak.action]]
@@ -1430,16 +1405,25 @@ exit 1
 id = "widgets-off"
 name = "Widgets: board and feeds disabled"
 group = "Widgets"
-desc = "Disables the Widgets board and its news and weather feeds by policy, so the taskbar button opens nothing and no feed content loads. Hiding the button itself is a separate taskbar setting. Applies after the next sign-in."
+desc = "Disables the Widgets board on Windows 11 and News and interests on Windows 10 by policy, so no news and weather feed loads. On Windows 11 hiding the button itself is a separate taskbar setting. Applies after the next sign-in."
 needs = "logoff"
 preset = "min"
 stage = "offline"
-os = "11"
 
 [[tweak.action]]
 type = "registry"
+os = "11"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Dsh'
 name = "AllowNewsAndInterests"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds'
+name = "EnableFeeds"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
