@@ -913,11 +913,51 @@ reset = { delete = true }
 id = "start-pinned-hidden"
 name = "Start: Pinned section hidden"
 group = "Taskbar & Start layout"
-desc = "Removes the Pinned section at the top of the Start menu, so it opens straight to the app list. Needs Windows 11 build 26100.9278 or newer."
+desc = "Removes the Pinned section at the top of the Start menu, so it opens straight to the app list. Turns on the Layout options section toggles in Settings (feature 61754985), which stay off by default on current builds, then hides Pinned through them. Needs Windows 11 build 26100.9278 or newer."
 needs = "explorer"
 build = "26100.9278"
 preset = "manual"
 stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\FeatureManagement\Overrides\8\3539182222'
+name = "EnabledState"
+regtype = "dword"
+apply = 2
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\FeatureManagement\Overrides\8\3539182222'
+name = "EnabledStateOptions"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\FeatureManagement\Overrides\8\3539182222'
+name = "Variant"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\FeatureManagement\Overrides\8\3539182222'
+name = "VariantPayload"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\FeatureManagement\Overrides\8\3539182222'
+name = "VariantPayloadKind"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
 
 [[tweak.action]]
 type = "registry"
@@ -926,6 +966,52 @@ name = "ShowPinnedSection"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
+
+[[tweak]]
+id = "start-pinned-clear"
+name = "Start: Pinned apps cleared"
+group = "Taskbar & Start layout"
+desc = "Unpins every app from the Start menu for the current account by replacing its pinned layout with a blank one, so the Pinned section opens empty. The original layout is backed up next to it and undoing the tweak puts your pins back. Windows 11 22H2 or newer."
+needs = "explorer"
+build = "22621"
+preset = "manual"
+stage = "user"
+
+[[tweak.action]]
+type = "command"
+os = "11"
+apply = '''
+$ErrorActionPreference = 'Stop'
+$blob = [Convert]::FromBase64String('4nrhSwH8TRucAIEL3m5RhU5aX0cAW7FJilySr5CE+V6aoBj7A+HZAaADAABc9u55LN8F4borYyXEGl8Q5+RZ+qERszeqUhhZXDvcjTF6rgdprauITLqPgMVMbSZbRsLN/O5uMjSLEr6nWYIwsMJkZMnZyZrhR3PugUhUKOYDqwySCY6/CPkL/Ooz/5j2R2hwWRGqc7ZsJxDFM1DWofjUiGjDUny+Y8UjowknQVaPYao0PC4bygKEbeZqCqRvSgPalSc53OFqCh2FHydzl09fChaos385QvF40EDEgSO8U9/dntAeNULwuuZBi7BkWSIOmWN1l4e+TZbtSJXwn+EINAJhRHyCSNeku21dsw+cMoLorMKnRmhJMLvE+CCdgNKIaPo/Krizva1+bMsI8bSkV/CxaCTLXodb/NuBYCsIHY1sTvbwSBRNMPvccw43RJCUKZRkBLkCVfW24ANbLfHXofHDMLxxFNUpBPSgzGHnueHknECcf6J4HCFBqzvSH1TjQ3S6J8tq2yaQ+jFNkxGRMushdXNNiTNjDFYMJNvgRL2lu63NPE+Cxy+IKC1NdKLweFdOGZr2mvKAw7t/fxmCTieUgLkegDomZbHL6anjy4SkjSCnfTBUNtxc0X3VJiha4wq/ArRrTtVnzcUcX+CI4BNTicx+X2eXugI+EHKjgaQS7fXHqQGEUMUeHMCXlgWUZ5kE3LFTjVifyVIGqYNDuqt7T9l7DWByiuRariySa7tiN1gA2ALKYlRsjsQL7xpxHnT1hi/9b+UuyC46cYQaDUcKDc4BGReJP2gDIyZfudLpgUPc7YfH9doiMcWimSylbKFtsI3Mfo0HONxet5XjzjDoziduYk2dFoFfz19uaRcOHtASKzaGdtk6RC+Tm4BbU/7PlbvHEKJZ720AxOQkzU9U8RWAHHsPUVfWzYoQc2dN8OQ/JlUAqe8+PI05ST4m3LoUpBKB+oU0H84aet5etGpIi4CthvazGencFObWJWNRzxk9BXIX2YoAdXB8b7JFwlxVdhgzZK0zkkrzSSmX9iJcNoi6Tp+RtnljzLTAv6xh8gwytIW5F2e5sVh7aiqo4sji0aE+ToqyNPV7eE9Idi2ZNeEbnJ9LX127uOl5jB280hs0caXLUrYiR15+Y31wtlD8JVeTDxDDac6v+e3C4VX+28mg9bYQ7NGYXZc7yZANC/nWTn+/hkTZUvR0gi+PUz4o/DSdKzbvVCAlqdjArcKkWW4r/WKUSLskoOKRPxdNLPVBl2S6blje4LvBzulpeHWubXWfCW4ILuOI')
+$dir = "$env:LOCALAPPDATA\Packages\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\LocalState"
+$bin = Join-Path $dir 'start2.bin'
+$bak = "$bin.winforge.bak"
+New-Item $dir -ItemType Directory -Force | Out-Null
+if ((Test-Path -LiteralPath $bin) -and -not (Test-Path -LiteralPath $bak)) {
+    Copy-Item -LiteralPath $bin -Destination $bak -Force
+}
+Get-Process StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Milliseconds 400
+[IO.File]::WriteAllBytes($bin, $blob)
+exit 0
+'''
+reset = '''
+$ErrorActionPreference = 'Stop'
+$bin = "$env:LOCALAPPDATA\Packages\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\LocalState\start2.bin"
+$bak = "$bin.winforge.bak"
+if (Test-Path -LiteralPath $bak) {
+    Get-Process StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Milliseconds 400
+    Copy-Item -LiteralPath $bak -Destination $bin -Force
+    Remove-Item -LiteralPath $bak -Force
+}
+exit 0
+'''
+check = '''
+$bak = "$env:LOCALAPPDATA\Packages\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\LocalState\start2.bin.winforge.bak"
+if (Test-Path -LiteralPath $bak) { Write-Output '---WF-STATUS---|pins cleared'; exit 0 }
+exit 1
+'''
 
 [[tweak]]
 id = "start-category-view-off"
