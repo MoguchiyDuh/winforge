@@ -1,0 +1,17 @@
+[package]
+name = "live-killer"
+version.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "live-killer"
+path = "src/main.rs"
+
+[dependencies]
+live-killer-core.workspace = true
+winreg.workspace = true
+windows-sys.workspace = true
+
+[lints]
+workspace = true

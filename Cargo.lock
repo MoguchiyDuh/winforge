@@ -1230,6 +1230,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "shared"
+version = "0.1.0"
+dependencies = [
+ "windows-sys",
+ "winreg",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1789,6 +1797,7 @@ dependencies = [
  "ratatui",
  "serde",
  "serde_json",
+ "shared",
  "toml",
  "windows-sys",
  "winreg",

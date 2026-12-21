@@ -1,0 +1,36 @@
+[package]
+name = "winforge"
+version = "0.3.2"
+edition = "2024"
+build = "build.rs"
+
+[dependencies]
+crossterm = "0.29"
+ratatui = "0.30"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+shared = { path = "../shared" }
+toml = "1.1.6"
+winreg = "0.56.0"
+windows-sys = { version = "0.61.0", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_IscsiDisc",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+log = "0.4.35"
+
+[build-dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.1.6"
+
+[lints]
+workspace = true

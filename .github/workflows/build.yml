@@ -23,7 +23,7 @@ jobs:
       - name: Install MinGW linker
         run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build -p winforge --release --locked
       - name: Checksum
         working-directory: target/x86_64-pc-windows-gnu/release
         run: sha256sum winforge.exe > winforge.exe.sha256

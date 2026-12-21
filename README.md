@@ -143,21 +143,21 @@ Cross-compiles from Linux with mingw-w64 and the `x86_64-pc-windows-gnu` Rust ta
 ```
 git clone --recursive https://github.com/MoguchiyDuh/winforge.git
 cd winforge
-cargo build --release      # target/x86_64-pc-windows-gnu/release/winforge.exe
-cargo test                 # runs under Wine; touches only Wine's registry
+cargo build --release -p winforge  # target/x86_64-pc-windows-gnu/release/winforge.exe
+cargo test --workspace             # runs under Wine; touches only Wine's registry
 ```
 
 Existing clone: `git submodule update --init --recursive` (MAS is a submodule).
 
 ## How it works
 
-- **Tweaks are data.** Each category is a TOML file in `packs/`. A tweak is a list of actions (registry value, service start type, scheduled task, AppX package, file, PowerShell command), each with an `apply` and a `reset` value; commands also have a `check` script that reports the state. `build.rs` validates every pack and app file and embeds them, so a broken TOML fails the build, not the run.
-- **Running tweaks:** `src/executor.rs` runs tweaks on parallel workers. Tweaks that touch the same registry keys wait for each other, and Windows component changes (AppX, DISM) run one at a time. `src/journal.rs` saves each original value before the first change. `src/status.rs` reads the current state for the list.
-- **UI:** `src/tui/` is a ratatui terminal UI. The normal screen and the USB install screens share the same tweak list (`src/tui/tweaklist.rs`).
-- **USB install:** `src/deploy/` runs in WinPE: `preflight.rs` checks everything before touching the disk, then `steps.rs` runs the steps in order: wipe (`wipe.rs`), partition, `DISM /Apply-Image`, drivers, offline tweaks into the image's registry hives (`offline_tweaks.rs`, `src/offline/`), boot files, WinRE and the answer file (`src/unattend/`). The answer file only has the `specialize` and `oobeSystem` passes; it creates the local account, skips every setup screen and runs `winforge-firstboot.cmd` at the first sign-in to re-apply the tweaks.
+- **Tweaks are data.** Each category is a TOML file in `crates/tool/packs/`. A tweak is a list of actions (registry value, service start type, scheduled task, AppX package, file, PowerShell command), each with an `apply` and a `reset` value; commands also have a `check` script that reports the state. `crates/tool/build.rs` validates every pack and app file and embeds them, so a broken TOML fails the build, not the run.
+- **Running tweaks:** `crates/tool/src/executor.rs` runs tweaks on parallel workers. Tweaks that touch the same registry keys wait for each other, and Windows component changes (AppX, DISM) run one at a time. `crates/tool/src/journal.rs` saves each original value before the first change. `crates/tool/src/status.rs` reads the current state for the list.
+- **UI:** `crates/tool/src/tui/` is a ratatui terminal UI. The normal screen and the USB install screens share the same tweak list (`crates/tool/src/tui/tweaklist.rs`).
+- **USB install:** `crates/tool/src/deploy/` runs in WinPE: `preflight.rs` checks everything before touching the disk, then `steps.rs` runs the steps in order: wipe (`wipe.rs`), partition, `DISM /Apply-Image`, drivers, offline tweaks into the image's registry hives (`offline_tweaks.rs`, `crates/tool/src/offline/`), boot files, WinRE and the answer file (`crates/tool/src/unattend/`). The answer file only has the `specialize` and `oobeSystem` passes; it creates the local account, skips every setup screen and runs `winforge-firstboot.cmd` at the first sign-in to re-apply the tweaks.
 - **Undo across the install:** values saved in WinPE are taken over by the first account the first time winforge runs there, so undo after an install restores Windows' stock values.
 
-Repository: `packs/` tweak categories, `apps/` app groups, `scripts/` embedded PowerShell helpers, `assets/` embedded files, `src/` the program, `mas/` MAS submodule.
+Repository: `crates/tool/` holds the program (`src/`), tweak categories (`packs/`), app groups (`apps/`), embedded PowerShell helpers (`scripts/`), embedded files (`assets/`), and the MAS submodule (`mas/`); `crates/shared/` holds shared Windows helpers used by winforge and plugins.
 
 ## Credits
 

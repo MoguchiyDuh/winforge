@@ -109,27 +109,32 @@ cd plugins/live-killer
 cargo build --release
 ```
 
-Output: `target/x86_64-pc-windows-gnu/release/live-killer.exe`. During the build, `build.rs` runs a nested `cargo build --release --features plain` into `target/plain-bundle`, encrypts the resulting plain executable with ChaCha20 (`src/crypto.rs`) into `OUT_DIR/payload.enc`, and the outer binary embeds it.
+Output: `target/x86_64-pc-windows-gnu/release/live-killer.exe` and `target/x86_64-pc-windows-gnu/release/live-killer-payload.exe`. During the build, `loader/build.rs` runs a nested `cargo build -p live-killer-payload` into `target/plain-bundle`, encrypts the resulting unpacked payload with ChaCha20 (`loader/src/crypto.rs`) into `OUT_DIR/payload.enc`, and the loader embeds it.
 
-Plain non-encrypted build:
+Unpacked payload only:
 
 ```sh
-cargo build --release --features plain
+cargo build --release -p live-killer-payload
 ```
 
-This emits the plain `live-killer.exe` directly at the same output path and skips the nested payload build. Note that both modes write `target/x86_64-pc-windows-gnu/release/live-killer.exe`, so rerun the default build after a plain build when you need the packed executable.
+Output: `target/x86_64-pc-windows-gnu/release/live-killer-payload.exe`.
 
-The encryption key and nonce are embedded in the binary; the encryption is obfuscation, not a secret.
+Loader only (still builds the embedded payload for encryption):
+
+```sh
+cargo build --release -p live-killer
+```
+
+Output: `target/x86_64-pc-windows-gnu/release/live-killer.exe`.
+
+The encryption key and nonce are embedded in the loader binary; the encryption is obfuscation, not a secret.
 
 ### Layout
 
-- `src/main.rs`: selects the `plain` or packed entry point by feature.
-- `src/packed_entry.rs`: UAC relaunch, temporary Defender exclusion, payload decryption/staging, cleanup, argument forwarding, pause.
-- `src/plain_entry.rs`: CLI parsing, kill/reset flow and journaled changes.
-- `src/status.rs`: shared usage text, target lists, and read-only status output used by both entry points.
-- `src/crypto.rs`: ChaCha20 implementation and embedded key/nonce.
-- `src/journal.rs`, `src/reg.rs`, `src/policies.rs`, `src/ifeo.rs`, `src/tasks.rs`, `src/ai.rs`: rollback journal and reversible changes.
-- `src/btr.rs`, `src/kernel.rs`, `src/rmrf.rs`, `src/appx.rs`, `src/sys.rs`: BTR extraction/transactions, process protection/kill drivers, permanent removal, TrustedInstaller helpers, and Win32 wrappers. `src/sys.rs` also holds the winforge-compatible `log` file logger, PowerShell path/admin helpers, and bounded process runner.
+- `core/src/`: shared CLI parser, target lists, usage and status output, platform wrappers, Win32/PowerShell/process/registry/storage helpers, and the local winforge-compatible logger. Re-exports helpers from the `crates/shared` path dependency.
+- `loader/src/`: loader entry point, UAC relaunch and stdio redirection, temporary Defender exclusion, payload decryption/staging/cleanup, and ChaCha20 (`crypto.rs`). `loader/build.rs` builds and encrypts the payload.
+- `payload/src/`: kill/reset flow and journaled changes (`kill.rs`, `reset.rs`, `journal.rs`, `registry.rs`, `policies.rs`, `ifeo.rs`, `tasks.rs`, `ai.rs`).
+- `payload/src/btr.rs`, `kernel.rs`, `appx.rs`, `ti.rs`, `rmrf/`: BTR extraction/transactions, process protection/kill drivers, TrustedInstaller helpers, and permanent removal (`rmrf/plan.rs`, `rmrf/execute.rs`).
 - `drivers/`: bundled signed drivers.
 
 ## Quirks and limitations
