@@ -56,13 +56,13 @@ Everything is built into the exe, with no installer or runtime. Needs Windows 10
 | Personal | theme, wallpaper, cursor, taskbar layout, input |
 | Dev & services | WSL2, OpenSSH server, long paths |
 
-Each preset includes the one before it. The other 76 tweaks are only ever picked by hand.
+Each preset includes the one before it. The other 77 tweaks are only ever picked by hand.
 
 | preset | tweaks | for |
 |---|---|---|
 | Minimal | 47 | any PC: telemetry, ads, Recall and Copilot policies, obvious bloat |
-| Standard | 111 | everyday use and gaming; also removes Edge, OneDrive, Teams, Outlook and the Xbox app |
-| Maximum | 151 | performance above all; also turns off Defender, VBS, automatic updates, restore points and recovery |
+| Standard | 110 | everyday use and gaming; also removes Edge, OneDrive, Teams, Outlook and the Xbox app |
+| Maximum | 150 | performance above all; also turns off Defender, VBS, automatic updates, restore points and recovery |
 
 **Status:** `●` applied, `○` Windows default, `◐` partly applied, `?` unknown, `─` not available on this PC, `⚠` risky.
 

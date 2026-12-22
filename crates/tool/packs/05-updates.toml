@@ -94,7 +94,7 @@ id = "wu-drivers-off"
 name = "Updates: no driver installs from Windows Update"
 desc = "Windows Update stops installing device drivers and driver metadata. New hardware then needs a driver from the manufacturer or Device Manager, and device apps or icons delivered with downloaded metadata may be missing."
 group = "Updates"
-preset = "std"
+preset = "manual"
 stage = "offline"
 
 [[tweak.action]]
