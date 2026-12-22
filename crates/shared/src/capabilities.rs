@@ -5,7 +5,7 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE, LUID, SetLastError,
 };
 use windows_sys::Win32::Security::{
-    AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
+    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
     TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -29,7 +29,7 @@ pub fn enable_privilege(name: &str) -> bool {
         if OpenProcessToken(
             GetCurrentProcess(),
             TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
-            &mut token,
+            &raw mut token,
         ) == 0
         {
             return false;
@@ -38,7 +38,7 @@ pub fn enable_privilege(name: &str) -> bool {
             LowPart: 0,
             HighPart: 0,
         };
-        if LookupPrivilegeValueW(ptr::null(), name.as_ptr(), &mut luid) == 0 {
+        if LookupPrivilegeValueW(ptr::null(), name.as_ptr(), &raw mut luid) == 0 {
             CloseHandle(token);
             return false;
         }
@@ -53,7 +53,7 @@ pub fn enable_privilege(name: &str) -> bool {
         let adjusted = AdjustTokenPrivileges(
             token,
             0,
-            &privileges,
+            &raw const privileges,
             0,
             ptr::null_mut(),
             ptr::null_mut(),
@@ -64,17 +64,13 @@ pub fn enable_privilege(name: &str) -> bool {
     }
 }
 
-pub fn enable_token_privilege(
-    token: &OwnedHandle,
-    name: &str,
-    label: &str,
-) -> Result<(), String> {
+pub fn enable_token_privilege(token: &OwnedHandle, name: &str, label: &str) -> Result<(), String> {
     let name = wide::wide(name);
     let mut luid = LUID {
         LowPart: 0,
         HighPart: 0,
     };
-    if unsafe { LookupPrivilegeValueW(ptr::null(), name.as_ptr(), &mut luid) } == 0 {
+    if unsafe { LookupPrivilegeValueW(ptr::null(), name.as_ptr(), &raw mut luid) } == 0 {
         return Err(format!(
             "LookupPrivilegeValue({label}) failed: {}",
             last_error_text()
@@ -91,7 +87,14 @@ pub fn enable_token_privilege(
         SetLastError(0);
     }
     if unsafe {
-        AdjustTokenPrivileges(token.raw(), 0, &privileges, 0, ptr::null_mut(), ptr::null_mut())
+        AdjustTokenPrivileges(
+            token.raw(),
+            0,
+            &raw const privileges,
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        )
     } == 0
     {
         return Err(format!(

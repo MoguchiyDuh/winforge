@@ -3,6 +3,7 @@ use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -33,7 +34,7 @@ pub fn powershell_exe() -> PathBuf {
 pub fn is_admin() -> bool {
     unsafe {
         let mut token = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) == 0 {
             return false;
         }
         let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
@@ -41,9 +42,9 @@ pub fn is_admin() -> bool {
         let ok = GetTokenInformation(
             token,
             TokenElevation,
-            &mut elevation as *mut TOKEN_ELEVATION as *mut core::ffi::c_void,
+            (&raw mut elevation).cast::<core::ffi::c_void>(),
             std::mem::size_of::<TOKEN_ELEVATION>() as u32,
-            &mut returned,
+            &raw mut returned,
         );
         CloseHandle(token);
         return ok != 0 && elevation.TokenIsElevated != 0;
@@ -60,6 +61,25 @@ pub fn run_env(
     env: Option<(&str, &str)>,
     timeout: Duration,
 ) -> Result<Output, String> {
+    let mut command = hidden_command(program, args);
+    if let Some((key, value)) = env {
+        command.env(key, value);
+    }
+    let child = spawn(&mut command, program)?;
+    return wait_captured(child, timeout, &program.display().to_string());
+}
+
+pub fn run_watched(
+    program: &Path,
+    args: &[&str],
+    timeout: Duration,
+    watch: &mut dyn FnMut(&[u8]),
+) -> Result<Output, String> {
+    let child = spawn(&mut hidden_command(program, args), program)?;
+    return wait_watched(child, timeout, &program.display().to_string(), watch);
+}
+
+fn hidden_command(program: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -67,22 +87,35 @@ pub fn run_env(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some((key, value)) = env {
-        command.env(key, value);
-    }
-    let child = command
-        .spawn()
-        .map_err(|err| format!("Couldn't run {}: {err}.", program.display()))?;
-    return wait_captured(child, timeout, &program.display().to_string());
+    return command;
 }
 
-pub fn wait_captured(mut child: Child, timeout: Duration, program: &str) -> Result<Output, String> {
+fn spawn(command: &mut Command, program: &Path) -> Result<Child, String> {
+    return command
+        .spawn()
+        .map_err(|err| format!("Couldn't run {}: {err}.", program.display()));
+}
+
+pub fn wait_captured(child: Child, timeout: Duration, program: &str) -> Result<Output, String> {
+    return wait_watched(child, timeout, program, &mut |_| {});
+}
+
+fn wait_watched(
+    mut child: Child,
+    timeout: Duration,
+    program: &str,
+    watch: &mut dyn FnMut(&[u8]),
+) -> Result<Output, String> {
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let stdout_reader = thread::spawn(move || drain(stdout));
+    let (sender, chunks) = mpsc::channel();
+    let stdout_reader = thread::spawn(move || drain_to(stdout, &sender));
     let stderr_reader = thread::spawn(move || drain(stderr));
     let deadline = Instant::now() + timeout;
     let status = loop {
+        while let Ok(chunk) = chunks.try_recv() {
+            watch(&chunk);
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
@@ -109,6 +142,22 @@ pub fn wait_captured(mut child: Child, timeout: Duration, program: &str) -> Resu
         stdout: stdout_bytes,
         stderr: stderr_bytes,
     });
+}
+
+fn drain_to<R: Read>(pipe: Option<R>, chunks: &Sender<Vec<u8>>) -> Vec<u8> {
+    let Some(mut pipe) = pipe else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while let Ok(count) = pipe.read(&mut chunk) {
+        if count == 0 {
+            break;
+        }
+        all.extend_from_slice(&chunk[..count]);
+        let _ = chunks.send(chunk[..count].to_vec());
+    }
+    return all;
 }
 
 pub fn drain<R: Read>(pipe: Option<R>) -> Vec<u8> {

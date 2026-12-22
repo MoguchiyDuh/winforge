@@ -3,7 +3,7 @@ use log::Level;
 use crate::deploy::backend::DeployBackend;
 use crate::deploy::carry::CarryCommand;
 use crate::deploy::driver::LOG_RELATIVE;
-use crate::deploy::preserve::{carry_failure_message, log_carry_output};
+use crate::deploy::preserve::run_carry_command_logged;
 use crate::offline::{self, CommandSpec, VolumeLetters};
 
 pub(super) struct RunLog {
@@ -25,7 +25,7 @@ impl RunLog {
         };
     }
 
-    pub(super) fn rebase(&mut self, apply_root: String) {
+    pub(super) fn rebase(&mut self, apply_root: &str) {
         let new_path = format!("{apply_root}{LOG_RELATIVE}");
         if new_path != self.path {
             self.path = new_path;
@@ -40,8 +40,11 @@ impl RunLog {
             return;
         }
         log::log!(target: "deploy", level, "{raw}");
-        self.lines
-            .push(crate::sys::format_line(level, "deploy", &crate::sys::redact(&raw)));
+        self.lines.push(crate::sys::format_line(
+            level,
+            "deploy",
+            &crate::sys::redact(&raw),
+        ));
         return;
     }
 
@@ -113,7 +116,13 @@ pub(super) struct Run<'a> {
     pub(super) backend: &'a mut dyn DeployBackend,
     pub(super) log: RunLog,
     release_letters: Vec<char>,
-    failure_cleanup: Vec<CarryCommand>,
+    undo: Option<Undo>,
+}
+
+pub(super) struct Undo {
+    pub(super) root: String,
+    pub(super) old_root: String,
+    pub(super) resume: Option<CarryCommand>,
 }
 
 impl<'a> Run<'a> {
@@ -122,7 +131,7 @@ impl<'a> Run<'a> {
             backend,
             log,
             release_letters: Vec::new(),
-            failure_cleanup: Vec::new(),
+            undo: None,
         };
     }
 
@@ -141,13 +150,13 @@ impl<'a> Run<'a> {
         return;
     }
 
-    pub(super) fn set_failure_cleanup(&mut self, commands: Vec<CarryCommand>) {
-        self.failure_cleanup = commands;
+    pub(super) fn set_undo(&mut self, undo: Undo) {
+        self.undo = Some(undo);
         return;
     }
 
-    pub(super) fn clear_failure_cleanup(&mut self) {
-        self.failure_cleanup.clear();
+    pub(super) fn clear_undo(&mut self) {
+        self.undo = None;
         return;
     }
 
@@ -164,56 +173,37 @@ impl<'a> Run<'a> {
         return;
     }
 
-    fn run_failure_cleanup(&mut self) -> Option<String> {
-        let commands = std::mem::take(&mut self.failure_cleanup);
-        let mut errors: Vec<String> = Vec::new();
-        for command in commands {
-            self.log.info(format!("  Cleanup command: {}", command.render()));
-            match self.backend.run_carry_command(&command) {
-                Ok(result) => {
-                    log_carry_output(&mut self.log, &result.output);
-                    if result.code != 0 {
-                        errors.push(carry_failure_message(
-                            &format!(
-                                "{} failed with exit code {}.",
-                                command.render(),
-                                result.code
-                            ),
-                            &result.output,
-                        ));
-                    }
-                }
-                Err(err) => errors.push(format!("{} failed: {err}.", command.render())),
-            }
-        }
-        if errors.is_empty() {
-            return None;
-        }
-        return Some(errors.join("; "));
+    fn put_old_install_back(&mut self) -> Option<Result<(), String>> {
+        let undo = self.undo.take()?;
+        self.log.info("  Putting the old Windows back");
+        let restored = self.backend.unstash_old_install(&undo.root, &undo.old_root);
+        let resumed = match &undo.resume {
+            Some(command) => run_carry_command_logged(self.backend, command, &mut self.log),
+            None => Ok(()),
+        };
+        return Some(restored.and(resumed));
     }
 
-    pub(super) fn fail(&mut self, context: &str, err: String) -> String {
+    pub(super) fn fail(&mut self, context: &str, err: &str) -> String {
         let text = crate::sys::redact(&format!("{context}: {err}"));
         self.log.error(format!("Failed: {text}"));
-        let cleanup_error = self.run_failure_cleanup();
+        let undone = self.put_old_install_back();
         self.log.flush(self.backend);
         self.release_letters_best_effort();
-        let mut result = text;
-        if let Some(err) = cleanup_error {
-            result.push_str(&format!("; cleanup also failed: {err}"));
-        }
-        return result;
+        return match undone {
+            Some(Ok(())) => {
+                format!("{text} Your old Windows was put back and should start as before.")
+            }
+            Some(Err(err)) => format!("{text} Putting the old Windows back failed too: {err}"),
+            None => text,
+        };
     }
 
     pub(super) fn release_letters_best_effort(&mut self) {
-        if self.release_letters.is_empty() {
-            return;
-        }
-        let script = offline::release_letters_for(&self.release_letters);
-        if !script.trim().is_empty()
-            && let Err(err) = self.backend.run_diskpart_script(&script)
-        {
-            log::warn!(target: "deploy", "Couldn't release the drive letters: {err}.");
+        for script in offline::release_letter_scripts(&self.release_letters) {
+            if let Err(err) = self.backend.run_diskpart_script(&script) {
+                log::debug!(target: "deploy", "Couldn't release a drive letter: {err}.");
+            }
         }
         return;
     }

@@ -119,9 +119,7 @@ fn query_raw(name: &str) -> Result<Option<(u32, Option<u32>)>, String> {
         Err(err) => return Err(format!("cannot read service {name} Start: {err}")),
     };
     let delayed = match key.get_raw_value("DelayedAutostart") {
-        Ok(RegValue { bytes, vtype })
-            if vtype == winreg::enums::REG_DWORD && bytes.len() == 4 =>
-        {
+        Ok(RegValue { bytes, vtype }) if vtype == winreg::enums::REG_DWORD && bytes.len() == 4 => {
             Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
         }
         _ => None,
@@ -192,7 +190,9 @@ fn change(act: &ServiceAction, which: Which) -> Outcome {
             Ok(stop) if !stop.status.success() => {
                 log::warn!(target: "service", "sc stop {} failed, ignored", act.name);
             }
-            Err(err) => log::warn!(target: "service", "sc stop {} failed, ignored: {err}", act.name),
+            Err(err) => {
+                log::warn!(target: "service", "sc stop {} failed, ignored: {err}", act.name)
+            }
             Ok(_) => {}
         }
     }
@@ -249,36 +249,8 @@ fn start_word(start: Start) -> ServiceStart {
 pub fn restore(act: &ServiceAction, state: &ServiceState) -> Outcome {
     return match state {
         ServiceState::Present { start, delayed } => restore_start(act, *start, *delayed),
-        ServiceState::Absent => restore_absent(act),
+        ServiceState::Absent => Outcome::Skipped,
     };
-}
-
-fn restore_absent(act: &ServiceAction) -> Outcome {
-    match query_start(&act.name) {
-        Ok(None) => {
-            log::info!(target: "service", "service {} not found, skipped", act.name);
-            return Outcome::Skipped;
-        }
-        Ok(Some(_)) => {}
-        Err(err) => return Outcome::Failed(err),
-    }
-    stop_quiet(&act.name);
-    let out = match sys::run(
-        &sys::system32("sc.exe"),
-        &["delete", &act.name],
-        sys::TIMEOUT_PROBE,
-    ) {
-        Ok(out) => out,
-        Err(err) => return Outcome::Failed(err),
-    };
-    if !out.status.success() {
-        return Outcome::Failed(format!(
-            "sc delete {} failed: {}",
-            act.name,
-            sys::output_text(&out)
-        ));
-    }
-    return Outcome::Done;
 }
 
 fn restore_start(act: &ServiceAction, start: ServiceStart, delayed: Option<bool>) -> Outcome {
@@ -347,9 +319,7 @@ where
         Err(err) => return Err(format!("cannot open service key {key_path}: {err}")),
     };
     let current = match read.get_raw_value("DelayedAutostart") {
-        Ok(RegValue { bytes, vtype })
-            if vtype == winreg::enums::REG_DWORD && bytes.len() == 4 =>
-        {
+        Ok(RegValue { bytes, vtype }) if vtype == winreg::enums::REG_DWORD && bytes.len() == 4 => {
             Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) != 0)
         }
         _ => None,
@@ -358,9 +328,8 @@ where
         return Ok(());
     }
     drop(read);
-    let key = match open_write(root, key_path)? {
-        Some(key) => key,
-        None => return Ok(()),
+    let Some(key) = open_write(root, key_path)? else {
+        return Ok(());
     };
     return match delayed {
         Some(on) => key
@@ -535,7 +504,13 @@ mod tests {
 
     #[test]
     fn captured_start_words_restore_to_the_same_sc_word() {
-        for start in [Start::Boot, Start::System, Start::Auto, Start::Demand, Start::Disabled] {
+        for start in [
+            Start::Boot,
+            Start::System,
+            Start::Auto,
+            Start::Demand,
+            Start::Disabled,
+        ] {
             assert_eq!(to_start(start_word(start)), start);
         }
         assert_eq!(to_start(start_word(Start::AutoDelayed)), Start::Auto);
@@ -594,6 +569,9 @@ mod tests_current {
             classify(Start::Disabled, Some(Start::Auto), Start::Demand),
             Status::Mixed
         );
-        assert_eq!(classify(Start::Disabled, None, Start::Auto), Status::Unknown);
+        assert_eq!(
+            classify(Start::Disabled, None, Start::Auto),
+            Status::Unknown
+        );
     }
 }

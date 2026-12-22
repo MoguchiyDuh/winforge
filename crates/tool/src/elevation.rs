@@ -10,7 +10,8 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcessToken, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, OpenProcessToken, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
 use crate::schema::Elevation;
@@ -95,13 +96,8 @@ fn impersonate(token: HANDLE) -> Result<RevertScope, String> {
 
 fn duplicate_impersonation_token(existing: &KernelHandle) -> Result<KernelHandle, String> {
     let access = TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_DUPLICATE | TOKEN_ADJUST_PRIVILEGES;
-    return token::duplicate_token(
-        existing,
-        access,
-        SecurityImpersonation,
-        TokenImpersonation,
-    )
-    .map_err(|code| format!("DuplicateTokenEx failed: {}", error_text(code)));
+    return token::duplicate_token(existing, access, SecurityImpersonation, TokenImpersonation)
+        .map_err(|code| format!("DuplicateTokenEx failed: {}", error_text(code)));
 }
 
 fn find_system_pids() -> Result<Vec<u32>, String> {
@@ -117,7 +113,7 @@ fn find_system_pids() -> Result<Vec<u32>, String> {
         dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
         ..PROCESSENTRY32W::default()
     };
-    if unsafe { Process32FirstW(snapshot.raw(), &mut entry) } == 0 {
+    if unsafe { Process32FirstW(snapshot.raw(), &raw mut entry) } == 0 {
         return Err(format!("Process32FirstW failed: {}", last_error_text()));
     }
     let mut lsass = 0u32;
@@ -132,7 +128,7 @@ fn find_system_pids() -> Result<Vec<u32>, String> {
         if lsass != 0 && winlogon != 0 {
             break;
         }
-        if unsafe { Process32NextW(snapshot.raw(), &mut entry) } == 0 {
+        if unsafe { Process32NextW(snapshot.raw(), &raw mut entry) } == 0 {
             break;
         }
     }
@@ -190,17 +186,20 @@ fn system_token() -> Result<KernelHandle, String> {
     return Err(last_error);
 }
 
-fn ti_service_error_text(err: service::TiServiceError) -> String {
+fn ti_service_error_text(err: &service::TiServiceError) -> String {
     return match err {
         service::TiServiceError::OpenScm(code) => {
-            format!("OpenSCManager failed: {}", error_text(code))
+            format!("OpenSCManager failed: {}", error_text(*code))
         }
         service::TiServiceError::OpenService(code) => {
-            format!("OpenService(TrustedInstaller) failed: {}", error_text(code))
+            format!(
+                "OpenService(TrustedInstaller) failed: {}",
+                error_text(*code)
+            )
         }
         service::TiServiceError::QueryStatus(code) => format!(
             "QueryServiceStatusEx(TrustedInstaller) failed: {}",
-            error_text(code)
+            error_text(*code)
         ),
         service::TiServiceError::Stopped {
             win32_exit,
@@ -209,17 +208,19 @@ fn ti_service_error_text(err: service::TiServiceError) -> String {
             "TrustedInstaller service stopped while starting (win32 exit {win32_exit}, service exit {service_exit})"
         ),
         service::TiServiceError::Start(code) => {
-            format!("StartService(TrustedInstaller) failed: {}", error_text(code))
+            format!(
+                "StartService(TrustedInstaller) failed: {}",
+                error_text(*code)
+            )
         }
-        service::TiServiceError::Timeout => String::from("timed out waiting for the TrustedInstaller service"),
+        service::TiServiceError::Timeout => {
+            String::from("timed out waiting for the TrustedInstaller service")
+        }
     };
 }
 
 fn open_trusted_installer() -> Result<KernelHandle, String> {
-    let pid = match service::ensure_trusted_installer() {
-        Ok(pid) => pid,
-        Err(err) => return Err(ti_service_error_text(err)),
-    };
+    let pid = service::ensure_trusted_installer().map_err(|err| ti_service_error_text(&err))?;
     return token::open_process_token(
         pid,
         PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
@@ -249,7 +250,7 @@ fn acquire_inner() -> Result<Box<dyn ElevationGuard>, String> {
             OpenProcessToken(
                 GetCurrentProcess(),
                 TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_PRIVILEGES,
-                &mut token,
+                &raw mut token,
             )
         } == 0
         {

@@ -20,6 +20,7 @@ foreach ($f in 'Microsoft-Windows-Subsystem-Linux', 'VirtualMachinePlatform') {
     if ($code -ne 0 -and $code -ne 3010) { exit 1 }
     if ($code -eq 3010) { Write-Output 'reboot required to finish' }
 }
+exit 0
 '''
 reset = '''
 $ErrorActionPreference = 'Stop'
@@ -32,6 +33,7 @@ foreach ($f in 'Microsoft-Windows-Subsystem-Linux', 'VirtualMachinePlatform') {
         if ($code -eq 3010) { Write-Output 'reboot required to finish' }
     }
 }
+exit 0
 '''
 check = '''
 $ErrorActionPreference = 'Stop'

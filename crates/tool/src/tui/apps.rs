@@ -37,8 +37,15 @@ pub enum Mark {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cell {
-    Header { group: usize, title: String, count: usize },
-    App { group: usize, app: usize },
+    Header {
+        group: usize,
+        title: String,
+        count: usize,
+    },
+    App {
+        group: usize,
+        app: usize,
+    },
     Winget(WingetEntry),
 }
 
@@ -86,12 +93,7 @@ impl Grid {
 
     pub fn selectable(&self) -> Vec<usize> {
         return (0..self.flat_len())
-            .filter(|index| {
-                matches!(
-                    self.cell(*index),
-                    Some(Cell::App { .. }) | Some(Cell::Winget(_))
-                )
-            })
+            .filter(|index| matches!(self.cell(*index), Some(Cell::App { .. } | Cell::Winget(_))))
             .collect();
     }
 }
@@ -154,11 +156,9 @@ pub fn mark(report: Option<&ScanReport>, errors_trusted: bool, app: &App) -> Mar
     };
     return match report.state(app) {
         AppState::Update(version) => Mark::Update(version),
-        AppState::Installed => Mark::Installed(
-            report
-                .installed_version_for(app)
-                .map(str::to_string),
-        ),
+        AppState::Installed => {
+            Mark::Installed(report.installed_version_for(app).map(str::to_string))
+        }
         AppState::Missing => {
             if errors_trusted && !report.errors.is_empty() {
                 Mark::Unknown
@@ -269,13 +269,12 @@ mod tests {
     fn group(title: &str, apps: &[&str]) -> AppGroup {
         let body: Vec<String> = apps
             .iter()
-            .map(|name| {
-                format!(
-                    "[[app]]\nname = \"{name}\"\ndesc = \"d\"\nid = \"id.{name}\"\n"
-                )
-            })
+            .map(|name| format!("[[app]]\nname = \"{name}\"\ndesc = \"d\"\nid = \"id.{name}\"\n"))
             .collect();
-        let text = format!("meta = {{ id = \"{title}\", title = \"{title}\" }}\n{}", body.join("\n"));
+        let text = format!(
+            "meta = {{ id = \"{title}\", title = \"{title}\" }}\n{}",
+            body.join("\n")
+        );
         return toml::from_str::<AppGroup>(&text).unwrap();
     }
 
@@ -342,7 +341,7 @@ mod tests {
         for (id, version) in updates {
             report.updates.insert(
                 id.to_string(),
-                vec![crate::winget::UpdateInfo {
+                vec![crate::winget::scan::UpdateInfo {
                     version: version.to_string(),
                     source: String::from("winget"),
                 }],
@@ -356,10 +355,8 @@ mod tests {
 
     fn app(name: &str) -> App {
         let text = format!("[[app]]\nname = \"{name}\"\ndesc = \"d\"\nid = \"id.{name}\"\n");
-        let group: AppGroup = toml::from_str(&format!(
-            "meta = {{ id = \"g\", title = \"g\" }}\n{text}"
-        ))
-        .unwrap();
+        let group: AppGroup =
+            toml::from_str(&format!("meta = {{ id = \"g\", title = \"g\" }}\n{text}")).unwrap();
         return group.app.into_iter().next().unwrap();
     }
 

@@ -1,9 +1,7 @@
 use std::ptr;
 
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::Security::{
-    DuplicateTokenEx, SECURITY_IMPERSONATION_LEVEL, TOKEN_TYPE,
-};
+use windows_sys::Win32::Security::{DuplicateTokenEx, SECURITY_IMPERSONATION_LEVEL, TOKEN_TYPE};
 use windows_sys::Win32::System::Threading::{OpenProcess, OpenProcessToken};
 
 pub struct OwnedHandle(HANDLE);
@@ -50,7 +48,7 @@ pub fn open_process_token(
     }
     let process = unsafe { OwnedHandle::new(process) };
     let mut token = ptr::null_mut();
-    if unsafe { OpenProcessToken(process.raw(), token_access, &mut token) } == 0 {
+    if unsafe { OpenProcessToken(process.raw(), token_access, &raw mut token) } == 0 {
         return Err(TokenError::OpenProcessToken(unsafe { GetLastError() }));
     }
     return Ok(unsafe { OwnedHandle::new(token) });
@@ -70,7 +68,7 @@ pub fn duplicate_token(
             ptr::null(),
             impersonation_level,
             token_type,
-            &mut duplicate,
+            &raw mut duplicate,
         )
     } == 0
     {

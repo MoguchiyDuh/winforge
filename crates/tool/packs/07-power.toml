@@ -859,13 +859,26 @@ stage = "firstboot"
 [[tweak.action]]
 type = "command"
 apply = '''
+$dir = 'C:\ProgramData\winforge'
+$prior = "$dir\compact-os.prior"
+if (-not (Test-Path -LiteralPath $prior)) {
+    $state = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\Setup' -Name Compact -ErrorAction SilentlyContinue).Compact
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Set-Content -LiteralPath $prior -Value ([int]($null -ne $state -and [uint32]$state -ne 0)) -Encoding Ascii
+}
 & "$env:SystemRoot\System32\compact.exe" /compactos:always | Out-Null
 if ($LASTEXITCODE -ne 0) { exit 1 }
 exit 0
 '''
 reset = '''
+$prior = 'C:\ProgramData\winforge\compact-os.prior'
+if ((Test-Path -LiteralPath $prior) -and (Get-Content -LiteralPath $prior -TotalCount 1) -eq '1') {
+    Remove-Item -LiteralPath $prior -Force
+    exit 0
+}
 & "$env:SystemRoot\System32\compact.exe" /compactos:never | Out-Null
 if ($LASTEXITCODE -ne 0) { exit 1 }
+Remove-Item -LiteralPath $prior -Force -ErrorAction SilentlyContinue
 exit 0
 '''
 check = '''

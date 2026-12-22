@@ -305,7 +305,7 @@ stage = "firstboot"
 type = "command"
 apply = '''
 $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-$s = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+$s = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
 if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k -Force | Out-Null }
 New-ItemProperty -LiteralPath $k -Name 'PauseFeatureUpdatesStartTime' -Value $s -PropertyType String -Force | Out-Null
 New-ItemProperty -LiteralPath $k -Name 'PauseQualityUpdatesStartTime' -Value $s -PropertyType String -Force | Out-Null

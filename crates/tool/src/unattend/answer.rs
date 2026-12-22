@@ -10,13 +10,9 @@ const COMPONENT_ATTRS: [(&str, &str); 6] = [
         "xmlns:wcm",
         "http://schemas.microsoft.com/WMIConfig/2002/State",
     ),
-    (
-        "xmlns:xsi",
-        "http://www.w3.org/2001/XMLSchema-instance",
-    ),
+    ("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance"),
 ];
-const BASE64_TABLE: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const LABCONFIG: [(&str, &str); 5] = [
     ("BypassTPMCheck", "Bypass TPM check"),
     ("BypassSecureBootCheck", "Bypass Secure Boot check"),
@@ -65,15 +61,15 @@ impl Answer {
     }
 
     pub fn add(&mut self, pass: Pass, component: &'static str, element: Element) {
-        let pass_index = match self.passes.iter().position(|item| item.pass == pass) {
-            Some(index) => index,
-            None => {
-                self.passes.push(AnswerPass {
-                    pass,
-                    components: Vec::new(),
-                });
-                self.passes.len() - 1
-            }
+        let pass_index = if let Some(index) = self.passes.iter().position(|item| item.pass == pass)
+        {
+            index
+        } else {
+            self.passes.push(AnswerPass {
+                pass,
+                components: Vec::new(),
+            });
+            self.passes.len() - 1
         };
         let answer_pass = &mut self.passes[pass_index];
         match answer_pass
@@ -101,8 +97,7 @@ impl Answer {
             }
             let mut settings = Element::new("settings").attr("pass", pass.name());
             for component in &answer_pass.components {
-                let mut element =
-                    Element::new("component").attr("name", component.name);
+                let mut element = Element::new("component").attr("name", component.name);
                 for (key, value) in COMPONENT_ATTRS {
                     element = element.attr(key, value);
                 }
@@ -122,9 +117,8 @@ pub fn setup_answer(username: &str, password: &str, winpe_command: &str) -> Stri
     let mut run_commands = Element::new("RunSynchronous");
     let mut order = 1usize;
     for (value, description) in LABCONFIG {
-        let path = format!(
-            "reg add \"HKLM\\SYSTEM\\Setup\\LabConfig\" /v {value} /t REG_DWORD /d 1 /f"
-        );
+        let path =
+            format!("reg add \"HKLM\\SYSTEM\\Setup\\LabConfig\" /v {value} /t REG_DWORD /d 1 /f");
         run_commands.push(run_synchronous_command(order, description, &path));
         order += 1;
     }
@@ -150,6 +144,7 @@ pub struct DeployAnswer<'a> {
     pub timezone: Option<&'a str>,
     pub input_locale: Option<&'a str>,
     pub locale: Option<&'a str>,
+    pub device_encryption: bool,
     pub first_logon: &'a [LogonCommand],
 }
 
@@ -169,7 +164,14 @@ pub fn deploy_answer(answer: &DeployAnswer) -> String {
             Element::leaf("TimeZone", timezone),
         );
     }
-    let international = international_children(answer.input_locale, answer.locale);
+    if !answer.device_encryption {
+        rendered.add(
+            Pass::Specialize,
+            "Microsoft-Windows-SecureStartup-FilterDriver",
+            Element::leaf("PreventDeviceEncryption", "true"),
+        );
+    }
+    let international = international_children(answer);
     for pass in [Pass::Specialize, Pass::OobeSystem] {
         for element in &international {
             rendered.add(
@@ -186,6 +188,11 @@ pub fn deploy_answer(answer: &DeployAnswer) -> String {
         answer.password,
     );
     if !answer.first_logon.is_empty() {
+        rendered.add(
+            Pass::OobeSystem,
+            "Microsoft-Windows-Shell-Setup",
+            auto_logon(answer.username, answer.password),
+        );
         let mut commands = Element::new("FirstLogonCommands");
         for (index, command) in answer.first_logon.iter().enumerate() {
             commands.push(command_element(
@@ -195,21 +202,17 @@ pub fn deploy_answer(answer: &DeployAnswer) -> String {
                 &command.command_line,
             ));
         }
-        rendered.add(
-            Pass::OobeSystem,
-            "Microsoft-Windows-Shell-Setup",
-            commands,
-        );
+        rendered.add(Pass::OobeSystem, "Microsoft-Windows-Shell-Setup", commands);
     }
     return rendered.render();
 }
 
-fn international_children(input_locale: Option<&str>, locale: Option<&str>) -> Vec<Element> {
+fn international_children(answer: &DeployAnswer) -> Vec<Element> {
     let mut children = Vec::new();
-    if let Some(input_locale) = input_locale {
+    if let Some(input_locale) = answer.input_locale {
         children.push(Element::leaf("InputLocale", input_locale));
     }
-    if let Some(locale) = locale {
+    if let Some(locale) = answer.locale {
         children.push(Element::leaf("SystemLocale", locale));
         children.push(Element::leaf("UserLocale", locale));
     }
@@ -233,11 +236,22 @@ fn add_shell_setup(answer: &mut Answer, pass: Pass, username: &str, password: &s
                 .child(Element::leaf("Value", &hidden_secret(password, "Password")))
                 .child(Element::leaf("PlainText", "false")),
         );
-    let accounts = Element::new("UserAccounts")
-        .child(Element::new("LocalAccounts").child(account));
+    let accounts = Element::new("UserAccounts").child(Element::new("LocalAccounts").child(account));
     answer.add(pass, "Microsoft-Windows-Shell-Setup", oobe);
     answer.add(pass, "Microsoft-Windows-Shell-Setup", accounts);
     return;
+}
+
+fn auto_logon(username: &str, password: &str) -> Element {
+    return Element::new("AutoLogon")
+        .child(Element::leaf("Username", username))
+        .child(Element::leaf("Enabled", "true"))
+        .child(Element::leaf("LogonCount", "1"))
+        .child(
+            Element::new("Password")
+                .child(Element::leaf("Value", &hidden_secret(password, "Password")))
+                .child(Element::leaf("PlainText", "false")),
+        );
 }
 
 fn command_element(name: &str, order: usize, description: &str, command_line: &str) -> Element {
@@ -264,13 +278,13 @@ fn hidden_secret(password: &str, suffix: &str) -> String {
     return base64(&bytes);
 }
 
-fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     let mut index = 0;
     while index < data.len() {
-        let first = data[index] as u32;
-        let second = data.get(index + 1).copied().unwrap_or(0) as u32;
-        let third = data.get(index + 2).copied().unwrap_or(0) as u32;
+        let first = u32::from(data[index]);
+        let second = u32::from(data.get(index + 1).copied().unwrap_or(0));
+        let third = u32::from(data.get(index + 2).copied().unwrap_or(0));
         let triple = (first << 16) | (second << 8) | third;
         out.push(BASE64_TABLE[((triple >> 18) & 0x3f) as usize] as char);
         out.push(BASE64_TABLE[((triple >> 12) & 0x3f) as usize] as char);

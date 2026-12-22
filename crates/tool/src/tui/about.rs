@@ -37,7 +37,7 @@ pub struct About<'a> {
     pub build: Option<Build>,
 }
 
-impl<'a> About<'a> {
+impl About<'_> {
     pub fn meta_line(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
         parts.push(theme::preset_tag(self.tweak.preset).0.to_string());
@@ -70,8 +70,7 @@ impl<'a> About<'a> {
             let current = self
                 .eval
                 .and_then(|eval| eval.actions.get(index))
-                .map(|eval| eval.value.as_str())
-                .unwrap_or("");
+                .map_or("", |eval| eval.value.as_str());
             lines.extend(action_block(action, status, current, width));
         }
         return lines;
@@ -590,7 +589,9 @@ check = "exit 1"
         .action_lines(30);
         let target_lines: Vec<&String> = lines
             .iter()
-            .filter(|line| line.contains("HKLM") || line.starts_with("  ") || line.contains("Telemetry"))
+            .filter(|line| {
+                line.contains("HKLM") || line.starts_with("  ") || line.contains("Telemetry")
+            })
             .collect();
         for line in &target_lines {
             assert!(model::width(line) <= 30, "{line}");
@@ -662,5 +663,4 @@ reset = 1
         assert_eq!(lines[1], "min · reboot");
         assert!(lines.iter().any(|line| line.contains("Allow")));
     }
-
 }

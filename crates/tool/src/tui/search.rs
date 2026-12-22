@@ -61,7 +61,7 @@ impl Search {
             return String::new();
         }
         let cursor = if self.editing { "_" } else { "" };
-        let position = self.index.map(|index| index + 1).unwrap_or(0);
+        let position = self.index.map_or(0, |index| index + 1);
         return format!("/{}{cursor}  {position}/{}", self.query, self.hits.len());
     }
 

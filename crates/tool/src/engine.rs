@@ -49,9 +49,7 @@ pub fn summarize(statuses: &[Status]) -> Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::{
-        Action, PackMeta, Preset, RegistryAction, RegType, RegistryValue, Value,
-    };
+    use crate::schema::{Action, PackMeta, Preset, RegType, RegistryAction, RegistryValue, Value};
 
     fn pack(actions: Vec<Action>) -> Pack {
         return Pack {
@@ -116,5 +114,4 @@ mod tests {
         assert_eq!(summary.applied, 2);
         assert_eq!(summary.counts, [2, 1, 1, 1, 1]);
     }
-
 }

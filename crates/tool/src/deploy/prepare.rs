@@ -551,6 +551,18 @@ pub fn parse_wifi_profile_xml(xml: &str) -> Option<WifiConfig> {
     let password = tag_text(xml, "keyMaterial")
         .map(|value| xml_unescape(value.trim()))
         .filter(|value| !value.is_empty());
+    let authentication = tag_text(xml, "authentication").unwrap_or_default().trim();
+    let personal = matches!(authentication, "WPAPSK" | "WPA2PSK" | "WPA3SAE");
+    let readable = tag_text(xml, "protected").is_none_or(|value| value.trim() == "false");
+    let open = authentication == "open"
+        && tag_text(xml, "encryption").is_some_and(|value| value.trim() == "none");
+    let usable = match &password {
+        Some(_) => personal && readable,
+        None => open,
+    };
+    if !usable {
+        return None;
+    }
     return Some(WifiConfig { ssid, password });
 }
 
@@ -646,9 +658,14 @@ fn display_locale(value: Option<&str>) -> Option<String> {
     return Some(crate::deploy::intl::locale_display_name(&value).unwrap_or(value));
 }
 
-fn display_keyboard(value: Option<&str>) -> Option<String> {
+fn display_keyboard(locale: Option<&str>, value: Option<&str>) -> Option<String> {
     let value = clean_option(value)?;
-    return crate::deploy::intl::keyboard_display_name(&value);
+    let name = crate::deploy::intl::keyboard_display_name(&value).filter(|name| {
+        crate::deploy::intl::resolve_pair(locale, Some(name)).is_ok_and(|(_, resolved)| {
+            resolved.is_some_and(|resolved| resolved.eq_ignore_ascii_case(&value))
+        })
+    });
+    return Some(name.unwrap_or(value));
 }
 
 pub fn build_captured_config(snapshot: &CapturedSnapshot, username: &str) -> DeployConfig {
@@ -677,7 +694,7 @@ pub fn build_captured_config(snapshot: &CapturedSnapshot, username: &str) -> Dep
         },
         pc_name: clean_option(snapshot.pc_name.as_deref()),
         locale: display_locale(snapshot.locale.as_deref()),
-        keyboard: display_keyboard(snapshot.keyboard.as_deref()),
+        keyboard: display_keyboard(snapshot.locale.as_deref(), snapshot.keyboard.as_deref()),
         timezone: clean_option(snapshot.timezone.as_deref()),
         wifi: snapshot.wifi.clone(),
         wipe: None,
@@ -698,7 +715,8 @@ fn clean_option(value: Option<&str>) -> Option<String> {
 pub fn render_config(config: &DeployConfig) -> Result<String, String> {
     let mut display = config.clone();
     display.locale = display_locale(display.locale.as_deref());
-    display.keyboard = display_keyboard(display.keyboard.as_deref());
+    display.keyboard =
+        display_keyboard(config.locale.as_deref(), config.keyboard.as_deref());
     return toml::to_string_pretty(&display)
         .map_err(|err| format!("Can't write the deploy config: {err}."));
 }
@@ -1309,7 +1327,7 @@ mod tests {
         assert_eq!(profile.ssid, "Home & Away");
         assert_eq!(profile.password.as_deref(), Some("wifi&pass"));
 
-        let open = r#"<WLANProfile><SSIDConfig><SSID><name>Cafe</name></SSID></SSIDConfig></WLANProfile>"#;
+        let open = r#"<WLANProfile><SSIDConfig><SSID><name>Cafe</name></SSID></SSIDConfig><MSM><security><authEncryption><authentication>open</authentication><encryption>none</encryption></authEncryption></security></MSM></WLANProfile>"#;
         let profile = parse_wifi_profile_xml(open).unwrap();
         assert_eq!(profile.ssid, "Cafe");
         assert_eq!(profile.password, None);
@@ -1410,7 +1428,7 @@ mod tests {
             },
             "alice",
         );
-        assert_eq!(unknown.keyboard, None);
+        assert_eq!(unknown.keyboard.as_deref(), Some("0409:0000FFFF"));
         let multiple = build_captured_config(
             &CapturedSnapshot {
                 keyboard: Some(String::from("0409:00000409;0407:00000407")),

@@ -57,10 +57,7 @@ pub fn delete_value_command(key: &str, name: &str) -> CommandSpec {
     return CommandSpec::new(Tool::Reg, args);
 }
 
-pub fn registry_commands(
-    act: &RegistryAction,
-    which: Which,
-) -> Result<Vec<CommandSpec>, String> {
+pub fn registry_commands(act: &RegistryAction, which: Which) -> Result<Vec<CommandSpec>, String> {
     let payload = match which {
         Which::Apply => Some(&act.apply),
         Which::Reset => act.reset.as_ref(),
@@ -85,10 +82,7 @@ pub fn registry_commands(
     };
 }
 
-pub fn registry_state(
-    regtype: RegType,
-    value: &RegistryValue,
-) -> Result<RegistryState, String> {
+pub fn registry_state(regtype: RegType, value: &RegistryValue) -> Result<RegistryState, String> {
     let (_, _, state) = convert_value(regtype, value)?;
     return Ok(state);
 }
@@ -97,8 +91,7 @@ pub fn service_start_value(start: ServiceStart) -> u32 {
     return match start {
         ServiceStart::Boot => 0,
         ServiceStart::System => 1,
-        ServiceStart::Auto => 2,
-        ServiceStart::Delayed => 2,
+        ServiceStart::Auto | ServiceStart::Delayed => 2,
         ServiceStart::Manual => 3,
         ServiceStart::Disabled => 4,
     };
@@ -151,12 +144,9 @@ fn convert_value(
             RegistryState::Dword { data: *n },
         )),
         (RegType::Dword, RegistryValue::U64(n)) => {
-            let n = u32::try_from(*n).map_err(|_| format!("The 32-bit value is out of range: {n}."))?;
-            Ok((
-                "REG_DWORD",
-                n.to_string(),
-                RegistryState::Dword { data: n },
-            ))
+            let n =
+                u32::try_from(*n).map_err(|_| format!("The 32-bit value is out of range: {n}."))?;
+            Ok(("REG_DWORD", n.to_string(), RegistryState::Dword { data: n }))
         }
         (RegType::Qword, RegistryValue::U64(n)) => Ok((
             "REG_QWORD",
@@ -174,23 +164,17 @@ fn convert_value(
         (RegType::Sz, RegistryValue::Str(text)) => Ok((
             "REG_SZ",
             text.clone(),
-            RegistryState::Sz {
-                data: text.clone(),
-            },
+            RegistryState::Sz { data: text.clone() },
         )),
         (RegType::ExpandSz, RegistryValue::Str(text)) => Ok((
             "REG_EXPAND_SZ",
             text.clone(),
-            RegistryState::ExpandSz {
-                data: text.clone(),
-            },
+            RegistryState::ExpandSz { data: text.clone() },
         )),
         (RegType::MultiSz, RegistryValue::Multi(list)) => Ok((
             "REG_MULTI_SZ",
             list.join("\\0"),
-            RegistryState::MultiSz {
-                data: list.clone(),
-            },
+            RegistryState::MultiSz { data: list.clone() },
         )),
         (RegType::Binary, RegistryValue::Binary(bytes)) => {
             let hex = bytes
@@ -221,7 +205,13 @@ mod tests {
         return OfflineImage::new(r"W:\").unwrap();
     }
 
-    fn reg_action(path: &str, name: &str, regtype: RegType, apply: Value, reset: Option<Value>) -> RegistryAction {
+    fn reg_action(
+        path: &str,
+        name: &str,
+        regtype: RegType,
+        apply: Value,
+        reset: Option<Value>,
+    ) -> RegistryAction {
         return RegistryAction {
             os: None,
             build: None,
@@ -234,7 +224,11 @@ mod tests {
         };
     }
 
-    fn service_action(name: &str, apply: ServiceStart, reset: Option<ServiceStart>) -> ServiceAction {
+    fn service_action(
+        name: &str,
+        apply: ServiceStart,
+        reset: Option<ServiceStart>,
+    ) -> ServiceAction {
         return ServiceAction {
             os: None,
             build: None,
@@ -484,11 +478,15 @@ mod tests {
         );
         assert_eq!(
             registry_state(RegType::Sz, &RegistryValue::Str(String::from("x"))).unwrap(),
-            RegistryState::Sz { data: String::from("x") }
+            RegistryState::Sz {
+                data: String::from("x")
+            }
         );
         assert_eq!(
             registry_state(RegType::ExpandSz, &RegistryValue::Str(String::from("%x%"))).unwrap(),
-            RegistryState::ExpandSz { data: String::from("%x%") }
+            RegistryState::ExpandSz {
+                data: String::from("%x%")
+            }
         );
         assert_eq!(
             registry_state(
@@ -502,7 +500,9 @@ mod tests {
         );
         assert_eq!(
             registry_state(RegType::Binary, &RegistryValue::Binary(vec![1, 2, 255])).unwrap(),
-            RegistryState::Binary { data: vec![1, 2, 255] }
+            RegistryState::Binary {
+                data: vec![1, 2, 255]
+            }
         );
         assert!(registry_state(RegType::Sz, &RegistryValue::U32(1)).is_err());
     }
@@ -519,7 +519,11 @@ mod tests {
 
     #[test]
     fn service_commands_write_start_in_system_hive() {
-        let act = service_action("WinDefend", ServiceStart::Disabled, Some(ServiceStart::Auto));
+        let act = service_action(
+            "WinDefend",
+            ServiceStart::Disabled,
+            Some(ServiceStart::Auto),
+        );
         let apply = service_commands(&act, Which::Apply).unwrap();
         assert_eq!(apply.len(), 1);
         assert_eq!(
@@ -567,7 +571,15 @@ mod tests {
     fn service_commands_skip_missing_reset_and_reject_bad_names() {
         let act = service_action("Svc", ServiceStart::Disabled, None);
         assert!(service_commands(&act, Which::Reset).unwrap().is_empty());
-        assert!(service_commands(&service_action("", ServiceStart::Auto, None), Which::Apply).is_err());
-        assert!(service_commands(&service_action(r"A\B", ServiceStart::Auto, None), Which::Apply).is_err());
+        assert!(
+            service_commands(&service_action("", ServiceStart::Auto, None), Which::Apply).is_err()
+        );
+        assert!(
+            service_commands(
+                &service_action(r"A\B", ServiceStart::Auto, None),
+                Which::Apply
+            )
+            .is_err()
+        );
     }
 }

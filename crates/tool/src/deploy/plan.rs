@@ -82,7 +82,9 @@ pub fn validate_username(username: &str) -> Result<(), String> {
         return Err(String::from("Enter a username."));
     }
     if username.trim() != username {
-        return Err(String::from("The username can't start or end with a space."));
+        return Err(String::from(
+            "The username can't start or end with a space.",
+        ));
     }
     if username.chars().count() > 20 {
         return Err(String::from("The username must be 20 characters or fewer."));
@@ -109,18 +111,26 @@ pub fn validate_username(username: &str) -> Result<(), String> {
                     | '<'
                     | '>'
                     | '@'
+                    | '%'
             )
     }) {
         return Err(String::from(
-            "The username can't contain any of \"/\\[]:;|=,+*?<>@.",
+            "The username can't contain any of \"/\\[]:;|=,+*?<>@%.",
         ));
     }
     if username.chars().all(|ch| ch == '.' || ch.is_whitespace()) {
         return Err(String::from("The username can't be only dots or spaces."));
     }
     let upper = username.to_ascii_uppercase();
+    if upper == "NONE" {
+        return Err(String::from(
+            "Windows doesn't allow the username 'NONE'. Choose another name.",
+        ));
+    }
     if is_reserved_name(&upper) {
-        return Err(format!("The username '{username}' is a reserved Windows device name. Choose another name."));
+        return Err(format!(
+            "The username '{username}' is a reserved Windows device name. Choose another name."
+        ));
     }
     return Ok(());
 }
@@ -145,10 +155,14 @@ pub fn validate_password(password: &str, confirm: &str) -> Result<(), String> {
         return Err(String::from("Enter a password."));
     }
     if password.chars().count() > 127 {
-        return Err(String::from("The password must be 127 characters or fewer."));
+        return Err(String::from(
+            "The password must be 127 characters or fewer.",
+        ));
     }
     if password.chars().any(char::is_control) {
-        return Err(String::from("The password can't contain control characters."));
+        return Err(String::from(
+            "The password can't contain control characters.",
+        ));
     }
     if password != confirm {
         return Err(String::from("The passwords don't match."));

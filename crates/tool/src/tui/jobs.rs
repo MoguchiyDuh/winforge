@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 
@@ -40,15 +40,39 @@ pub struct RunSummary {
 
 #[derive(Debug, Clone)]
 pub enum Event {
-    Queued { ids: Vec<String> },
-    Cancelled { ids: Vec<String> },
-    TweakStarted { id: String },
-    TweakFinished { id: String, outcome: Outcome },
-    AppStarted { id: String, task: AppTask, fallback: bool },
-    AppFinished { id: String, task: AppTask, result: String, fallback: bool },
-    ScanFinished { report: Option<ScanReport>, failed: bool },
+    Queued {
+        ids: Vec<String>,
+    },
+    Cancelled {
+        ids: Vec<String>,
+    },
+    ServicesCancelled {
+        winget: bool,
+        scan: bool,
+    },
+    TweakStarted {
+        id: String,
+    },
+    TweakFinished {
+        id: String,
+        outcome: Outcome,
+    },
+    AppStarted {
+        id: String,
+        task: AppTask,
+        fallback: bool,
+    },
+    AppFinished {
+        id: String,
+        task: AppTask,
+        result: String,
+        fallback: bool,
+    },
+    ScanFinished(ScanReport),
     WingetReady(WingetStatus),
-    WingetDone { message: String },
+    WingetDone {
+        message: String,
+    },
     Note(String),
     Finished(RunSummary),
 }
@@ -102,7 +126,7 @@ impl Lane {
             queue = self
                 .signal
                 .wait(queue)
-                .unwrap_or_else(|err| err.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
 
@@ -117,7 +141,9 @@ impl Lane {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    return mutex.lock().unwrap_or_else(|err| err.into_inner());
+    return mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 }
 
 struct Tracked {
@@ -179,7 +205,9 @@ impl Jobs {
             Ok(executor) => Some(executor),
             Err(message) => {
                 log::error!(target: "executor", "Background work unavailable: {message}");
-                let _ = tx.send(Event::Note(format!("Background work unavailable: {message}")));
+                let _ = tx.send(Event::Note(format!(
+                    "Background work unavailable: {message}"
+                )));
                 journal_error = Some(message);
                 None
             }
@@ -315,6 +343,12 @@ impl Jobs {
         let drained = self.services.drain();
         if !drained.is_empty() {
             let _ = self.tx.send(Event::Cancelled { ids: Vec::new() });
+            let _ = self.tx.send(Event::ServicesCancelled {
+                winget: drained
+                    .iter()
+                    .any(|service| matches!(service, Service::Repair | Service::InstallWinget)),
+                scan: drained.contains(&Service::Scan),
+            });
         }
         if let Some(executor) = self.executor.as_ref() {
             for job in self.jobs.keys() {
@@ -329,15 +363,7 @@ impl Jobs {
 
     pub fn poll(&mut self) -> Vec<Event> {
         self.drain_executor();
-        let mut events = Vec::new();
-        loop {
-            match self.rx.try_recv() {
-                Ok(event) => events.push(event),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => break,
-            }
-        }
-        return events;
+        return self.rx.try_iter().collect();
     }
 
     pub fn shutdown(&mut self) {
@@ -392,7 +418,11 @@ impl Jobs {
                 let _ = self.tx.send(Event::AppStarted { id, task, fallback });
             }
             executor::Event::AppFinished {
-                job, id, task, result, fallback,
+                job,
+                id,
+                task,
+                result,
+                fallback,
             } => {
                 if let Some(tracked) = self.jobs.get_mut(&job) {
                     if matches!(result, OpResult::Failed(_)) {
@@ -489,29 +519,16 @@ fn scan(tx: &Sender<Event>) {
         .into_iter()
         .flat_map(|group| group.app)
         .collect::<Vec<_>>();
-    match winget::scan(&apps) {
-        Ok(report) => {
-            for error in &report.errors {
-                log::warn!(target: "apps", "App scan: {error}");
-            }
-            for (id, scan) in &report.github {
-                if let Some(error) = &scan.error {
-                    log::warn!(target: "apps", "App scan for {id}: {error}");
-                }
-            }
-            let _ = tx.send(Event::ScanFinished {
-                report: Some(report),
-                failed: false,
-            });
-        }
-        Err(message) => {
-            log::error!(target: "apps", "App scan failed: {message}");
-            let _ = tx.send(Event::ScanFinished {
-                report: None,
-                failed: true,
-            });
+    let report = winget::scan(&apps);
+    for error in &report.errors {
+        log::warn!(target: "apps", "App scan: {error}");
+    }
+    for (id, scan) in &report.github {
+        if let Some(error) = &scan.error {
+            log::warn!(target: "apps", "App scan for {id}: {error}");
         }
     }
+    let _ = tx.send(Event::ScanFinished(report));
 }
 
 fn repair(tx: &Sender<Event>) {
@@ -623,11 +640,17 @@ mod tests {
     struct Fake;
 
     impl executor::Backend for Fake {
-        fn capture(&self, _action: &crate::schema::Action) -> Result<Option<crate::journal::State>, String> {
+        fn capture(
+            &self,
+            _action: &crate::schema::Action,
+        ) -> Result<Option<crate::journal::State>, String> {
             return Ok(None);
         }
 
-        fn ensure_target(&self, _action: &crate::schema::Action) -> Result<Option<Vec<String>>, String> {
+        fn ensure_target(
+            &self,
+            _action: &crate::schema::Action,
+        ) -> Result<Option<Vec<String>>, String> {
             return Ok(None);
         }
 
@@ -639,7 +662,11 @@ mod tests {
             return Outcome::Skipped;
         }
 
-        fn restore(&self, _action: &crate::schema::Action, _state: &crate::journal::State) -> Option<Outcome> {
+        fn restore(
+            &self,
+            _action: &crate::schema::Action,
+            _state: &crate::journal::State,
+        ) -> Option<Outcome> {
             return None;
         }
 
@@ -651,8 +678,7 @@ mod tests {
     fn temp_journal(tag: &str) -> std::path::PathBuf {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|diff| diff.as_nanos())
-            .unwrap_or(0);
+            .map_or(0, |diff| diff.as_nanos());
         return std::env::temp_dir().join(format!(
             "winforge-jobs-{tag}-{}-{nanos}.json",
             std::process::id()
@@ -757,14 +783,17 @@ reset = 0
         let packs = packs();
         let targets = targets_of(
             &packs,
-            &[item(0, "b"), item(0, "a"), item(0, "b"), item(9, "a"), item(0, "nope")],
+            &[
+                item(0, "b"),
+                item(0, "a"),
+                item(0, "b"),
+                item(9, "a"),
+                item(0, "nope"),
+            ],
         );
         assert_eq!(
             targets,
-            vec![
-                Target { pack: 0, tweak: 1 },
-                Target { pack: 0, tweak: 0 },
-            ]
+            vec![Target { pack: 0, tweak: 1 }, Target { pack: 0, tweak: 0 },]
         );
     }
 

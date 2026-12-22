@@ -78,7 +78,6 @@ id = "LLVM.LLVM"
 name = "Meson"
 desc = "Meson build system for C/C++ projects"
 id = "mesonbuild.meson"
-fallback = { source = "github", repo = "mesonbuild/meson", asset = "meson-*-64.msi" }
 
 [[app]]
 name = "Go"
@@ -117,7 +116,7 @@ fallback = { source = "github", repo = "biomejs/biome", asset = "biome-win32-x64
 name = "Temurin JDK 25"
 desc = "Adoptium Temurin JDK 25 (OpenJDK LTS)"
 id = "EclipseAdoptium.Temurin.25.JDK"
-fallback = { source = "github", repo = "adoptium/temurin25-binaries", asset = "OpenJDK25U-jdk_x64_windows_hotspot_*.msi", args = "ADDLOCAL=ALL", match = "Eclipse Temurin JDK" }
+fallback = { source = "github", repo = "adoptium/temurin25-binaries", asset = "OpenJDK25U-jdk_x64_windows_hotspot_*.msi", args = "ADDLOCAL=ALL", match = "Eclipse Temurin JDK with Hotspot 25" }
 
 [[app]]
 name = "Lua Language Server"

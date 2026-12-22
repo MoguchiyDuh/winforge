@@ -564,7 +564,12 @@ danger = true
 [[tweak.action]]
 type = "command"
 apply = 'bcdedit /set hypervisorlaunchtype off'
-reset = 'bcdedit /deletevalue hypervisorlaunchtype'
+reset = '''
+$entry = & "$env:SystemRoot\System32\bcdedit.exe" /enum '{current}'
+if ($LASTEXITCODE -ne 0) { Write-Output 'could not read the boot entry'; exit 1 }
+if (-not ($entry -match 'hypervisorlaunchtype')) { exit 0 }
+bcdedit /deletevalue hypervisorlaunchtype
+'''
 check = '''
 $f = Join-Path $env:TEMP 'wf-bcd.txt'
 & "$env:SystemRoot\System32\bcdedit.exe" /enum '{current}' | Set-Content -LiteralPath $f

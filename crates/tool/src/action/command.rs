@@ -9,9 +9,8 @@ const STATUS_MARK: &str = "---WF-STATUS---|";
 const REFUSED_CHECK_CODE: i32 = 4;
 
 pub fn current(act: &CommandAction) -> (Status, String) {
-    let out = match sys::run_script_scan(&act.check, sys::TIMEOUT_SCRIPT) {
-        Ok(out) => out,
-        Err(_) => return status_for_code(None),
+    let Ok(out) = sys::run_script_scan(&act.check, sys::TIMEOUT_SCRIPT) else {
+        return status_for_code(None);
     };
     let text = sys::output_text(&out);
     return status_from_code(out.status.code(), &text);
@@ -102,7 +101,10 @@ fn failure_text_from_text(text: &str) -> String {
     return trimmed.to_owned();
 }
 
-pub fn combined_outcome(codes: Option<(i32, i32)>, text: &str) -> Option<(Option<String>, Outcome)> {
+pub fn combined_outcome(
+    codes: Option<(i32, i32)>,
+    text: &str,
+) -> Option<(Option<String>, Outcome)> {
     let (apply_code, check_code) = codes?;
     if apply_code == 3 {
         return Some((None, Outcome::Skipped));
@@ -152,15 +154,15 @@ fn apply_combined_with(
         Err(err) => return Outcome::Failed(err),
     };
     let (codes, text) = split_combined(&out);
-    let (logged, outcome) = match combined_outcome(codes, &text) {
-        Some(result) => result,
-        None => {
-            let code = out.status.code().unwrap_or(-1);
-            if code == 3 {
-                return Outcome::Skipped;
-            }
-            return Outcome::Failed(format!("command failed ({code}): {}", failure_text_from_text(&text)));
+    let Some((logged, outcome)) = combined_outcome(codes, &text) else {
+        let code = out.status.code().unwrap_or(-1);
+        if code == 3 {
+            return Outcome::Skipped;
         }
+        return Outcome::Failed(format!(
+            "command failed ({code}): {}",
+            failure_text_from_text(&text)
+        ));
     };
     if let Some(text) = logged {
         log::debug!(target: "command", "{text}");
@@ -185,10 +187,7 @@ fn change(script: &str) -> Outcome {
     return change_with(script, &|text| sys::run_script(text, sys::TIMEOUT_SCRIPT));
 }
 
-fn change_with(
-    script: &str,
-    run: &dyn Fn(&str) -> Result<Output, String>,
-) -> Outcome {
+fn change_with(script: &str, run: &dyn Fn(&str) -> Result<Output, String>) -> Outcome {
     let out = match run(script) {
         Ok(out) => out,
         Err(err) => return Outcome::Failed(err),
@@ -407,7 +406,10 @@ mod tests {
     #[test]
     fn status_marker_overrides_value_and_keeps_code_status() {
         assert_eq!(
-            status_from_code(Some(0), "note\r\n---WF-STATUS---|removal pending reboot\r\n"),
+            status_from_code(
+                Some(0),
+                "note\r\n---WF-STATUS---|removal pending reboot\r\n"
+            ),
             (Status::Applied, String::from("removal pending reboot"))
         );
         assert_eq!(

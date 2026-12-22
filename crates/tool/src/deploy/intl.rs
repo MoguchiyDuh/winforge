@@ -19,6 +19,7 @@ impl KeyboardChoice {
     }
 }
 
+#[rustfmt::skip]
 pub const LOCALES: &[LocaleChoice] = &[
     LocaleChoice { name: "Afrikaans (South Africa)", tag: "af-ZA", language_id: 0x0436, default_keyboard: Some(0x00000409) },
     LocaleChoice { name: "Albanian (Albania)", tag: "sq-AL", language_id: 0x041C, default_keyboard: Some(0x0000041C) },
@@ -110,6 +111,7 @@ pub const LOCALES: &[LocaleChoice] = &[
     LocaleChoice { name: "Welsh (Great Britain)", tag: "cy-GB", language_id: 0x0452, default_keyboard: Some(0x00000452) },
 ];
 
+#[rustfmt::skip]
 pub const KEYBOARDS: &[KeyboardChoice] = &[
     KeyboardChoice { name: "ADLaM", id: 0x00140C00, language_id: 0x0C00 },
     KeyboardChoice { name: "Albanian", id: 0x0000041C, language_id: 0x041C },
@@ -351,7 +353,9 @@ fn find_by_name<T: Named>(table: &'static [T], name: &str) -> Option<&'static T>
     if key.is_empty() {
         return None;
     }
-    return table.iter().find(|entry| normalize_text(entry.name()) == key);
+    return table
+        .iter()
+        .find(|entry| normalize_text(entry.name()) == key);
 }
 
 pub fn find_locale_by_name(name: &str) -> Option<&'static LocaleChoice> {
@@ -419,7 +423,9 @@ fn is_keyboard_entry(entry: &str) -> bool {
     return is_locale_tag(entry);
 }
 
-pub fn resolve_locale_value(value: &str) -> Result<(String, Option<&'static LocaleChoice>), String> {
+pub fn resolve_locale_value(
+    value: &str,
+) -> Result<(String, Option<&'static LocaleChoice>), String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(String::from("The locale/region can't be empty."));
@@ -455,7 +461,9 @@ pub fn resolve_keyboard_value(
     for part in trimmed.split(';') {
         let part = part.trim();
         if part.is_empty() {
-            return Err(String::from("The keyboard layout list contains an empty entry."));
+            return Err(String::from(
+                "The keyboard layout list contains an empty entry.",
+            ));
         }
         if let Some(choice) = find_keyboard_by_name(part) {
             if locale_specified && locale.is_none() {
@@ -557,22 +565,14 @@ pub fn keyboard_display_name(value: &str) -> Option<String> {
             if layout.contains(':') {
                 return None;
             }
-            let Ok(id) = u32::from_str_radix(layout, 16) else {
-                return None;
-            };
-            let Some(entry) = find_keyboard_by_id(id) else {
-                return None;
-            };
+            let id = u32::from_str_radix(layout, 16).ok()?;
+            let entry = find_keyboard_by_id(id)?;
             names.push(entry.name.to_owned());
             continue;
         }
         if let Some(locale) = find_locale_by_tag(part) {
-            let Some(id) = locale.default_keyboard else {
-                return None;
-            };
-            let Some(entry) = find_keyboard_by_id(id) else {
-                return None;
-            };
+            let id = locale.default_keyboard?;
+            let entry = find_keyboard_by_id(id)?;
             names.push(entry.name.to_owned());
             continue;
         }
@@ -729,15 +729,24 @@ mod tests {
     fn resolve_pair_accepts_names_and_legacy_ids() {
         assert_eq!(
             resolve_pair(Some("English (United States)"), Some("US")).unwrap(),
-            (Some(String::from("en-US")), Some(String::from("0409:00000409")))
+            (
+                Some(String::from("en-US")),
+                Some(String::from("0409:00000409"))
+            )
         );
         assert_eq!(
             resolve_pair(Some("German (Germany)"), Some("US")).unwrap(),
-            (Some(String::from("de-DE")), Some(String::from("0407:00000409")))
+            (
+                Some(String::from("de-DE")),
+                Some(String::from("0407:00000409"))
+            )
         );
         assert_eq!(
-            resolve_pair(Some("english (united states)"), Some("united states-dvorak"))
-                .unwrap(),
+            resolve_pair(
+                Some("english (united states)"),
+                Some("united states-dvorak")
+            )
+            .unwrap(),
             (
                 Some(String::from("en-US")),
                 Some(String::from("0409:00010409"))
@@ -745,7 +754,10 @@ mod tests {
         );
         assert_eq!(
             resolve_pair(Some("en-US"), Some("0409:00000409")).unwrap(),
-            (Some(String::from("en-US")), Some(String::from("0409:00000409")))
+            (
+                Some(String::from("en-US")),
+                Some(String::from("0409:00000409"))
+            )
         );
         assert_eq!(
             resolve_pair(None, Some("US")).unwrap(),
@@ -769,10 +781,7 @@ mod tests {
         assert!(resolve_pair(None, Some("not a keyboard")).is_err());
         assert_eq!(
             resolve_pair(None, Some("0409:00000409;0407:00000407")).unwrap(),
-            (
-                None,
-                Some(String::from("0409:00000409;0407:00000407"))
-            )
+            (None, Some(String::from("0409:00000409;0407:00000407")))
         );
         assert_eq!(
             resolve_pair(Some("de-DE"), Some("German;US")).unwrap(),
@@ -820,10 +829,7 @@ mod tests {
         );
         assert_eq!(
             plan_ids(None, &[us_keyboard, german_keyboard]),
-            (
-                None,
-                Some(String::from("0409:00000409;0407:00000407"))
-            )
+            (None, Some(String::from("0409:00000409;0407:00000407")))
         );
         assert_eq!(plan_ids(Some(us), &[]), (Some(String::from("en-US")), None));
         assert_eq!(
@@ -844,7 +850,10 @@ mod tests {
             Some("English (United States)")
         );
         assert_eq!(locale_display_name("not-a-locale-name!").as_deref(), None);
-        assert_eq!(keyboard_display_name("0409:00000409").as_deref(), Some("US"));
+        assert_eq!(
+            keyboard_display_name("0409:00000409").as_deref(),
+            Some("US")
+        );
         assert_eq!(
             keyboard_display_name("0409:00010409").as_deref(),
             Some("United States-Dvorak")

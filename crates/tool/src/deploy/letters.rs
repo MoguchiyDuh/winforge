@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use crate::deploy::preserve::ResolvedCarry;
 use crate::offline::VolumeLetters;
 
 pub(super) fn allocate_volume_letters(
@@ -39,7 +38,9 @@ fn pick_drive_letter(preferred: char, taken: &mut BTreeSet<char>) -> Result<char
         taken.insert(upper);
         return Ok(upper);
     }
-    return Err(String::from("No free drive letter is available for the install volumes."));
+    return Err(String::from(
+        "No free drive letter is available for the install volumes.",
+    ));
 }
 
 #[cfg(windows)]
@@ -74,7 +75,9 @@ pub(super) fn windows_letter_from_root(root: &str) -> Result<char, String> {
     if bytes.len() == 1 && bytes[0].is_ascii_alphabetic() {
         return Ok((bytes[0] as char).to_ascii_uppercase());
     }
-    return Err(format!("Invalid Windows volume root: '{root}'. Use a drive letter such as C:."));
+    return Err(format!(
+        "Invalid Windows volume root: '{root}'. Use a drive letter such as C:."
+    ));
 }
 
 pub(super) fn volume_root(letter: char) -> String {
@@ -94,12 +97,9 @@ pub(crate) fn normalize_volume(volume: &str, label: &str) -> Result<String, Stri
     if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return Ok(trimmed.to_owned());
     }
-    return Err(format!("Invalid {label} drive letter: '{volume}'. Use a drive letter such as E:."));
-}
-
-pub(super) fn normalize_root(root: &str) -> String {
-    let trimmed = root.trim_end_matches(['\\', '/']);
-    return format!("{trimmed}\\");
+    return Err(format!(
+        "Invalid {label} drive letter: '{volume}'. Use a drive letter such as E:."
+    ));
 }
 
 pub(super) fn join_drive_root(root: &str, relative: &str) -> String {
@@ -109,25 +109,14 @@ pub(super) fn join_drive_root(root: &str, relative: &str) -> String {
 }
 
 pub(super) fn keep_partition_effective_letters(
-    resolved: &ResolvedCarry,
+    source_root: &str,
     initial: &VolumeLetters,
-) -> Result<(VolumeLetters, Option<char>), String> {
-    let windows = windows_letter_from_root(&resolved.source_root)?;
-    let esp = match resolved.esp_drive.as_deref() {
-        Some(drive) => windows_letter_from_root(drive)?,
-        None => initial.esp,
-    };
-    let esp_assign = if resolved.esp_drive.is_some() {
-        None
-    } else {
-        Some(esp)
-    };
+) -> Result<VolumeLetters, String> {
     let effective = VolumeLetters {
-        esp,
-        windows,
-        recovery: initial.recovery,
+        windows: windows_letter_from_root(source_root)?,
         data: None,
+        ..*initial
     };
     effective.validate()?;
-    return Ok((effective, esp_assign));
+    return Ok(effective);
 }

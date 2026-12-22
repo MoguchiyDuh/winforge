@@ -3,8 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub fn now_rfc3339() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|diff| diff.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |diff| diff.as_secs());
     return rfc3339_from_unix(secs);
 }
 

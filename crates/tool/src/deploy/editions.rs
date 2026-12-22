@@ -12,9 +12,20 @@ pub struct Edition {
     pub display_name: String,
     pub description: String,
     pub build: Option<Build>,
+    pub language: Option<String>,
 }
 
 impl Edition {
+    pub fn title(&self) -> String {
+        if !self.display_name.is_empty() {
+            return self.display_name.clone();
+        }
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
+        return format!("Edition {}", self.index);
+    }
+
     pub fn label(&self) -> String {
         let name = if !self.display_name.is_empty() {
             self.display_name.as_str()
@@ -35,6 +46,7 @@ struct EditionBuilder {
     description: String,
     build: Option<u32>,
     spbuild: Option<u32>,
+    language: Option<String>,
 }
 
 impl EditionBuilder {
@@ -47,6 +59,7 @@ impl EditionBuilder {
             description: String::new(),
             build: None,
             spbuild: None,
+            language: None,
         };
     }
 
@@ -72,6 +85,7 @@ impl EditionBuilder {
             display_name,
             description: self.description,
             build,
+            language: self.language,
         };
     }
 }
@@ -121,7 +135,9 @@ pub fn parse_wim_xml(xml: &str) -> Result<Vec<Edition>, String> {
             continue;
         }
         let Some(close) = xml[open + 1..].find('>') else {
-            return Err(String::from("The WIM XML is incomplete: a tag isn't closed."));
+            return Err(String::from(
+                "The WIM XML is incomplete: a tag isn't closed.",
+            ));
         };
         let end = open + 1 + close;
         let mut inside = xml[open + 1..end].trim();
@@ -174,6 +190,15 @@ fn capture_text(builder: &mut EditionBuilder, stack: &[String], text: &str) {
         "NAME" => builder.name = text.to_string(),
         "DISPLAYNAME" => builder.display_name = text.to_string(),
         "DESCRIPTION" => builder.description = text.to_string(),
+        "DEFAULT"
+            if stack
+                .iter()
+                .rev()
+                .nth(1)
+                .is_some_and(|tag| tag == "LANGUAGES") =>
+        {
+            builder.language = Some(text.to_string());
+        }
         "EDITIONID" => {
             let in_windows = stack
                 .iter()
@@ -302,7 +327,9 @@ pub fn parse_xml_bounds(header: &[u8]) -> Result<(u64, u64), String> {
         return Err(String::from("The WIM header is incomplete."));
     }
     if &header[..8] != b"MSWIM\0\0\0" {
-        return Err(String::from("This isn't a WIM or ESD file: the MSWIM signature is missing."));
+        return Err(String::from(
+            "This isn't a WIM or ESD file: the MSWIM signature is missing.",
+        ));
     }
     let mut offset_bytes = [0u8; 8];
     offset_bytes.copy_from_slice(&header[80..88]);
@@ -495,6 +522,7 @@ mod tests {
             <IMAGE INDEX="1">
               <WINDOWS>
                 <EDITIONID>Professional</EDITIONID>
+                <LANGUAGES><LANGUAGE>de-DE</LANGUAGE><DEFAULT>de-DE</DEFAULT></LANGUAGES>
                 <VERSION>
                   <MAJOR>10</MAJOR>
                   <MINOR>0</MINOR>
@@ -512,8 +540,16 @@ mod tests {
             </WIM>"#,
         )
         .unwrap();
-        assert_eq!(editions[0].build, Some(Build { number: 26300, ubr: 9457 }));
+        assert_eq!(
+            editions[0].build,
+            Some(Build {
+                number: 26300,
+                ubr: 9457
+            })
+        );
         assert_eq!(editions[1].build, None);
+        assert_eq!(editions[0].language.as_deref(), Some("de-DE"));
+        assert_eq!(editions[1].language, None);
     }
 
     #[test]
@@ -591,8 +627,7 @@ mod tests {
         header[88..96].copy_from_slice(&(encoded.len() as u64).to_le_bytes());
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|diff| diff.as_nanos())
-            .unwrap_or(0);
+            .map_or(0, |diff| diff.as_nanos());
         let path =
             std::env::temp_dir().join(format!("winforge-wim-{}-{nanos}.wim", std::process::id()));
         let mut data = header.to_vec();
@@ -609,8 +644,7 @@ mod tests {
     fn locate_image_prefers_sources_install_wim() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|diff| diff.as_nanos())
-            .unwrap_or(0);
+            .map_or(0, |diff| diff.as_nanos());
         let root =
             std::env::temp_dir().join(format!("winforge-iso-{}-{nanos}", std::process::id()));
         let sources = root.join("sources");

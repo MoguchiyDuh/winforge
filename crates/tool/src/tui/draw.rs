@@ -8,7 +8,7 @@ use crate::tui::about::About;
 use crate::tui::apps::{self, Cell, WingetEntry};
 use crate::tui::model::{self, Row};
 use crate::tui::widgets::{self, block, push_about, push_wrapped};
-use crate::tui::{layout, marquee, modal, theme, App, Focus, Mark, Screen};
+use crate::tui::{App, Focus, Mark, Screen, layout, marquee, modal, theme, usb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModalButton {
@@ -49,10 +49,13 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     footer(frame, shell.footer, app);
     if let Some(modal) = app.modal.as_ref() {
         match modal {
-            modal::Modal::Help => help_overlay(frame, area),
-            modal::Modal::FullLog => widgets::full_log(frame, area, &mut app.log_scroll, &mut app.log_x),
+            modal::Modal::Help => help_overlay(frame, area, &mut app.about_full_scroll),
+            modal::Modal::FullLog => {
+                widgets::full_log(frame, area, &mut app.log_scroll, &mut app.log_x)
+            }
             modal::Modal::FullAbout => full_about(frame, area, app),
             modal::Modal::Quit => quit_overlay(frame, area, app),
+            modal::Modal::Usb => usb::draw(frame, area, app),
             modal::Modal::Confirm { .. } => confirm_overlay(frame, area, app),
             modal::Modal::Unavailable { .. } => unavailable_overlay(frame, area, app),
         }
@@ -79,7 +82,7 @@ fn header(frame: &mut Frame, area: Rect, app: &mut App) {
                 .fg(theme::YELLOW)
                 .add_modifier(Modifier::BOLD),
         ));
-        if let Some(hit) = app.search.as_ref().and_then(|search| search.current())
+        if let Some(hit) = app.search.as_ref().and_then(super::search::Search::current)
             && let Some(tweak) = app
                 .tweaks
                 .packs
@@ -161,7 +164,10 @@ fn list_pane(frame: &mut Frame, area: Rect, app: &mut App) {
     let counts = app.evals_for(pack);
     let mut title = vec![
         Span::styled(format!(" {} ", pack.meta.title), theme::title()),
-        Span::styled(format!("{} on · {} off", counts.on, counts.off), theme::muted()),
+        Span::styled(
+            format!("{} on · {} off", counts.on, counts.off),
+            theme::muted(),
+        ),
     ];
     if counts.na > 0 {
         title.push(Span::styled(
@@ -235,12 +241,15 @@ fn tweak_row(
             None => theme::checking(),
         }
     };
-    let hit = app.search.as_ref().is_some_and(|search| {
-        !search.is_empty() && search.contains(pack_index, tweak_index)
-    });
+    let hit = app
+        .search
+        .as_ref()
+        .is_some_and(|search| !search.is_empty() && search.contains(pack_index, tweak_index));
     let base = if current {
         if hit {
-            theme::selected(true).fg(theme::YELLOW).add_modifier(Modifier::BOLD)
+            theme::selected(true)
+                .fg(theme::YELLOW)
+                .add_modifier(Modifier::BOLD)
         } else {
             theme::selected(true)
         }
@@ -285,16 +294,10 @@ fn tweak_row(
     if let Some(reason) = &na {
         right.push((reason.clone(), Style::default().fg(theme::DIMMED)));
     }
-    return widgets::tweak_row_line(
-        width,
-        &tweak.name,
-        spans,
-        right,
-        base,
-        current,
-        tick,
-        active,
-    );
+    let (line, overflows) =
+        widgets::tweak_row_line(width, &tweak.name, spans, right, base, current, tick);
+    *active |= overflows;
+    return line;
 }
 
 fn mark_glyph(mark: Mark, app: &App) -> &'static str {
@@ -408,21 +411,20 @@ fn about_content(app: &App, width: usize) -> Vec<Line<'static>> {
                                 .unwrap_or(crate::schema::AppSource::Winget)
                                 .label();
                             let detail = match fallback.source {
-                                Some(crate::schema::AppSource::Github) => fallback
-                                    .repo
-                                    .as_deref()
-                                    .map(|repo| format!("{alt} ({repo})"))
-                                    .unwrap_or_else(|| alt.to_string()),
+                                Some(crate::schema::AppSource::Github) => {
+                                    fallback.repo.as_deref().map_or_else(
+                                        || alt.to_string(),
+                                        |repo| format!("{alt} ({repo})"),
+                                    )
+                                }
                                 Some(crate::schema::AppSource::Msstore) => fallback
                                     .id
                                     .as_deref()
-                                    .map(|id| format!("{alt} ({id})"))
-                                    .unwrap_or_else(|| alt.to_string()),
+                                    .map_or_else(|| alt.to_string(), |id| format!("{alt} ({id})")),
                                 _ => fallback
                                     .id
                                     .as_deref()
-                                    .map(|id| format!("{alt} ({id})"))
-                                    .unwrap_or_else(|| alt.to_string()),
+                                    .map_or_else(|| alt.to_string(), |id| format!("{alt} ({id})")),
                             };
                             push_wrapped(
                                 &mut lines,
@@ -549,10 +551,8 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
                 .columns
                 .get(offset + column)
                 .and_then(|cells| cells.get(row));
-            let current = app.apps.cursor
-                == grid
-                    .flat_of(offset + column, row)
-                    .unwrap_or(usize::MAX);
+            let current =
+                app.apps.cursor == grid.flat_of(offset + column, row).unwrap_or(usize::MAX);
             let mut text_spans = match cell {
                 Some(Cell::Header { title, count, .. }) => {
                     let style = Style::default()
@@ -570,10 +570,7 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
                 }
                 Some(Cell::Winget(entry)) => {
                     let busy = app.apps.winget_busy;
-                    let mut spans = vec![Span::styled(
-                        "[!]",
-                        Style::default().fg(theme::ORANGE),
-                    )];
+                    let mut spans = vec![Span::styled("[!]", Style::default().fg(theme::ORANGE))];
                     if busy {
                         spans.push(Span::styled(
                             format!(" {}", app.spinner()),
@@ -584,7 +581,7 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
                     }
                     spans.push(Span::raw(" "));
                     let text = entry.title();
-                    let prefix: usize = spans.iter().map(|span| span.width()).sum();
+                    let prefix: usize = spans.iter().map(ratatui::prelude::Span::width).sum();
                     let room = column_width.saturating_sub(prefix + 1).max(6);
                     let name = if current {
                         let (shown, overflows) = marquee::render(text, room, tick);
@@ -642,11 +639,9 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
                         }
                         apps::Mark::Missing => (String::new(), theme::dimmed()),
                     };
-                    let prefix: usize = spans.iter().map(|span| span.width()).sum();
+                    let prefix: usize = spans.iter().map(ratatui::prelude::Span::width).sum();
                     let state_width = model::width(&state_text);
-                    let room = column_width
-                        .saturating_sub(prefix + state_width + 1)
-                        .max(6);
+                    let room = column_width.saturating_sub(prefix + state_width + 1).max(6);
                     let name = if current {
                         let (shown, overflows) = marquee::render(&entry.name, room, tick);
                         if overflows {
@@ -672,7 +667,7 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
                 None => vec![Span::raw(" ".repeat(column_width))],
             };
             if current {
-                for span in text_spans.iter_mut() {
+                for span in &mut text_spans {
                     let style = span.style.bg(theme::SELECT_BG);
                     *span = span.clone().style(style);
                 }
@@ -684,10 +679,7 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
     if active {
         app.marquee_active = true;
     }
-    frame.render_widget(
-        Paragraph::new(lines).block(block(title, focused)),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines).block(block(title, focused)), area);
     app.regions.apps = Some((inner, offset, columns));
     app.regions.list = inner;
     app.regions.list_offset = 0;
@@ -695,7 +687,7 @@ fn apps_pane(frame: &mut Frame, area: Rect, app: &mut App) {
 }
 
 fn pad_spans(spans: &mut Vec<Span<'static>>, width: usize) {
-    let used: usize = spans.iter().map(|span| span.width()).sum();
+    let used: usize = spans.iter().map(ratatui::prelude::Span::width).sum();
     if used < width {
         spans.push(Span::raw(" ".repeat(width - used)));
     }
@@ -728,7 +720,7 @@ fn footer(frame: &mut Frame, area: Rect, app: &mut App) {
     let right = if app
         .search
         .as_ref()
-        .is_some_and(|search| search.is_editing())
+        .is_some_and(super::search::Search::is_editing)
     {
         (
             String::from("Enter accept  Esc cancel"),
@@ -738,9 +730,13 @@ fn footer(frame: &mut Frame, area: Rect, app: &mut App) {
         (notice.clone(), Style::default().fg(theme::YELLOW))
     } else {
         let keys = match app.screen {
-            Screen::Apps => "Space select  Enter install  F fallback  U update  D uninstall  R WinGet  / find  ? help",
-            Screen::Activate => "Enter open MAS  ? help  Q quit",
-            Screen::Category(_) => "Space toggle  A all  Shift+A everywhere  Enter apply  U undo  ? help",
+            Screen::Apps => {
+                "Space select  Enter install  F fallback  U update  D uninstall  r WinGet  / find  p USB  ? help"
+            }
+            Screen::Activate => "Enter open MAS  p USB  ? help  q quit",
+            Screen::Category(_) => {
+                "Space toggle  a all  A everywhere  Enter apply  u undo  p USB  ? help"
+            }
         };
         (keys.to_string(), theme::dimmed())
     };
@@ -754,7 +750,7 @@ fn footer(frame: &mut Frame, area: Rect, app: &mut App) {
     if app.key_pending() {
         spans.push(Span::styled(" g ", Style::default().fg(theme::CYAN)));
     }
-    if widgets::footer_bar(frame, area, spans, right.0, right.1, app.tick) {
+    if widgets::footer_bar(frame, area, spans, &right.0, right.1, app.tick) {
         app.marquee_active = true;
     }
 }
@@ -796,7 +792,7 @@ fn confirm_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
     if *oneway {
         if *armed {
             body.push(Line::from(Span::styled(
-                "Press Y again to confirm the one-way tweaks.",
+                "Press y again to confirm the one-way tweaks.",
                 theme::oneway_style(),
             )));
         } else {
@@ -842,20 +838,24 @@ fn confirm_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            "( Y confirm )",
+            "( y confirm )",
             Style::default().fg(theme::GREEN),
         ))),
         confirm,
     );
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            "( N cancel )",
+            "( n cancel )",
             Style::default().fg(theme::RED),
         ))),
         cancel,
     );
-    app.regions.modal_buttons.push((confirm, ModalButton::Confirm));
-    app.regions.modal_buttons.push((cancel, ModalButton::Cancel));
+    app.regions
+        .modal_buttons
+        .push((confirm, ModalButton::Confirm));
+    app.regions
+        .modal_buttons
+        .push((cancel, ModalButton::Cancel));
 }
 
 fn quit_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
@@ -890,8 +890,12 @@ fn quit_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
         width: 13,
         height: 1,
     };
-    app.regions.modal_buttons.push((confirm, ModalButton::Confirm));
-    app.regions.modal_buttons.push((cancel, ModalButton::Cancel));
+    app.regions
+        .modal_buttons
+        .push((confirm, ModalButton::Confirm));
+    app.regions
+        .modal_buttons
+        .push((cancel, ModalButton::Cancel));
 }
 
 fn unavailable_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
@@ -908,7 +912,9 @@ fn unavailable_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
         Style::default().fg(theme::RED),
     )));
     let width = 70.min(area.width.saturating_sub(2)).max(24);
-    let height = (body.len() as u16 + 2).min(area.height.saturating_sub(2)).max(4);
+    let height = (body.len() as u16 + 2)
+        .min(area.height.saturating_sub(2))
+        .max(4);
     let rect = layout::overlay(area, width, height);
     frame.render_widget(Clear, rect);
     let block = Block::bordered()
@@ -921,7 +927,7 @@ fn unavailable_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
     frame.render_widget(Paragraph::new(body).block(block), rect);
 }
 
-fn help_overlay(frame: &mut Frame, area: Rect) {
+fn help_overlay(frame: &mut Frame, area: Rect, scroll: &mut usize) {
     let help = modal::help_lines();
-    widgets::help_overlay(frame, area, &help);
+    widgets::help_overlay(frame, area, &help, scroll);
 }

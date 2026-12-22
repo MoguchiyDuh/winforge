@@ -80,10 +80,28 @@ pub fn describe(action: &Action) -> String {
 
 fn first_line(text: &str) -> &str {
     let line = text.lines().next().unwrap_or("");
-    let end = line
-        .char_indices()
-        .nth(60)
-        .map(|(i, _)| i)
-        .unwrap_or(line.len());
+    let end = line.char_indices().nth(60).map_or(line.len(), |(i, _)| i);
     return &line[..end];
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('r') => out.push('\r'),
+                Some('n') => out.push('\n'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    return out;
 }

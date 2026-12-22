@@ -380,7 +380,7 @@ mod platform {
     ) -> Result<usize, u32> {
         let mut returned = 0u32;
         let (input_ptr, input_len) = match input {
-            Some(buffer) => (buffer.as_ptr() as *const c_void, buffer.len() as u32),
+            Some(buffer) => (buffer.as_ptr().cast::<c_void>(), buffer.len() as u32),
             None => (std::ptr::null(), 0),
         };
         let ok = unsafe {
@@ -389,9 +389,9 @@ mod platform {
                 code,
                 input_ptr,
                 input_len,
-                output.as_mut_ptr() as *mut c_void,
+                output.as_mut_ptr().cast::<c_void>(),
                 output.len() as u32,
-                &mut returned,
+                &raw mut returned,
                 std::ptr::null_mut(),
             )
         };
@@ -408,8 +408,8 @@ mod platform {
             let mut length = 0u32;
             let status = unsafe {
                 CM_Get_Device_Interface_List_SizeW(
-                    &mut length,
-                    &guid,
+                    &raw mut length,
+                    &raw const guid,
                     std::ptr::null(),
                     CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
                 )
@@ -425,7 +425,7 @@ mod platform {
             let mut buffer = vec![0u16; length as usize];
             let status = unsafe {
                 CM_Get_Device_Interface_ListW(
-                    &guid,
+                    &raw const guid,
                     std::ptr::null(),
                     buffer.as_mut_ptr(),
                     length,
@@ -484,12 +484,8 @@ mod platform {
 
     fn query_partitioned(handle: HANDLE) -> bool {
         let mut buffer = vec![0u8; 65536];
-        let Ok(read) = dev_io_control(
-            handle,
-            IOCTL_DISK_GET_DRIVE_LAYOUT_EX,
-            None,
-            &mut buffer,
-        ) else {
+        let Ok(read) = dev_io_control(handle, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, None, &mut buffer)
+        else {
             return false;
         };
         return parse_drive_layout_partitioned(&buffer[..read.min(buffer.len())]).unwrap_or(false);

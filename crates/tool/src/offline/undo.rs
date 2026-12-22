@@ -20,10 +20,9 @@ pub fn seed_action(action: &Action) -> Result<Option<State>, String> {
                     created: Vec::new(),
                 })))
             }
-            Some(Value::Val(value)) => Ok(Some(State::Registry(registry_state(
-                act.regtype,
-                value,
-            )?))),
+            Some(Value::Val(value)) => {
+                Ok(Some(State::Registry(registry_state(act.regtype, value)?)))
+            }
         },
         Action::Service(act) => match act.reset {
             None => Ok(None),
@@ -117,7 +116,12 @@ mod tests {
         };
     }
 
-    fn reg_action(path: &str, name: &str, regtype: RegType, reset: Option<Value>) -> RegistryAction {
+    fn reg_action(
+        path: &str,
+        name: &str,
+        regtype: RegType,
+        reset: Option<Value>,
+    ) -> RegistryAction {
         return RegistryAction {
             os: None,
             build: None,
@@ -237,7 +241,8 @@ mod tests {
             Some(Value::Delete(DeleteWord { delete: false })),
         ));
         assert!(seed_action(&bad).is_err());
-        let no_reset = Action::Registry(reg_action(r"HKLM\SOFTWARE\Test", "V", RegType::Dword, None));
+        let no_reset =
+            Action::Registry(reg_action(r"HKLM\SOFTWARE\Test", "V", RegType::Dword, None));
         assert_eq!(seed_action(&no_reset).unwrap(), None);
         let bad_type = Action::Registry(reg_action(
             r"HKLM\SOFTWARE\Test",
@@ -365,7 +370,11 @@ mod tests {
             ))],
         );
         let journal = seed_tweaks_at(&[item], Some("S-1-5-21-1"), "2026-12-15T10:00:00Z").unwrap();
-        assert!(journal.entries.contains_key(r"reg:hku\s-1-5-21-1\software\test\v"));
+        assert!(
+            journal
+                .entries
+                .contains_key(r"reg:hku\s-1-5-21-1\software\test\v")
+        );
         assert!(!journal.entries.contains_key(r"reg:hkcu\software\test\v"));
     }
 
@@ -373,7 +382,12 @@ mod tests {
     fn seed_tweaks_skips_resetless_and_json_round_trips() {
         let item = tweak(
             "tweak-a",
-            vec![Action::Registry(reg_action(r"HKLM\SOFTWARE\Test", "V", RegType::Dword, None))],
+            vec![Action::Registry(reg_action(
+                r"HKLM\SOFTWARE\Test",
+                "V",
+                RegType::Dword,
+                None,
+            ))],
         );
         let journal = seed_tweaks_at(&[item], None, "2026-12-15T10:00:00Z").unwrap();
         assert!(journal.entries.is_empty());
@@ -400,8 +414,7 @@ mod tests {
     fn write_seed_journal_writes_into_image_program_data() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|diff| diff.as_nanos())
-            .unwrap_or(0);
+            .map_or(0, |diff| diff.as_nanos());
         let base = std::env::temp_dir().join(format!(
             "winforge-offline-seed-{}-{nanos}",
             std::process::id()
@@ -409,7 +422,10 @@ mod tests {
         let image = OfflineImage::new(&base.to_string_lossy()).unwrap();
         let tweak = tweak(
             "tweak-a",
-            vec![Action::Service(service_action("WinDefend", Some(ServiceStart::Auto)))],
+            vec![Action::Service(service_action(
+                "WinDefend",
+                Some(ServiceStart::Auto),
+            ))],
         );
         let path = write_seed_journal(&image, &[tweak], None).unwrap();
         assert_eq!(path, image.journal_path());

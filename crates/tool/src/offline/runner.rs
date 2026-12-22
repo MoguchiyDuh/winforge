@@ -38,9 +38,23 @@ pub fn execute_command(spec: &CommandSpec, timeout: Duration) -> Result<(), Stri
 
 fn check_output(out: &Output, label: &str) -> Result<(), String> {
     if !out.status.success() {
-        return Err(format!("{label} failed: {}", sys::output_text(out)));
+        return Err(format!(
+            "{label} failed: {}",
+            without_progress_bars(&sys::output_text(out))
+        ));
     }
     return Ok(());
+}
+
+fn without_progress_bars(text: &str) -> String {
+    return text
+        .lines()
+        .filter(|line| {
+            let line = line.trim();
+            return !line.is_empty() && !(line.starts_with('[') && line.contains('%'));
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
 }
 
 fn run_with_hives(
@@ -158,15 +172,35 @@ pub fn apply_image(
     index: u32,
     apply_root: &str,
     timeout: Duration,
+    progress: &mut dyn FnMut(u8),
 ) -> Result<(), String> {
     let command = apply_image_command(image_file, index, apply_root)?;
-    return execute_command(&command, timeout);
+    let mut last = None;
+    let out = sys::run_watched(
+        &sys::dism_exe(),
+        &command.arg_refs(),
+        timeout,
+        &mut |chunk| {
+            let percent = last_percent(&String::from_utf8_lossy(chunk));
+            if percent.is_some() && percent != last {
+                last = percent;
+                progress(percent.unwrap_or_default());
+            }
+        },
+    )?;
+    return check_output(&out, &command.render());
 }
 
-pub fn run_diskpart_script(
-    script: &str,
-    timeout: Duration,
-) -> Result<(), String> {
+fn last_percent(text: &str) -> Option<u8> {
+    let (before, _) = text.rsplit_once('%')?;
+    let start = before
+        .rfind(|ch: char| !ch.is_ascii_digit() && ch != '.')
+        .map_or(0, |index| index + 1);
+    let whole = before[start..].split('.').next()?;
+    return whole.parse::<u8>().ok().filter(|percent| *percent <= 100);
+}
+
+pub fn run_diskpart_script(script: &str, timeout: Duration) -> Result<(), String> {
     let out = sys::run_diskpart_script(script, timeout)?;
     check_output(&out, "Diskpart")?;
     return Ok(());
@@ -182,11 +216,7 @@ pub fn partition_disk(
     return run_diskpart_script(&script, timeout);
 }
 
-pub fn install_boot_files(
-    windows_root: &str,
-    esp: &str,
-    timeout: Duration,
-) -> Result<(), String> {
+pub fn install_boot_files(windows_root: &str, esp: &str, timeout: Duration) -> Result<(), String> {
     let command = bcdboot_command(windows_root, esp)?;
     return execute_command(&command, timeout);
 }
@@ -223,4 +253,26 @@ fn unload_hives(hives: &[OfflineHive], timeout: Duration) -> Result<(), String> 
         return Err(err);
     }
     return Ok(());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_comes_from_the_last_dism_bar() {
+        assert_eq!(last_percent("[==   3.0%   ]\r[====  47.0%  ]"), Some(47));
+        assert_eq!(last_percent("[=====100.0%=====] \r\n"), Some(100));
+        assert_eq!(last_percent("Applying image"), None);
+        assert_eq!(last_percent("%"), None);
+    }
+
+    #[test]
+    fn dism_errors_keep_the_reason_without_the_bars() {
+        let text = "Applying image\n[==   3.0%   ] \n\nError: 21\n\nThe device is not ready.\n";
+        assert_eq!(
+            without_progress_bars(text),
+            "Applying image\nError: 21\nThe device is not ready."
+        );
+    }
 }

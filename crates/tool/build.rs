@@ -25,8 +25,8 @@ fn main() {
     let mut loaded = Vec::new();
     for path in &packs {
         let name = file_name(path);
-        let Ok(text) = fs::read_to_string(path)
-            .map_err(|err| errors.push(format!("{name}: {err}")))
+        let Ok(text) =
+            fs::read_to_string(path).map_err(|err| errors.push(format!("{name}: {err}")))
         else {
             continue;
         };
@@ -68,7 +68,11 @@ fn main() {
         for app in &group.app {
             let len = app.desc.chars().count();
             if app.desc.trim().is_empty() {
-                errors.push(format!("{} app '{}': desc must not be empty", path.display(), app.id));
+                errors.push(format!(
+                    "{} app '{}': desc must not be empty",
+                    path.display(),
+                    app.id
+                ));
             } else if app.desc.contains('\n') || app.desc.contains('\r') {
                 errors.push(format!(
                     "{} app '{}': desc must be a single line",
@@ -84,10 +88,13 @@ fn main() {
             }
         }
     }
-    let mas_dir = manifest.join("mas").join("MAS").join("All-In-One-Version-KL");
+    let mas_dir = manifest
+        .join("mas")
+        .join("MAS")
+        .join("All-In-One-Version-KL");
     let mas_cmd_path = mas_dir.join("MAS_AIO.cmd");
     let mas_bytes = fs::read(&mas_cmd_path).unwrap_or_default();
-    let crlf_ok = mas_bytes.windows(2).any(|pair| pair == [b'\r', b'\n']);
+    let crlf_ok = mas_bytes.windows(2).any(|pair| pair == *b"\r\n");
     if !crlf_ok {
         errors.push(format!(
             "{}: MAS_AIO.cmd must have CRLF line endings",
@@ -164,7 +171,8 @@ fn write_embeds(
         }
         code.push_str("];\n");
     }
-    for (name, file) in [("MAS_CMD", "MAS_AIO.cmd")] {
+    {
+        let (name, file) = ("MAS_CMD", "MAS_AIO.cmd");
         let path = mas.join(file).to_string_lossy().replace('\\', "/");
         code.push_str(&format!(
             "pub const {name}: &[u8] = include_bytes!({});\n",

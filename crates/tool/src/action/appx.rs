@@ -33,10 +33,7 @@ pub fn current(act: &AppxAction) -> (Status, String) {
 
 pub fn apply(act: &AppxAction) -> Outcome {
     let outcomes = apply_batch(&[act]);
-    return outcomes
-        .into_iter()
-        .next()
-        .unwrap_or(Outcome::Skipped);
+    return outcomes.into_iter().next().unwrap_or(Outcome::Skipped);
 }
 
 pub fn apply_batch(actions: &[&AppxAction]) -> Vec<Outcome> {
@@ -174,28 +171,6 @@ pub fn batch_script(actions: &[&AppxAction]) -> String {
     return script;
 }
 
-fn unescape(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next() {
-                Some('r') => out.push('\r'),
-                Some('n') => out.push('\n'),
-                Some('\\') => out.push('\\'),
-                Some(other) => {
-                    out.push('\\');
-                    out.push(other);
-                }
-                None => out.push('\\'),
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    return out;
-}
-
 pub fn parse_batch(actions: &[&AppxAction], text: &str) -> (Vec<Outcome>, Vec<String>) {
     let mut outcomes: Vec<Option<Outcome>> = vec![None; actions.len()];
     let mut logs = Vec::new();
@@ -204,7 +179,10 @@ pub fn parse_batch(actions: &[&AppxAction], text: &str) -> (Vec<Outcome>, Vec<St
             continue;
         };
         let mut parts = rest.splitn(3, '|');
-        let Some(index) = parts.next().and_then(|raw| raw.trim().parse::<usize>().ok()) else {
+        let Some(index) = parts
+            .next()
+            .and_then(|raw| raw.trim().parse::<usize>().ok())
+        else {
             continue;
         };
         let Some(kind) = parts.next() else {
@@ -225,14 +203,14 @@ pub fn parse_batch(actions: &[&AppxAction], text: &str) -> (Vec<Outcome>, Vec<St
                 outcomes[index] = Some(Outcome::Failed(format!(
                     "appx remove {} failed: {}",
                     act.pattern,
-                    unescape(payload)
+                    super::unescape(payload)
                 )));
             }
             "deprovision_err" => {
                 outcomes[index] = Some(Outcome::Failed(format!(
                     "appx deprovision {} failed: {}",
                     act.pattern,
-                    unescape(payload)
+                    super::unescape(payload)
                 )));
             }
             "verify_err" => {
@@ -256,9 +234,9 @@ pub fn parse_batch(actions: &[&AppxAction], text: &str) -> (Vec<Outcome>, Vec<St
         .iter()
         .enumerate()
         .map(|(index, act)| {
-            outcomes[index]
-                .clone()
-                .unwrap_or_else(|| Outcome::Failed(format!("appx {} failed: no result", act.pattern)))
+            outcomes[index].clone().unwrap_or_else(|| {
+                Outcome::Failed(format!("appx {} failed: no result", act.pattern))
+            })
         })
         .collect();
     return (results, logs);
@@ -385,11 +363,26 @@ mod tests {
         ];
         let refs: Vec<&AppxAction> = actions.iter().collect();
         let script = batch_script(&refs);
-        assert!(script.contains("i = 0; pattern = 'Microsoft.Bing*'; mode = 'both'"), "{script}");
-        assert!(script.contains("i = 1; pattern = 'O''Brien.App'; mode = 'remove'"), "{script}");
-        assert!(script.contains("i = 2; pattern = 'Microsoft.SecHealthUI'; mode = 'deprovision'"), "{script}");
-        assert!(script.contains("Remove-AppxPackage -AllUsers -ErrorAction Stop"), "{script}");
-        assert!(script.contains("Remove-AppxProvisionedPackage -Online -ErrorAction Stop"), "{script}");
+        assert!(
+            script.contains("i = 0; pattern = 'Microsoft.Bing*'; mode = 'both'"),
+            "{script}"
+        );
+        assert!(
+            script.contains("i = 1; pattern = 'O''Brien.App'; mode = 'remove'"),
+            "{script}"
+        );
+        assert!(
+            script.contains("i = 2; pattern = 'Microsoft.SecHealthUI'; mode = 'deprovision'"),
+            "{script}"
+        );
+        assert!(
+            script.contains("Remove-AppxPackage -AllUsers -ErrorAction Stop"),
+            "{script}"
+        );
+        assert!(
+            script.contains("Remove-AppxProvisionedPackage -Online -ErrorAction Stop"),
+            "{script}"
+        );
         assert!(script.contains("|remove_err|"), "{script}");
         assert!(script.contains("|deprovision_err|"), "{script}");
         assert!(script.contains("|verify_err|"), "{script}");
@@ -451,16 +444,16 @@ mod tests {
         let actions = [action("A", AppxMode::Both)];
         let refs: Vec<&AppxAction> = actions.iter().collect();
         let (outcomes, logs) = parse_batch(&refs, "");
-        assert_eq!(outcomes, vec![Outcome::Failed(String::from("appx A failed: no result"))]);
+        assert_eq!(
+            outcomes,
+            vec![Outcome::Failed(String::from("appx A failed: no result"))]
+        );
         assert!(logs.is_empty());
     }
 
     #[test]
     fn apply_batch_uses_one_invocation_and_maps_each_pattern() {
-        let actions = [
-            action("A", AppxMode::Both),
-            action("B", AppxMode::Remove),
-        ];
+        let actions = [action("A", AppxMode::Both), action("B", AppxMode::Remove)];
         let calls = std::cell::Cell::new(0);
         let run = |script: &str| {
             calls.set(calls.get() + 1);
@@ -513,7 +506,10 @@ mod tests {
         assert_eq!(list.installed, vec![String::from("Microsoft.SecHealthUI")]);
         assert_eq!(list.provisioned.len(), 2);
         forget_in_list(&mut list, "Microsoft.Bing*", AppxMode::Both);
-        assert_eq!(list.provisioned, vec![String::from("Microsoft.SecHealthUI")]);
+        assert_eq!(
+            list.provisioned,
+            vec![String::from("Microsoft.SecHealthUI")]
+        );
         forget_in_list(&mut list, "Microsoft.SecHealthUI", AppxMode::Deprovision);
         assert_eq!(list.installed, vec![String::from("Microsoft.SecHealthUI")]);
         assert!(list.provisioned.is_empty());

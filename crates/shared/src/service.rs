@@ -10,15 +10,15 @@ use windows_sys::Win32::Foundation::{
     ERROR_SERVICE_ALREADY_RUNNING, GetLastError, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, ControlService, CreateServiceW, DeleteService, OpenSCManagerW,
-    OpenServiceW, QueryServiceStatusEx, StartServiceW, SC_HANDLE, SC_MANAGER_ALL_ACCESS,
-    SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_ALL_ACCESS, SERVICE_CONTROL_STOP,
-    SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, SERVICE_KERNEL_DRIVER, SERVICE_QUERY_STATUS,
-    SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP,
-    SERVICE_STOPPED,
+    OpenServiceW, QueryServiceStatusEx, SC_HANDLE, SC_MANAGER_ALL_ACCESS, SC_MANAGER_CONNECT,
+    SC_STATUS_PROCESS_INFO, SERVICE_ALL_ACCESS, SERVICE_CONTROL_STOP, SERVICE_DEMAND_START,
+    SERVICE_ERROR_NORMAL, SERVICE_KERNEL_DRIVER, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+    SERVICE_START, SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOPPED,
+    StartServiceW,
 };
 
 use crate::token::OwnedHandle;
@@ -65,7 +65,7 @@ pub fn find_trusted_installer_pid() -> Option<u32> {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
         ..PROCESSENTRY32W::default()
     };
-    if unsafe { Process32FirstW(snapshot.raw(), &mut entry) } == 0 {
+    if unsafe { Process32FirstW(snapshot.raw(), &raw mut entry) } == 0 {
         return None;
     }
     loop {
@@ -73,7 +73,7 @@ pub fn find_trusted_installer_pid() -> Option<u32> {
         if name.eq_ignore_ascii_case("TrustedInstaller.exe") {
             return Some(entry.th32ProcessID);
         }
-        if unsafe { Process32NextW(snapshot.raw(), &mut entry) } == 0 {
+        if unsafe { Process32NextW(snapshot.raw(), &raw mut entry) } == 0 {
             break;
         }
     }
@@ -156,9 +156,9 @@ fn query_service_status(service: SC_HANDLE) -> Result<SERVICE_STATUS_PROCESS, u3
         QueryServiceStatusEx(
             service,
             SC_STATUS_PROCESS_INFO,
-            &mut status as *mut SERVICE_STATUS_PROCESS as *mut u8,
+            (&raw mut status).cast::<u8>(),
             size_of::<SERVICE_STATUS_PROCESS>() as u32,
-            &mut needed,
+            &raw mut needed,
         )
     };
     if ok == 0 {
@@ -193,12 +193,11 @@ impl DriverService {
     pub fn unload(self) {
         unsafe {
             let mut status: SERVICE_STATUS = std::mem::zeroed();
-            ControlService(self.service, SERVICE_CONTROL_STOP, &mut status);
+            ControlService(self.service, SERVICE_CONTROL_STOP, &raw mut status);
         }
         for _ in 0..20 {
-            let status = match query_service_status(self.service) {
-                Ok(status) => status,
-                Err(_) => break,
+            let Ok(status) = query_service_status(self.service) else {
+                break;
             };
             if status.dwCurrentState == SERVICE_STOPPED {
                 break;
@@ -221,7 +220,7 @@ pub fn load_driver(service_name: &str, driver_path: &Path) -> Result<DriverServi
     if let Ok(existing) = open_service(scm, service_name, SERVICE_ALL_ACCESS) {
         unsafe {
             let mut status: SERVICE_STATUS = std::mem::zeroed();
-            ControlService(existing, SERVICE_CONTROL_STOP, &mut status);
+            ControlService(existing, SERVICE_CONTROL_STOP, &raw mut status);
             DeleteService(existing);
             CloseServiceHandle(existing);
         }
@@ -250,7 +249,9 @@ pub fn load_driver(service_name: &str, driver_path: &Path) -> Result<DriverServi
         unsafe {
             CloseServiceHandle(scm);
         }
-        return Err(format!("CreateService({service_name}) failed (error {error})"));
+        return Err(format!(
+            "CreateService({service_name}) failed (error {error})"
+        ));
     }
     if let Err(error) = start_service_handle(service) {
         unsafe {
@@ -258,7 +259,9 @@ pub fn load_driver(service_name: &str, driver_path: &Path) -> Result<DriverServi
             CloseServiceHandle(service);
             CloseServiceHandle(scm);
         }
-        return Err(format!("StartService({service_name}) failed (error {error})"));
+        return Err(format!(
+            "StartService({service_name}) failed (error {error})"
+        ));
     }
     unsafe {
         CloseServiceHandle(scm);
@@ -284,7 +287,7 @@ pub fn stop_service(name: &str, wait_ms: u32) -> Result<(), String> {
         }
     };
     let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
-    if unsafe { ControlService(service, SERVICE_CONTROL_STOP, &mut status) } == 0 {
+    if unsafe { ControlService(service, SERVICE_CONTROL_STOP, &raw mut status) } == 0 {
         let error = unsafe { GetLastError() };
         if error != 1062 && error != 1061 {
             unsafe {
@@ -403,28 +406,21 @@ pub struct ServiceStatusInfo {
 }
 
 pub fn query_service(name: &str) -> Option<ServiceStatusInfo> {
-    let scm = match open_scm(SC_MANAGER_CONNECT) {
-        Ok(scm) => scm,
-        Err(_) => return None,
+    let Ok(scm) = open_scm(SC_MANAGER_CONNECT) else {
+        return None;
     };
-    let service = match open_service(scm, name, SERVICE_QUERY_STATUS) {
-        Ok(service) => service,
-        Err(_) => {
-            unsafe {
-                CloseServiceHandle(scm);
-            }
-            return None;
+    let Ok(service) = open_service(scm, name, SERVICE_QUERY_STATUS) else {
+        unsafe {
+            CloseServiceHandle(scm);
         }
+        return None;
     };
     let status = query_service_status(service);
     unsafe {
         CloseServiceHandle(service);
         CloseServiceHandle(scm);
     }
-    let status = match status {
-        Ok(status) => status,
-        Err(_) => return None,
-    };
+    let status = status.ok()?;
     return Some(ServiceStatusInfo {
         state: status.dwCurrentState,
         pid: status.dwProcessId,

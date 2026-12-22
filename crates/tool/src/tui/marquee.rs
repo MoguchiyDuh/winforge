@@ -177,7 +177,11 @@ mod tests {
         let (at_start, over) = render(text, 8, 0);
         assert!(over);
         assert_eq!(at_start, "a long o");
-        let (slid, _) = render(text, 8, PAUSE_TICKS + travel_ticks(model::width(text) - 8) - 1);
+        let (slid, _) = render(
+            text,
+            8,
+            PAUSE_TICKS + travel_ticks(model::width(text) - 8) - 1,
+        );
         assert_ne!(slid, at_start);
         assert_eq!(model::width(&slid), 8);
     }

@@ -1,7 +1,6 @@
 use crate::action::Status;
 use crate::schema::{
-    Action, AppxMode, Build, Needs, Os, Pack, RegistryValue, ServiceStart, TaskState, Tweak,
-    Value,
+    Action, AppxMode, Build, Needs, Os, Pack, RegistryValue, ServiceStart, TaskState, Tweak, Value,
 };
 use crate::select::{self, Selection, Tier};
 use crate::status::TweakEval;
@@ -99,7 +98,12 @@ impl Counts {
     }
 }
 
-pub fn counts(pack: &Pack, os: Option<Os>, build: Option<Build>, eval: impl Fn(&Tweak) -> Option<Status>) -> Counts {
+pub fn counts(
+    pack: &Pack,
+    os: Option<Os>,
+    build: Option<Build>,
+    eval: impl Fn(&Tweak) -> Option<Status>,
+) -> Counts {
     let mut gated = 0usize;
     let mut statuses: Vec<Status> = Vec::new();
     for tweak in &pack.tweak {
@@ -591,7 +595,10 @@ apply = "both"
             na_reason(both, Some(Os::Win11), None, Some(&eval(Status::Absent))),
             Some(String::from("n/a: not installed"))
         );
-        assert_eq!(na_reason(both, Some(Os::Win11), None, Some(&eval(Status::Default))), None);
+        assert_eq!(
+            na_reason(both, Some(Os::Win11), None, Some(&eval(Status::Default))),
+            None
+        );
         assert_eq!(na_reason(both, Some(Os::Win11), None, None), None);
     }
 
@@ -683,7 +690,10 @@ reset = 0
     fn active_tier_matches_only_an_exact_selection() {
         let packs = packs();
         let min_selection = preset_selection(&packs, Tier::Min, Some(Os::Win11));
-        assert_eq!(active_tier(&packs, &min_selection, Some(Os::Win11), None), Some(Tier::Min));
+        assert_eq!(
+            active_tier(&packs, &min_selection, Some(Os::Win11), None),
+            Some(Tier::Min)
+        );
         let std_selection = preset_selection(&packs, Tier::Std, Some(Os::Win11));
         assert_eq!(
             active_tier(&packs, &std_selection, Some(Os::Win11), None),
@@ -692,12 +702,20 @@ reset = 0
         let max_pack = toml::from_str::<Pack>(MAXPACK).unwrap();
         let max_selection = preset_selection(&[max_pack], Tier::Max, Some(Os::Win11));
         assert_eq!(
-            active_tier(&[toml::from_str::<Pack>(MAXPACK).unwrap()], &max_selection, Some(Os::Win11), None),
+            active_tier(
+                &[toml::from_str::<Pack>(MAXPACK).unwrap()],
+                &max_selection,
+                Some(Os::Win11),
+                None
+            ),
             Some(Tier::Max)
         );
         let mut partial = Selection::new();
         partial.select_tweak("both-os", true);
-        assert_eq!(active_tier(&packs, &partial, Some(Os::Win11), None), Some(Tier::Min));
+        assert_eq!(
+            active_tier(&packs, &partial, Some(Os::Win11), None),
+            Some(Tier::Min)
+        );
         partial.select_tweak("new-build", true);
         assert_eq!(active_tier(&packs, &partial, Some(Os::Win11), None), None);
         let mut std_only = Selection::new();
@@ -713,12 +731,24 @@ reset = 0
     fn preset_button_state_ignores_na_rows() {
         let packs = vec![pack(), toml::from_str::<Pack>(MAXPACK).unwrap()];
         let max = preset_selection(&packs, Tier::Max, Some(Os::Win11));
-        assert_eq!(active_tier(&packs, &max, Some(Os::Win11), None), Some(Tier::Max));
+        assert_eq!(
+            active_tier(&packs, &max, Some(Os::Win11), None),
+            Some(Tier::Max)
+        );
         let min = preset_selection(&packs, Tier::Min, Some(Os::Win10));
-        assert_eq!(active_tier(&packs, &min, Some(Os::Win10), None), Some(Tier::Min));
-        assert_eq!(active_tier(&packs, &min, Some(Os::Win11), None), Some(Tier::Min));
+        assert_eq!(
+            active_tier(&packs, &min, Some(Os::Win10), None),
+            Some(Tier::Min)
+        );
+        assert_eq!(
+            active_tier(&packs, &min, Some(Os::Win11), None),
+            Some(Tier::Min)
+        );
         let std = preset_selection(&packs, Tier::Std, Some(Os::Win11));
-        assert_eq!(active_tier(&packs, &std, Some(Os::Win11), None), Some(Tier::Std));
+        assert_eq!(
+            active_tier(&packs, &std, Some(Os::Win11), None),
+            Some(Tier::Std)
+        );
     }
 
     #[test]
@@ -751,7 +781,10 @@ reset = 0
         let counts = needs_counts(&packs, &[String::from("std-row"), String::from("both-os")]);
         assert_eq!(counts, [1, 0, 0]);
         assert_eq!(needs_text([0, 0, 0]), "nothing to restart");
-        assert_eq!(needs_text([2, 1, 3]), "2 reboot, 1 sign out, 3 File Explorer restart");
+        assert_eq!(
+            needs_text([2, 1, 3]),
+            "2 reboot, 1 sign out, 3 File Explorer restart"
+        );
     }
 
     #[test]

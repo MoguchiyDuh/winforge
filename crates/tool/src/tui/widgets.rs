@@ -88,11 +88,20 @@ pub fn header_bar(
 pub fn legend_spans() -> Vec<Span<'static>> {
     let glyphs = theme::g();
     return vec![
-        Span::styled(format!(" {} on ", glyphs.applied), Style::default().fg(theme::GREEN)),
+        Span::styled(
+            format!(" {} on ", glyphs.applied),
+            Style::default().fg(theme::GREEN),
+        ),
         Span::styled(format!("{} off ", glyphs.default), theme::muted()),
-        Span::styled(format!("{} partly ", glyphs.mixed), Style::default().fg(theme::YELLOW)),
+        Span::styled(
+            format!("{} partly ", glyphs.mixed),
+            Style::default().fg(theme::YELLOW),
+        ),
         Span::styled(format!("{} n/a ", glyphs.na), theme::dimmed()),
-        Span::styled(format!("{} reboot ", glyphs.reboot), Style::default().fg(theme::YELLOW)),
+        Span::styled(
+            format!("{} reboot ", glyphs.reboot),
+            Style::default().fg(theme::YELLOW),
+        ),
         Span::styled(format!("{} risky ", glyphs.danger), theme::danger_style()),
     ];
 }
@@ -101,13 +110,13 @@ pub fn footer_bar(
     frame: &mut Frame,
     area: Rect,
     mut left: Vec<Span<'static>>,
-    right: String,
+    right: &str,
     right_style: Style,
     tick: usize,
 ) -> bool {
-    let left_width: usize = left.iter().map(|span| span.width()).sum();
+    let left_width: usize = left.iter().map(ratatui::prelude::Span::width).sum();
     let room = (area.width as usize).saturating_sub(left_width + 1).max(4);
-    let text = model::compact(&right);
+    let text = model::compact(right);
     let (shown, overflows) = marquee::render(&text, room, tick);
     left.push(Span::raw(" "));
     left.push(Span::styled(shown, right_style));
@@ -143,7 +152,10 @@ pub fn group_row(name: &str, width: usize, current: bool) -> Line<'static> {
             .fg(theme::MUTED)
             .add_modifier(Modifier::BOLD)
     };
-    return Line::from(Span::styled(model::elide(&format!(" {name}"), width), style));
+    return Line::from(Span::styled(
+        model::elide(&format!(" {name}"), width),
+        style,
+    ));
 }
 
 pub fn tweak_row_line(
@@ -154,25 +166,18 @@ pub fn tweak_row_line(
     base: Style,
     current: bool,
     tick: usize,
-    active: &mut bool,
-) -> Line<'static> {
-    let prefix_width: usize = prefix.iter().map(|span| span.width()).sum();
+) -> (Line<'static>, bool) {
+    let prefix_width: usize = prefix.iter().map(ratatui::prelude::Span::width).sum();
     let right_width = right
         .iter()
         .map(|(text, _)| model::width(text))
         .sum::<usize>()
         + right.len().saturating_sub(1);
-    let room = width
-        .saturating_sub(prefix_width + right_width + 1)
-        .max(4);
-    let shown = if current {
-        let (shown, overflows) = marquee::render(name, room, tick);
-        if overflows {
-            *active = true;
-        }
-        shown
+    let room = width.saturating_sub(prefix_width + right_width + 1).max(4);
+    let (shown, overflows) = if current {
+        marquee::render(name, room, tick)
     } else {
-        model::elide(name, room)
+        (model::elide(name, room), false)
     };
     let used = prefix_width + model::width(&shown);
     prefix.push(Span::styled(shown, base));
@@ -186,7 +191,7 @@ pub fn tweak_row_line(
         }
         prefix.push(Span::styled(text, style));
     }
-    return Line::from(prefix).style(base);
+    return (Line::from(prefix).style(base), overflows);
 }
 
 pub fn push_wrapped(lines: &mut Vec<Line<'static>>, text: &str, width: usize, style: Style) {
@@ -228,7 +233,7 @@ pub fn about_pane(
     let mut pane = block(title, false);
     if area.width >= 32 {
         pane = pane.title(
-            Line::from(Span::styled(" I about  Shift+I full ", theme::dimmed())).right_aligned(),
+            Line::from(Span::styled(" i about  I full about ", theme::dimmed())).right_aligned(),
         );
     }
     frame.render_widget(Paragraph::new(visible).block(pane), area);
@@ -297,7 +302,11 @@ pub fn full_log(frame: &mut Frame, area: Rect, scroll: &mut usize, x: &mut usize
     let end = all.len().saturating_sub(*scroll);
     let start = end.saturating_sub(height);
     let texts: Vec<String> = all.iter().map(|line| model::compact(line)).collect();
-    let max_width = texts.iter().map(|text| model::width(text)).max().unwrap_or(0);
+    let max_width = texts
+        .iter()
+        .map(|text| model::width(text))
+        .max()
+        .unwrap_or(0);
     *x = (*x).min(max_width.saturating_sub(width));
     let x = *x;
     let lines: Vec<Line> = (start..end)
@@ -315,13 +324,16 @@ pub fn full_log(frame: &mut Frame, area: Rect, scroll: &mut usize, x: &mut usize
         .border_style(theme::border(true))
         .title(Line::from(Span::styled(" Log ", theme::title())))
         .title(
-            Line::from(Span::styled(" ↑↓ scroll · ←→ pan · PgUp / PgDn page · Esc close ", theme::dimmed()))
-                .right_aligned(),
+            Line::from(Span::styled(
+                " ↑↓ scroll · ←→ pan · PgUp / PgDn page · Esc close ",
+                theme::dimmed(),
+            ))
+            .right_aligned(),
         );
     frame.render_widget(Paragraph::new(lines).block(pane), area);
 }
 
-pub fn help_overlay(frame: &mut Frame, area: Rect, help: &[(String, String)]) {
+pub fn help_overlay(frame: &mut Frame, area: Rect, help: &[(String, String)], scroll: &mut usize) {
     let key_width = help
         .iter()
         .map(|(keys, _)| model::width(keys))
@@ -333,9 +345,7 @@ pub fn help_overlay(frame: &mut Frame, area: Rect, help: &[(String, String)]) {
         max_text = max_text.max(model::width(keys).max(key_width) + model::width(text));
     }
     let natural = max_text + 4;
-    let width = natural
-        .min(area.width.saturating_sub(2) as usize)
-        .max(30) as u16;
+    let width = natural.min(area.width.saturating_sub(2) as usize).max(30) as u16;
     let inner_width = width.saturating_sub(2) as usize;
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(" Keys ", theme::title())));
@@ -377,6 +387,12 @@ pub fn help_overlay(frame: &mut Frame, area: Rect, help: &[(String, String)]) {
         .max(5);
     let rect = layout::overlay(area, width, height);
     frame.render_widget(Clear, rect);
+    *scroll = (*scroll).min(
+        lines
+            .len()
+            .saturating_sub(rect.height.saturating_sub(2) as usize),
+    );
+    lines.drain(..*scroll);
     let help_block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme::border(true))

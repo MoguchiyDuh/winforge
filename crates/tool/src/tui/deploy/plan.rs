@@ -1,41 +1,39 @@
 use crate::deploy::config::WipeMode;
 use crate::deploy::disks::{Disk, Volume};
-use crate::deploy::extras::{classify_media, default_wipe_mode};
 use crate::deploy::layout::{Layout, PartitionPlan, format_size};
-use crate::deploy::plan::{WipeChoice, is_home_edition};
+use crate::deploy::plan::WipeChoice;
 
-pub const NO_EDITIONS_MESSAGE: &str =
-    "No Windows editions are loaded. Restart winforge with --image <path to install.wim or install.esd>.";
-pub const HOME_OOBE_CAVEAT: &str =
-    "Windows Home still needs internet access to finish setup.";
+pub const NO_EDITIONS_MESSAGE: &str = "No Windows editions are loaded. Restart winforge with --image <path to install.wim or install.esd>.";
+pub const NO_TPM_NOTICE: &str =
+    "This PC has no TPM, so BitLocker can't be set up. Windows installs without it.";
+pub const WINDOWS_OLD_NOTE: &str = "Windows can delete Windows.old by itself (Disk Cleanup, Storage Sense). Move what you need out of it.";
+pub const HOME_NO_BITLOCKER_NOTICE: &str =
+    "Windows Home has no BitLocker, so it can't be set up. Windows installs without it.";
 pub fn wipe_mode_title(mode: WipeMode) -> &'static str {
     return match mode {
-        WipeMode::Quick => "Quick",
-        WipeMode::Overwrite => "Overwrite",
-        WipeMode::SecureErase => "Secure erase",
+        WipeMode::Fast => "Fast",
+        WipeMode::Secure => "Secure",
     };
 }
 
 pub fn wipe_mode_detail(mode: WipeMode) -> &'static str {
     return match mode {
-        WipeMode::Quick => {
-            "Fast. Removes only the partition table. Old data may still be recoverable, so don't use this to dispose of a disk."
+        WipeMode::Fast => {
+            "Takes seconds. Good for a reinstall. Old data may still be recoverable, so don't use it before selling the disk."
         }
-        WipeMode::Overwrite => {
-            "Writes zeros to every sector Windows can reach (one pass). Good for hard drives; flash drives may keep data in spare cells. Can take hours."
-        }
-        WipeMode::SecureErase => {
-            "Uses the drive's firmware secure erase on NVMe and ATA drives. Fast if the drive supports crypto erase, slower otherwise. Needs firmware support; unsupported drives are refused and nothing falls back. Do not power off."
+        WipeMode::Secure => {
+            "Erases everything for good, for example before selling the disk. Uses the drive's own erase command (seconds to minutes). Drives without one, like most hard drives and USB disks, are overwritten with zeros, which can take hours. Do not power off."
         }
     };
 }
+
 pub fn wipe_confirm_lines(
     disk: &Disk,
     layout: &Layout,
     plan: &PartitionPlan,
     wipe_choice: Option<WipeChoice>,
     wipe_mode: Option<WipeMode>,
-    edition_name: &str,
+    locked: &[&str],
 ) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let preserve = wipe_choice == Some(WipeChoice::Preserve);
@@ -46,7 +44,7 @@ pub fn wipe_confirm_lines(
         format_size(disk.size_bytes),
         disk.bus.label()
     ));
-    lines.push(format!("Layout: {}", layout.label()));
+    let erase = !preserve && !disk.is_empty();
     if disk.is_empty() {
         lines.push(String::from("Existing content: empty."));
     } else if disk.volumes.is_empty() {
@@ -60,28 +58,38 @@ pub fn wipe_confirm_lines(
             if preserve { "kept" } else { "erased" }
         ));
         for volume in &disk.volumes {
-            lines.push(volume_line(volume));
+            lines.push(volume_line(volume, locked));
         }
     }
     if preserve {
         lines.push(String::from(
-            "Wipe method: Preserve. No wipe is applied. Your selected old files are kept in Windows.old.",
+            "Wipe method: Preserve. No wipe is applied. Your files and app data are kept in Windows.old.",
         ));
-    } else {
-        let (mode, defaulted) = match wipe_mode {
-            Some(mode) => (mode, false),
-            None => (
-                default_wipe_mode(classify_media(disk.bus, &disk.model)),
-                true,
-            ),
-        };
+        lines.push(String::from(
+            "The old Windows itself is removed. Other partitions and disks are not touched.",
+        ));
+        lines.push(String::from(
+            "Partitions: kept as they are. Windows goes into the old Windows partition.",
+        ));
+        lines.push(String::from(WINDOWS_OLD_NOTE));
+        return lines;
+    }
+    if erase {
+        let mode = wipe_mode.unwrap_or_default();
+        lines.push(String::from(
+            "All data on this disk is erased. Other disks are not touched.",
+        ));
         lines.push(format!(
-            "Wipe method: {}{} — {}",
+            "Wipe method: {} — {}",
             wipe_mode_title(mode),
-            if defaulted { " (media default)" } else { "" },
             wipe_mode_detail(mode)
         ));
+    } else {
+        lines.push(String::from(
+            "The disk is empty. Other disks are not touched.",
+        ));
     }
+    lines.push(format!("Layout: {}", layout.label()));
     lines.push(String::from("New partition table (GPT):"));
     for part in &plan.partitions {
         let filesystem = part.role.filesystem().unwrap_or("raw");
@@ -98,23 +106,13 @@ pub fn wipe_confirm_lines(
             format_size(plan.unallocated_bytes)
         ));
     }
-    if preserve {
-        lines.push(String::from(
-            "Only your selected personal files are kept. Other data on this disk is not kept. Other disks are not touched.",
-        ));
-    } else {
-        lines.push(String::from(
-            "All data on this disk is erased. Other disks are not touched.",
-        ));
-    }
-    if is_home_edition(edition_name) {
-        lines.push(String::from(HOME_OOBE_CAVEAT));
-    }
     return lines;
 }
 
-fn volume_line(volume: &Volume) -> String {
-    let kind = if volume.windows {
+fn volume_line(volume: &Volume, locked: &[&str]) -> String {
+    let kind = if locked.contains(&volume.drive.as_str()) {
+        "Locked by BitLocker"
+    } else if volume.windows {
         "Windows install"
     } else {
         "Data volume"
@@ -176,15 +174,15 @@ mod tests {
             &layout,
             &partition_plan,
             Some(WipeChoice::Wipe),
-            Some(WipeMode::Quick),
-            "Windows 11 Pro",
+            Some(WipeMode::Fast),
+            &[],
         );
         let text = lines.join("\n");
         assert!(text.contains("Disk 2"));
         assert!(text.contains("ACME SSD"));
         assert!(text.contains("Windows install C:"));
         assert!(text.contains("Data volume D:"));
-        assert!(text.contains("Wipe method: Quick"));
+        assert!(text.contains("Wipe method: Fast"));
         assert!(text.contains("recoverable"));
         assert!(text.contains("Windows C:"));
         assert!(text.contains("EFI system"));
@@ -196,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn wipe_confirmation_shows_media_default_and_home_caveat() {
+    fn wipe_confirmation_defaults_to_fast() {
         let target = disk(vec![windows_volume()]);
         let layout = Layout::WholeDisk;
         let partition_plan = layout::plan(target.size_bytes, &layout).unwrap();
@@ -206,14 +204,10 @@ mod tests {
             &partition_plan,
             Some(WipeChoice::Wipe),
             None,
-            "Windows 11 Home (index 1)",
+            &[],
         )
         .join("\n");
-        assert!(text.contains("Wipe method: Secure erase"));
-        assert!(text.contains("(media default)"));
-        assert!(text.contains("firmware"));
-        assert!(text.contains("nothing falls back"));
-        assert!(text.contains(HOME_OOBE_CAVEAT));
+        assert!(text.contains("Wipe method: Fast"));
     }
 
     #[test]
@@ -228,14 +222,14 @@ mod tests {
             &partition_plan,
             Some(WipeChoice::Preserve),
             None,
-            "Windows 11 Pro",
+            &[],
         )
         .join("\n");
         assert!(text.contains("Existing content: kept."));
         assert!(text.contains("partitions but no mounted volume"));
         assert!(text.contains("Wipe method: Preserve"));
         assert!(text.contains("No wipe is applied"));
-        assert!(text.contains("Only your selected personal files are kept."));
+        assert!(text.contains("The old Windows itself is removed."));
         assert!(!text.contains("All data on this disk is erased"));
     }
 }

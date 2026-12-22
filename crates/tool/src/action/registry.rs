@@ -12,11 +12,9 @@ use super::{Outcome, Status, Which};
 use crate::journal::RegistryState;
 use crate::schema::{DeleteWord, RegType, RegistryAction, RegistryValue, Value};
 
-
 pub fn current(act: &RegistryAction, oneway: bool) -> (Status, String) {
-    let cur = match read_current(&act.path, &act.name) {
-        Ok(cur) => cur,
-        Err(_) => return (Status::Unknown, String::from("unknown")),
+    let Ok(cur) = read_current(&act.path, &act.name) else {
+        return (Status::Unknown, String::from("unknown"));
     };
     let text = value_text(cur.as_ref());
     let apply_hit = payload_matches(cur.as_ref(), act.regtype, &act.apply);
@@ -223,12 +221,10 @@ fn payloads_equal(regtype: RegType, apply: &Value, reset: &Value) -> bool {
     return match (apply, reset) {
         (Value::Delete(a), Value::Delete(b)) => a.delete && b.delete,
         (Value::Delete(_), _) | (_, Value::Delete(_)) => false,
-        (Value::Val(a), Value::Val(b)) => {
-            match (reg_value(regtype, a), reg_value(regtype, b)) {
-                (Ok(left), Ok(right)) => left == right,
-                _ => false,
-            }
-        }
+        (Value::Val(a), Value::Val(b)) => match (reg_value(regtype, a), reg_value(regtype, b)) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => false,
+        },
     };
 }
 
@@ -296,7 +292,7 @@ fn wide_bytes(s: &str) -> Vec<u8> {
     return s
         .encode_utf16()
         .chain(std::iter::once(0))
-        .flat_map(|unit| unit.to_le_bytes())
+        .flat_map(u16::to_le_bytes)
         .collect();
 }
 
@@ -409,10 +405,7 @@ fn capture_value(value: &RegValue<'_>) -> RegistryState {
 
 fn wide_string(bytes: &[u8]) -> String {
     let (pairs, _) = bytes.as_chunks::<2>();
-    let mut units: Vec<u16> = pairs
-        .iter()
-        .map(|pair| u16::from_le_bytes(*pair))
-        .collect();
+    let mut units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
     while units.last() == Some(&0) {
         units.pop();
     }
@@ -421,10 +414,7 @@ fn wide_string(bytes: &[u8]) -> String {
 
 fn wide_list(bytes: &[u8]) -> Vec<String> {
     let (pairs, _) = bytes.as_chunks::<2>();
-    let mut units: Vec<u16> = pairs
-        .iter()
-        .map(|pair| u16::from_le_bytes(*pair))
-        .collect();
+    let mut units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
     while units.last() == Some(&0) {
         units.pop();
     }
@@ -585,7 +575,9 @@ mod tests {
     static LOCK: Mutex<()> = Mutex::new(());
 
     fn guard() -> MutexGuard<'static, ()> {
-        let held = LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let held = LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(TEST_ROOT);
         return held;
     }
@@ -893,7 +885,7 @@ mod tests_current {
         return text
             .encode_utf16()
             .chain(std::iter::once(0))
-            .flat_map(|unit| unit.to_le_bytes())
+            .flat_map(u16::to_le_bytes)
             .collect();
     }
 
@@ -1001,7 +993,13 @@ mod tests_current {
         assert!(reg_value(RegType::Qword, &RegistryValue::U64(7)).is_ok());
         assert!(reg_value(RegType::Sz, &RegistryValue::Str(String::from("x"))).is_ok());
         assert!(reg_value(RegType::ExpandSz, &RegistryValue::Str(String::from("x"))).is_ok());
-        assert!(reg_value(RegType::MultiSz, &RegistryValue::Multi(vec![String::from("x")])).is_ok());
+        assert!(
+            reg_value(
+                RegType::MultiSz,
+                &RegistryValue::Multi(vec![String::from("x")])
+            )
+            .is_ok()
+        );
         assert!(reg_value(RegType::Binary, &RegistryValue::Binary(vec![1, 2])).is_ok());
         assert!(reg_value(RegType::Dword, &RegistryValue::Str(String::from("x"))).is_err());
     }

@@ -207,7 +207,8 @@ mod tests {
     #[test]
     fn appx_removal_uses_offline_dism_command() {
         let command =
-            remove_provisioned_appx_command(&image(), "Microsoft.SecHealthUI_1.0_neutral__abc").unwrap();
+            remove_provisioned_appx_command(&image(), "Microsoft.SecHealthUI_1.0_neutral__abc")
+                .unwrap();
         assert_eq!(
             command.render(),
             r"dism /Image:W:\ /Remove-ProvisionedAppxPackage /PackageName:Microsoft.SecHealthUI_1.0_neutral__abc"
@@ -288,9 +289,13 @@ PackageName : Microsoft.Windows.Ai.Copilot_2.0_x64__8wekyb3d8bbwe\r\n";
         let commands = appx_commands(&image(), &appx("Microsoft.NotThere"), &parsed).unwrap();
         assert!(commands.is_empty());
         assert!(
-            appx_commands(&image(), &appx("Microsoft.Copilot_1.0_x64__8wekyb3d8bbwe"), &parsed)
-                .unwrap()
-                .len()
+            appx_commands(
+                &image(),
+                &appx("Microsoft.Copilot_1.0_x64__8wekyb3d8bbwe"),
+                &parsed
+            )
+            .unwrap()
+            .len()
                 == 1
         );
         assert!(appx_commands(&image(), &appx(""), &parsed).is_err());
@@ -299,10 +304,19 @@ PackageName : Microsoft.Windows.Ai.Copilot_2.0_x64__8wekyb3d8bbwe\r\n";
     #[test]
     fn appx_pattern_matcher_handles_wildcards_case_insensitively() {
         assert!(appx_pattern_matches("*", "anything"));
-        assert!(appx_pattern_matches("Microsoft.Bing*", "microsoft.bingnews"));
-        assert!(appx_pattern_matches("*Copilot*", "Microsoft.Windows.Ai.Copilot"));
+        assert!(appx_pattern_matches(
+            "Microsoft.Bing*",
+            "microsoft.bingnews"
+        ));
+        assert!(appx_pattern_matches(
+            "*Copilot*",
+            "Microsoft.Windows.Ai.Copilot"
+        ));
         assert!(appx_pattern_matches("*Copilot", "Microsoft.Copilot"));
-        assert!(appx_pattern_matches("Microsoft.*.Copilot", "Microsoft.Windows.Ai.Copilot"));
+        assert!(appx_pattern_matches(
+            "Microsoft.*.Copilot",
+            "Microsoft.Windows.Ai.Copilot"
+        ));
         assert!(appx_pattern_matches("Exact", "exact"));
         assert!(!appx_pattern_matches("Exact", "Exact2"));
         assert!(!appx_pattern_matches("Prefix*Suffix", "PrefixMiddle"));
@@ -326,9 +340,13 @@ PackageName : Microsoft.Windows.Ai.Copilot_2.0_x64__8wekyb3d8bbwe\r\n";
             r"dism /Image:W:\ /Disable-Feature /FeatureName:SMB1Protocol"
         );
         assert_eq!(
-            feature_command(&image(), "Internet-Explorer-Optional-amd64", FeatureOp::Remove)
-                .unwrap()
-                .render(),
+            feature_command(
+                &image(),
+                "Internet-Explorer-Optional-amd64",
+                FeatureOp::Remove
+            )
+            .unwrap()
+            .render(),
             r"dism /Image:W:\ /Disable-Feature /FeatureName:Internet-Explorer-Optional-amd64 /Remove"
         );
         assert!(feature_command(&image(), " ", FeatureOp::Enable).is_err());
@@ -343,9 +361,13 @@ PackageName : Microsoft.Windows.Ai.Copilot_2.0_x64__8wekyb3d8bbwe\r\n";
             r"dism /Image:W:\ /Add-Capability /CapabilityName:OpenSSH.Server~~~~0.0.1.0"
         );
         assert_eq!(
-            capability_command(&image(), "Language.Basic~~~en-US~0.0.1.0", CapabilityOp::Remove)
-                .unwrap()
-                .render(),
+            capability_command(
+                &image(),
+                "Language.Basic~~~en-US~0.0.1.0",
+                CapabilityOp::Remove
+            )
+            .unwrap()
+            .render(),
             r"dism /Image:W:\ /Remove-Capability /CapabilityName:Language.Basic~~~en-US~0.0.1.0"
         );
         assert!(capability_command(&image(), "", CapabilityOp::Remove).is_err());
@@ -359,7 +381,9 @@ PackageName : Microsoft.Windows.Ai.Copilot_2.0_x64__8wekyb3d8bbwe\r\n";
             r"dism /Apply-Image /ImageFile:D:\ISO\sources\install.wim /Index:3 /ApplyDir:W:\"
         );
         assert_eq!(
-            apply_image_command("install.esd", 1, r"W:\").unwrap().render(),
+            apply_image_command("install.esd", 1, r"W:\")
+                .unwrap()
+                .render(),
             r"dism /Apply-Image /ImageFile:install.esd /Index:1 /ApplyDir:W:\"
         );
         assert!(apply_image_command("", 1, "W:").is_err());

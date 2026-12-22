@@ -164,7 +164,7 @@ stage = "offline"
 [[tweak.action]]
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
-name = "ConfigureTelemetryOptInSettingsUx"
+name = "DisableTelemetryOptInSettingsUx"
 regtype = "dword"
 apply = 1
 reset = { delete = true }
@@ -172,7 +172,7 @@ reset = { delete = true }
 [[tweak.action]]
 type = "registry"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
-name = "ConfigureTelemetryOptInChangeNotification"
+name = "DisableTelemetryOptInChangeNotification"
 regtype = "dword"
 apply = 1
 reset = { delete = true }

@@ -68,7 +68,9 @@ pub fn map_offline_path(path: &str) -> Result<MappedPath, String> {
         return Err(String::from("The registry path is empty."));
     }
     let Some((head, rest)) = trimmed.split_once('\\') else {
-        return Err(format!("The registry path needs a hive prefix such as HKLM\\SOFTWARE: {path}."));
+        return Err(format!(
+            "The registry path needs a hive prefix such as HKLM\\SOFTWARE: {path}."
+        ));
     };
     let rest = rest.trim_start_matches('\\');
     return match head.to_ascii_uppercase().as_str() {
@@ -183,7 +185,9 @@ mod tests {
             r"C:\mount\offline\"
         );
         assert_eq!(
-            OfflineImage::new(r"C:\mount\offline").unwrap().hive_file(OfflineHive::System),
+            OfflineImage::new(r"C:\mount\offline")
+                .unwrap()
+                .hive_file(OfflineHive::System),
             r"C:\mount\offline\Windows\System32\config\SYSTEM"
         );
         assert!(OfflineImage::new("").is_err());
@@ -199,7 +203,8 @@ mod tests {
 
     #[test]
     fn system_currentcontrolset_maps_to_controlset001() {
-        let mapped = map_offline_path(r"HKLM\SYSTEM\CurrentControlSet\Services\WinDefend\Start").unwrap();
+        let mapped =
+            map_offline_path(r"HKLM\SYSTEM\CurrentControlSet\Services\WinDefend\Start").unwrap();
         assert_eq!(mapped.hive, OfflineHive::System);
         assert_eq!(
             mapped.key,
@@ -217,16 +222,21 @@ mod tests {
         assert_eq!(mapped.key, r"HKLM\WF-SYS\Select");
         let mapped = map_offline_path(r"hklm\system\CurrentControlSet\Services\Sense").unwrap();
         assert_eq!(mapped.key, r"HKLM\WF-SYS\ControlSet001\Services\Sense");
-        assert_eq!(map_offline_path(r"HKLM\SYSTEM").unwrap().key, r"HKLM\WF-SYS");
-        assert_eq!(map_offline_path(r"HKLM\SYSTEM\").unwrap().key, r"HKLM\WF-SYS");
+        assert_eq!(
+            map_offline_path(r"HKLM\SYSTEM").unwrap().key,
+            r"HKLM\WF-SYS"
+        );
+        assert_eq!(
+            map_offline_path(r"HKLM\SYSTEM\").unwrap().key,
+            r"HKLM\WF-SYS"
+        );
     }
 
     #[test]
     fn software_hive_maps_under_wf_software() {
-        let mapped = map_offline_path(
-            r"HKLM\SOFTWARE\Microsoft\Windows Defender\Features\TamperProtection",
-        )
-        .unwrap();
+        let mapped =
+            map_offline_path(r"HKLM\SOFTWARE\Microsoft\Windows Defender\Features\TamperProtection")
+                .unwrap();
         assert_eq!(mapped.hive, OfflineHive::Software);
         assert_eq!(
             mapped.key,
@@ -234,13 +244,20 @@ mod tests {
         );
         let mapped = map_offline_path(r"HKLM\SOFTWARE\Classes\CLSID").unwrap();
         assert_eq!(mapped.key, r"HKLM\WF-SOFTWARE\Classes\CLSID");
-        assert_eq!(map_offline_path(r"HKLM\SOFTWARE").unwrap().key, r"HKLM\WF-SOFTWARE");
-        assert_eq!(map_offline_path(r"HKLM\SOFTWARE\").unwrap().key, r"HKLM\WF-SOFTWARE");
+        assert_eq!(
+            map_offline_path(r"HKLM\SOFTWARE").unwrap().key,
+            r"HKLM\WF-SOFTWARE"
+        );
+        assert_eq!(
+            map_offline_path(r"HKLM\SOFTWARE\").unwrap().key,
+            r"HKLM\WF-SOFTWARE"
+        );
     }
 
     #[test]
     fn hkcu_maps_to_default_user_hive() {
-        let mapped = map_offline_path(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer").unwrap();
+        let mapped =
+            map_offline_path(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer").unwrap();
         assert_eq!(mapped.hive, OfflineHive::DefaultUser);
         assert_eq!(
             mapped.key,

@@ -987,8 +987,9 @@ $dir = "$env:LOCALAPPDATA\Packages\Microsoft.Windows.StartMenuExperienceHost_cw5
 $bin = Join-Path $dir 'start2.bin'
 $bak = "$bin.winforge.bak"
 New-Item $dir -ItemType Directory -Force | Out-Null
-if ((Test-Path -LiteralPath $bin) -and -not (Test-Path -LiteralPath $bak)) {
-    Copy-Item -LiteralPath $bin -Destination $bak -Force
+if (-not (Test-Path -LiteralPath $bak)) {
+    if (Test-Path -LiteralPath $bin) { Copy-Item -LiteralPath $bin -Destination $bak -Force }
+    else { New-Item -Path $bak -ItemType File | Out-Null }
 }
 Get-Process StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400
@@ -1002,7 +1003,8 @@ $bak = "$bin.winforge.bak"
 if (Test-Path -LiteralPath $bak) {
     Get-Process StartMenuExperienceHost -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 400
-    Copy-Item -LiteralPath $bak -Destination $bin -Force
+    if ((Get-Item -LiteralPath $bak).Length -gt 0) { Copy-Item -LiteralPath $bak -Destination $bin -Force }
+    else { Remove-Item -LiteralPath $bin -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $bak -Force
 }
 exit 0

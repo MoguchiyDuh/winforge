@@ -774,10 +774,11 @@ apply = "both"
 id = "ai-data-cleanup"
 name = "AI data: Recall snapshots and AI leftovers removed"
 group = "AI cleanup"
-desc = "Deletes stored Recall snapshots, CoreAI platform data and AI package data for every user, freeing the space snapshots used. Recall and on-device AI features stop working until reset."
+desc = "Deletes stored Recall snapshots, CoreAI platform data and AI package data for every user, freeing the space snapshots used. Recall and on-device AI features stop working. Cannot be undone."
 preset = "std"
 stage = "firstboot"
 os = "11"
+oneway = true
 
 [[tweak.action]]
 type = "command"
@@ -815,7 +816,6 @@ foreach ($t in $targets) {
 if ($failed -gt 0) { Write-Output "could not remove $failed AI data folder(s)"; exit 1 }
 exit 0
 '''
-reset = 'exit 0'
 check = '''
 $patterns = @('*copilot*', 'microsoftwindows.client.coreai*', 'microsoft.aifabric.cbs*', 'microsoftwindows.client.aix*', 'microsoft.writingassistant*', 'windowsworkload.*', 'aimgr', 'aimgr_*')
 $roots = @()

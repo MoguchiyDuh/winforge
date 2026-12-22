@@ -54,7 +54,11 @@ pub struct Tweak {
     pub stage: Option<Stage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_build",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oneway: Option<bool>,
@@ -92,7 +96,7 @@ impl Tweak {
             .action
             .iter()
             .filter(|action| action.applies(os, build))
-            .any(|action| action.needs_admin());
+            .any(Action::needs_admin);
     }
 }
 
@@ -295,7 +299,11 @@ pub enum RegType {
 pub struct RegistryAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_build",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build: Option<String>,
     pub path: String,
     pub name: String,
@@ -323,7 +331,11 @@ pub enum ServiceStart {
 pub struct ServiceAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_build",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build: Option<String>,
     pub name: String,
     pub apply: ServiceStart,
@@ -343,7 +355,11 @@ pub enum TaskState {
 pub struct TaskAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_build",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build: Option<String>,
     pub path: String,
     pub name: String,
@@ -365,7 +381,11 @@ pub enum AppxMode {
 pub struct AppxAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_build",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build: Option<String>,
     pub pattern: String,
     pub apply: AppxMode,
@@ -376,7 +396,11 @@ pub struct AppxAction {
 pub struct FileAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_build",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build: Option<String>,
     pub from: String,
     pub to: String,
@@ -387,7 +411,11 @@ pub struct FileAction {
 pub struct CommandAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_build",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build: Option<String>,
     pub apply: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,7 +436,11 @@ pub enum FeatureOp {
 pub struct FeatureAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_build",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build: Option<String>,
     pub name: String,
     pub apply: FeatureOp,
@@ -430,7 +462,11 @@ pub enum CapabilityOp {
 pub struct CapabilityAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_build",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build: Option<String>,
     pub name: String,
     pub apply: CapabilityOp,
@@ -443,7 +479,11 @@ pub struct CapabilityAction {
 pub struct OfflineCommandAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    #[serde(default, deserialize_with = "de_build", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_build",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub build: Option<String>,
     pub apply: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -484,9 +524,9 @@ impl OfflineAction {
             OfflineAction::Feature(act) => act.apply == FeatureOp::Enable,
             OfflineAction::Capability(act) => act.apply == CapabilityOp::Add,
             OfflineAction::Command(act) => offline_command_requires_online(&act.apply),
-            OfflineAction::Registry(_)
-            | OfflineAction::Service(_)
-            | OfflineAction::Appx(_) => false,
+            OfflineAction::Registry(_) | OfflineAction::Service(_) | OfflineAction::Appx(_) => {
+                false
+            }
         };
     }
 
@@ -692,21 +732,71 @@ impl<'de> Deserialize<'de> for App {
     }
 }
 
-fn spec_problem(
+struct SourceSpec<'a> {
     source: Option<AppSource>,
-    repo: Option<&str>,
-    asset: Option<&str>,
-    args: Option<&str>,
-    match_: Option<&str>,
-    asset_exclude: Option<&str>,
-    post: &[String],
+    repo: Option<&'a str>,
+    asset: Option<&'a str>,
+    args: Option<&'a str>,
+    match_: Option<&'a str>,
+    asset_exclude: Option<&'a str>,
+    post: &'a [String],
     portable: bool,
-    bin: Option<&str>,
-    bin_name: Option<&str>,
-) -> Option<String> {
+    bin: Option<&'a str>,
+    bin_name: Option<&'a str>,
+}
+
+impl<'a> From<&'a App> for SourceSpec<'a> {
+    fn from(def: &'a App) -> SourceSpec<'a> {
+        return SourceSpec {
+            source: def.source,
+            repo: def.repo.as_deref(),
+            asset: def.asset.as_deref(),
+            args: def.args.as_deref(),
+            match_: def.match_.as_deref(),
+            asset_exclude: def.asset_exclude.as_deref(),
+            post: &def.post,
+            portable: def.portable,
+            bin: def.bin.as_deref(),
+            bin_name: def.bin_name.as_deref(),
+        };
+    }
+}
+
+impl<'a> From<&'a AppFallback> for SourceSpec<'a> {
+    fn from(def: &'a AppFallback) -> SourceSpec<'a> {
+        return SourceSpec {
+            source: def.source,
+            repo: def.repo.as_deref(),
+            asset: def.asset.as_deref(),
+            args: def.args.as_deref(),
+            match_: def.match_.as_deref(),
+            asset_exclude: def.asset_exclude.as_deref(),
+            post: &def.post,
+            portable: def.portable,
+            bin: def.bin.as_deref(),
+            bin_name: def.bin_name.as_deref(),
+        };
+    }
+}
+
+fn spec_problem(spec: &SourceSpec) -> Option<String> {
+    let SourceSpec {
+        source,
+        repo,
+        asset,
+        args,
+        match_,
+        asset_exclude,
+        post,
+        portable,
+        bin,
+        bin_name,
+    } = *spec;
     for command in post {
         if command.trim().is_empty() || command.contains('\n') || command.contains('\r') {
-            return Some(format!("post command must be one non-empty line: '{command}'"));
+            return Some(format!(
+                "post command must be one non-empty line: '{command}'"
+            ));
         }
     }
     let github = source == Some(AppSource::Github);
@@ -742,7 +832,9 @@ fn spec_problem(
         return Some(String::from("source = \"github\" requires asset"));
     };
     if asset.trim().is_empty() || asset.chars().any(char::is_whitespace) {
-        return Some(String::from("asset must be a non-empty glob without spaces"));
+        return Some(String::from(
+            "asset must be a non-empty glob without spaces",
+        ));
     }
     if let Some(exclude) = asset_exclude
         && (exclude.trim().is_empty() || exclude.chars().any(char::is_whitespace))
@@ -774,9 +866,7 @@ fn spec_problem(
         }
     }
     if let Some(bin_name) = bin_name
-        && (bin_name.trim().is_empty()
-            || bin_name.contains(['/', '\\'])
-            || bin_name.contains(':'))
+        && (bin_name.trim().is_empty() || bin_name.contains(['/', '\\']) || bin_name.contains(':'))
     {
         return Some(format!("bin_name must be a file name, got '{bin_name}'"));
     }
@@ -785,23 +875,10 @@ fn spec_problem(
 
 impl App {
     pub fn source_problem(&self) -> Option<String> {
-        if let Some(problem) = spec_problem(
-            self.source,
-            self.repo.as_deref(),
-            self.asset.as_deref(),
-            self.args.as_deref(),
-            self.match_.as_deref(),
-            self.asset_exclude.as_deref(),
-            &self.post,
-            self.portable,
-            self.bin.as_deref(),
-            self.bin_name.as_deref(),
-        ) {
+        if let Some(problem) = spec_problem(&SourceSpec::from(self)) {
             return Some(problem);
         }
-        let Some(fallback) = &self.fallback else {
-            return None;
-        };
+        let fallback = self.fallback.as_ref()?;
         let primary = self.source.unwrap_or(AppSource::Winget);
         let alt = fallback.source.unwrap_or(AppSource::Winget);
         if primary == alt {
@@ -818,18 +895,7 @@ impl App {
         {
             return Some(String::from("fallback requires id"));
         }
-        if let Some(problem) = spec_problem(
-            fallback.source,
-            fallback.repo.as_deref(),
-            fallback.asset.as_deref(),
-            fallback.args.as_deref(),
-            fallback.match_.as_deref(),
-            fallback.asset_exclude.as_deref(),
-            &fallback.post,
-            fallback.portable,
-            fallback.bin.as_deref(),
-            fallback.bin_name.as_deref(),
-        ) {
+        if let Some(problem) = spec_problem(&SourceSpec::from(fallback)) {
             return Some(format!("fallback: {problem}"));
         }
         return None;
@@ -840,9 +906,10 @@ impl App {
     }
 
     pub fn fallback_source(&self) -> Option<AppSource> {
-        return self.fallback.as_ref().map(|fallback| {
-            fallback.source.unwrap_or(AppSource::Winget)
-        });
+        return self
+            .fallback
+            .as_ref()
+            .map(|fallback| fallback.source.unwrap_or(AppSource::Winget));
     }
 
     pub fn fallback_variant(&self) -> Option<App> {
@@ -851,12 +918,7 @@ impl App {
         let package_override = if source == AppSource::Github {
             None
         } else {
-            Some(
-                fallback
-                    .id
-                    .clone()
-                    .unwrap_or_else(|| self.id.clone()),
-            )
+            Some(fallback.id.clone().unwrap_or_else(|| self.id.clone()))
         };
         let post = if fallback.post.is_empty() {
             self.post.clone()
@@ -996,7 +1058,13 @@ reset = 0
 
     #[test]
     fn build_parse() {
-        assert_eq!(Build::parse("26100"), Some(Build { number: 26100, ubr: 0 }));
+        assert_eq!(
+            Build::parse("26100"),
+            Some(Build {
+                number: 26100,
+                ubr: 0
+            })
+        );
         assert_eq!(
             Build::parse("26100.3915"),
             Some(Build {
@@ -1006,9 +1074,21 @@ reset = 0
         );
         assert_eq!(
             Build::parse("17763.1"),
-            Some(Build { number: 17763, ubr: 1 })
+            Some(Build {
+                number: 17763,
+                ubr: 1
+            })
         );
-        for raw in ["", "2610", "261000", "26100.", "26100.x", " 26100", "26100.39.15", "-2610"] {
+        for raw in [
+            "",
+            "2610",
+            "261000",
+            "26100.",
+            "26100.x",
+            " 26100",
+            "26100.39.15",
+            "-2610",
+        ] {
             assert_eq!(Build::parse(raw), None, "{raw}");
         }
     }
@@ -1035,10 +1115,7 @@ reset = 0
     #[test]
     fn os_filtering() {
         let win11 = pack().for_target(Some(Os::Win11), None).unwrap();
-        assert_eq!(
-            ids(&win11),
-            vec!["every-os", "newer-build", "action-gate"]
-        );
+        assert_eq!(ids(&win11), vec!["every-os", "newer-build", "action-gate"]);
         assert_eq!(action_names(&win11, "every-os"), vec!["Eleven"]);
         let win10 = pack().for_target(Some(Os::Win10), None).unwrap();
         assert_eq!(
@@ -1362,14 +1439,21 @@ offline_safe = true
     #[test]
     fn needs_admin_registry_rules() {
         let os = Some(Os::Win11);
-        let build = Some(Build { number: 26100, ubr: 0 });
+        let build = Some(Build {
+            number: 26100,
+            ubr: 0,
+        });
         let cases = [
             (r"HKCU\Software\Test", None, false),
             (r"hkcu\software\test", None, false),
             (r"HKCU\Software\Policies\Microsoft\Windows", None, true),
             (r"hkcu\SOFTWARE\POLICIES\Microsoft", None, true),
             (r"HKLM\SOFTWARE\Test", None, true),
-            (r"HKCU\Software\Test", Some(Elevation::TrustedInstaller), true),
+            (
+                r"HKCU\Software\Test",
+                Some(Elevation::TrustedInstaller),
+                true,
+            ),
         ];
         for (path, elevation, expected) in cases {
             let tweak = tweak_with(vec![registry_action(path, elevation, None, None)]);
@@ -1456,8 +1540,14 @@ offline_safe = true
             registry_action(r"HKLM\SOFTWARE\Test", None, None, Some("26100.5000")),
             registry_action(r"HKCU\Software\Test", None, None, None),
         ]);
-        let older = Build { number: 26100, ubr: 1000 };
-        let newer = Build { number: 26100, ubr: 5000 };
+        let older = Build {
+            number: 26100,
+            ubr: 1000,
+        };
+        let newer = Build {
+            number: 26100,
+            ubr: 5000,
+        };
         assert!(!build_tweak.needs_admin(Some(Os::Win11), Some(older)));
         assert!(build_tweak.needs_admin(Some(Os::Win11), Some(newer)));
         let mut gated = os_tweak;

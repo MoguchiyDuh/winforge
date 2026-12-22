@@ -56,11 +56,8 @@ pub fn roll_up(actions: &[ActionEval]) -> Status {
     let mut any_neutral = false;
     for eval in actions {
         match eval.status {
-            Status::Absent => continue,
-            Status::Neutral => {
-                any_neutral = true;
-                continue;
-            }
+            Status::Absent => {}
+            Status::Neutral => any_neutral = true,
             Status::Applied => {
                 any_present = true;
                 all_default = false;
@@ -229,7 +226,7 @@ fn slot_code(slot: &CheckSlot, run: &dyn Fn(&str) -> (Status, String)) -> CheckR
                 state = slot
                     .ready
                     .wait(state)
-                    .unwrap_or_else(|err| err.into_inner());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         }
     }
@@ -323,14 +320,15 @@ impl Evaluator for RealEvaluator {
                 Action::Command(act) => {
                     let (status, value) = match plan.lookup(&act.check) {
                         Some(slot) => {
-                            let result = slot_code(&slot, &|script| {
-                                match sys::run_script_scan(script, sys::TIMEOUT_SCRIPT) {
-                                    Ok(out) => {
-                                        let text = sys::output_text(&out);
-                                        command::status_from_code(out.status.code(), &text)
-                                    }
-                                    Err(_) => command::status_for_code(None),
+                            let result = slot_code(&slot, &|script| match sys::run_script_scan(
+                                script,
+                                sys::TIMEOUT_SCRIPT,
+                            ) {
+                                Ok(out) => {
+                                    let text = sys::output_text(&out);
+                                    command::status_from_code(out.status.code(), &text)
                                 }
+                                Err(_) => command::status_for_code(None),
                             });
                             (result.status, result.value)
                         }
@@ -456,7 +454,11 @@ fn worker(shared: Arc<Shared>, evaluator: Arc<dyn Evaluator>, tx: Sender<StatusM
         let (generation, target) = claim(&shared);
         let eval = evaluator.eval(target);
         if tx
-            .send(StatusMsg::Evaluated { generation, target, eval })
+            .send(StatusMsg::Evaluated {
+                generation,
+                target,
+                eval,
+            })
             .is_err()
         {
             return;
@@ -476,7 +478,7 @@ fn claim(shared: &Shared) -> (u64, Target) {
         queue = shared
             .ready
             .wait(queue)
-            .unwrap_or_else(|err| err.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 }
 
@@ -491,7 +493,9 @@ fn complete(shared: &Shared, tx: &Sender<StatusMsg>, generation: u64) {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    return mutex.lock().unwrap_or_else(|err| err.into_inner());
+    return mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 }
 
 #[cfg(test)]
@@ -575,7 +579,11 @@ mod tests {
         }
     }
 
-    fn collect(rx: &Receiver<StatusMsg>, expected: usize, generation: u64) -> Vec<(Target, TweakEval)> {
+    fn collect(
+        rx: &Receiver<StatusMsg>,
+        expected: usize,
+        generation: u64,
+    ) -> Vec<(Target, TweakEval)> {
         let mut results = Vec::new();
         let mut idled = false;
         while !idled {
@@ -656,7 +664,10 @@ mod tests {
         *lock(&recorder.gate) = Some(gate_rx);
         let (service, rx) = Service::start_with(recorder.clone(), 1);
         let first = service.submit(vec![target(0, 0), target(0, 1), target(0, 2)]);
-        assert_eq!(started_rx.recv_timeout(Duration::from_secs(10)), Ok(target(0, 0)));
+        assert_eq!(
+            started_rx.recv_timeout(Duration::from_secs(10)),
+            Ok(target(0, 0))
+        );
         let second = service.submit(vec![target(0, 2), target(0, 1), target(0, 0)]);
         assert_eq!(second, first + 1);
         gate_tx.send(()).unwrap();
@@ -669,7 +680,10 @@ mod tests {
                     target,
                     eval,
                 }) => {
-                    assert_eq!(eval.actions[0].value, format!("{}:{}", target.pack, target.tweak));
+                    assert_eq!(
+                        eval.actions[0].value,
+                        format!("{}:{}", target.pack, target.tweak)
+                    );
                     seen.push(target);
                     vehicles.push(generation);
                 }
@@ -1003,8 +1017,14 @@ mod tests {
             status: Status::Unknown,
             value: String::from("unknown"),
         };
-        assert_eq!(slot_code(&missing, &|_| (Status::Unknown, String::from("unknown"))), unknown);
-        assert_eq!(slot_code(&missing, &|_| (Status::Applied, String::from("rc 9"))), unknown);
+        assert_eq!(
+            slot_code(&missing, &|_| (Status::Unknown, String::from("unknown"))),
+            unknown
+        );
+        assert_eq!(
+            slot_code(&missing, &|_| (Status::Applied, String::from("rc 9"))),
+            unknown
+        );
     }
 
     struct HostGate {
@@ -1019,7 +1039,7 @@ mod tests {
                 free = self
                     .released
                     .wait(free)
-                    .unwrap_or_else(|err| err.into_inner());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
             *free -= 1;
         }

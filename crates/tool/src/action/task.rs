@@ -25,8 +25,7 @@ impl TaskMap {
             let label = text[open + 4..close].trim();
             let section_end = text[close..]
                 .find("<!--")
-                .map(|pos| close + pos)
-                .unwrap_or(text.len());
+                .map_or(text.len(), |pos| close + pos);
             if label.starts_with('\\') {
                 map.states
                     .insert(normalize(label), section_state(&text[close..section_end]));
@@ -109,11 +108,7 @@ pub fn current(act: &TaskAction, oneway: bool) -> (Status, String) {
     return current_with(None, act, oneway);
 }
 
-pub fn current_with(
-    map: Option<&TaskMap>,
-    act: &TaskAction,
-    oneway: bool,
-) -> (Status, String) {
+pub fn current_with(map: Option<&TaskMap>, act: &TaskAction, oneway: bool) -> (Status, String) {
     let cur = match lookup(map, act) {
         Ok(Some(cur)) => cur,
         Ok(None) => return (Status::Absent, String::from("absent")),
@@ -259,35 +254,8 @@ fn capture_state(current: Option<TaskState>) -> RecordedTask {
 pub fn restore(act: &TaskAction, state: &RecordedTask) -> Outcome {
     return match state {
         RecordedTask::Present { enabled } => restore_enabled(act, *enabled),
-        RecordedTask::Absent => restore_absent(act),
+        RecordedTask::Absent => Outcome::Skipped,
     };
-}
-
-fn restore_absent(act: &TaskAction) -> Outcome {
-    let id = task_id(&act.path, &act.name);
-    match query_state(&id) {
-        Ok(None) => {
-            log::info!(target: "task", "task {id} not found, skipped");
-            return Outcome::Skipped;
-        }
-        Ok(Some(_)) => {}
-        Err(err) => return Outcome::Failed(err),
-    }
-    let out = match sys::run(
-        &sys::system32("schtasks.exe"),
-        &["/Delete", "/TN", &id, "/F"],
-        sys::TIMEOUT_PROBE,
-    ) {
-        Ok(out) => out,
-        Err(err) => return Outcome::Failed(err),
-    };
-    if !out.status.success() {
-        return Outcome::Failed(format!(
-            "schtasks /Delete {id} failed: {}",
-            sys::output_text(&out)
-        ));
-    }
-    return Outcome::Done;
 }
 
 fn restore_enabled(act: &TaskAction, enabled: bool) -> Outcome {
@@ -324,7 +292,6 @@ const TASK_MARK: &str = "---WF-TASK---|";
 pub enum TaskOpKind {
     Enable,
     Disable,
-    Delete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -342,7 +309,6 @@ fn op_word(kind: TaskOpKind) -> &'static str {
     return match kind {
         TaskOpKind::Enable => "enable",
         TaskOpKind::Disable => "disable",
-        TaskOpKind::Delete => "delete",
     };
 }
 
@@ -384,11 +350,7 @@ pub fn batch_script(ops: &[TaskOp]) -> String {
          \x20     Write-Output (\"---WF-TASK---|\" + $__wf_op.i + \"|absent|\")\n\
          \x20     continue\n\
          \x20   }\n\
-         \x20   if ($__wf_op.kind -eq 'delete') {\n\
-         \x20     $__wf_dir.DeleteTask($__wf_name, 0)\n\
-         \x20   } else {\n\
-         \x20     $__wf_task.Enabled = ($__wf_op.kind -eq 'enable')\n\
-         \x20   }\n\
+         \x20   $__wf_task.Enabled = ($__wf_op.kind -eq 'enable')\n\
          \x20   Write-Output (\"---WF-TASK---|\" + $__wf_op.i + \"|ok|\")\n\
          \x20 } catch {\n\
          \x20   Write-Output (\"---WF-TASK---|\" + $__wf_op.i + \"|failed|\" + (__wf_esc ((\"$_\" | Out-String).Trim())))\n\
@@ -399,33 +361,8 @@ pub fn batch_script(ops: &[TaskOp]) -> String {
     return script;
 }
 
-fn unescape(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next() {
-                Some('r') => out.push('\r'),
-                Some('n') => out.push('\n'),
-                Some('\\') => out.push('\\'),
-                Some(other) => {
-                    out.push('\\');
-                    out.push(other);
-                }
-                None => out.push('\\'),
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    return out;
-}
-
 fn failed_message(op: &TaskOp, message: &str) -> String {
-    return match op.kind {
-        TaskOpKind::Delete => format!("schtasks /Delete {} failed: {message}", op.id),
-        _ => format!("schtasks /Change {} failed: {message}", op.id),
-    };
+    return format!("schtasks /Change {} failed: {message}", op.id);
 }
 
 pub fn parse_batch(ops: &[TaskOp], text: &str) -> Vec<Outcome> {
@@ -435,7 +372,10 @@ pub fn parse_batch(ops: &[TaskOp], text: &str) -> Vec<Outcome> {
             continue;
         };
         let mut parts = rest.splitn(3, '|');
-        let Some(index) = parts.next().and_then(|raw| raw.trim().parse::<usize>().ok()) else {
+        let Some(index) = parts
+            .next()
+            .and_then(|raw| raw.trim().parse::<usize>().ok())
+        else {
             continue;
         };
         let Some(kind) = parts.next() else {
@@ -448,7 +388,7 @@ pub fn parse_batch(ops: &[TaskOp], text: &str) -> Vec<Outcome> {
         outcomes[index] = Some(match kind {
             "ok" => Outcome::Done,
             "absent" => Outcome::Skipped,
-            "failed" => Outcome::Failed(failed_message(op, &unescape(payload))),
+            "failed" => Outcome::Failed(failed_message(op, &super::unescape(payload))),
             _ => continue,
         });
     }
@@ -463,10 +403,7 @@ pub fn parse_batch(ops: &[TaskOp], text: &str) -> Vec<Outcome> {
         .collect();
 }
 
-fn change_many_with(
-    ops: &[TaskOp],
-    run: &dyn Fn(&str) -> Result<Output, String>,
-) -> Vec<Outcome> {
+fn change_many_with(ops: &[TaskOp], run: &dyn Fn(&str) -> Result<Output, String>) -> Vec<Outcome> {
     if ops.is_empty() {
         return Vec::new();
     }
@@ -529,7 +466,7 @@ fn reset_batch_with(
             } else {
                 TaskOpKind::Disable
             }),
-            Some(RecordedTask::Absent) => Some(TaskOpKind::Delete),
+            Some(RecordedTask::Absent) => None,
             None => match item.action.reset {
                 Some(TaskState::Enabled) => Some(TaskOpKind::Enable),
                 Some(TaskState::Disabled) => Some(TaskOpKind::Disable),
@@ -613,8 +550,14 @@ mod tests {
 
     #[test]
     fn task_id_joins_path_and_name() {
-        assert_eq!(task_id(r"\Microsoft\Windows\X", "Y"), r"\Microsoft\Windows\X\Y");
-        assert_eq!(task_id(r"\Microsoft\Windows\", "Y"), r"\Microsoft\Windows\Y");
+        assert_eq!(
+            task_id(r"\Microsoft\Windows\X", "Y"),
+            r"\Microsoft\Windows\X\Y"
+        );
+        assert_eq!(
+            task_id(r"\Microsoft\Windows\", "Y"),
+            r"\Microsoft\Windows\Y"
+        );
     }
 
     #[test]
@@ -630,16 +573,28 @@ mod tests {
             },
             TaskOp {
                 id: String::from(r"\O'Brien\Three"),
-                kind: TaskOpKind::Delete,
+                kind: TaskOpKind::Enable,
             },
         ];
         let script = batch_script(&ops);
-        assert!(script.contains(r"i = 0; id = '\Microsoft\Windows\X\One'; kind = 'disable'"), "{script}");
-        assert!(script.contains(r"i = 1; id = '\Two'; kind = 'enable'"), "{script}");
-        assert!(script.contains(r"i = 2; id = '\O''Brien\Three'; kind = 'delete'"), "{script}");
-        assert!(script.contains("New-Object -ComObject Schedule.Service"), "{script}");
+        assert!(
+            script.contains(r"i = 0; id = '\Microsoft\Windows\X\One'; kind = 'disable'"),
+            "{script}"
+        );
+        assert!(
+            script.contains(r"i = 1; id = '\Two'; kind = 'enable'"),
+            "{script}"
+        );
+        assert!(
+            script.contains(r"i = 2; id = '\O''Brien\Three'; kind = 'enable'"),
+            "{script}"
+        );
+        assert!(
+            script.contains("New-Object -ComObject Schedule.Service"),
+            "{script}"
+        );
         assert!(script.contains("$__wf_task.Enabled ="), "{script}");
-        assert!(script.contains("DeleteTask"), "{script}");
+        assert!(!script.contains("DeleteTask"), "{script}");
     }
 
     #[test]
@@ -655,7 +610,7 @@ mod tests {
             },
             TaskOp {
                 id: String::from(r"\Three"),
-                kind: TaskOpKind::Delete,
+                kind: TaskOpKind::Enable,
             },
         ];
         let text = "noise\n\
@@ -668,7 +623,7 @@ mod tests {
         assert_eq!(
             outcomes[2],
             Outcome::Failed(String::from(
-                "schtasks /Delete \\Three failed: Access denied\r\ndetail"
+                "schtasks /Change \\Three failed: Access denied\r\ndetail"
             ))
         );
     }
@@ -688,7 +643,9 @@ mod tests {
         );
         assert_eq!(
             parse_batch(&ops, ""),
-            vec![Outcome::Failed(String::from("task \\One failed: no result"))]
+            vec![Outcome::Failed(String::from(
+                "task \\One failed: no result"
+            ))]
         );
     }
 
@@ -700,8 +657,14 @@ mod tests {
         let calls = std::cell::Cell::new(0);
         let run = |script: &str| {
             calls.set(calls.get() + 1);
-            assert!(script.contains(r"id = '\Microsoft\Windows\X\One'; kind = 'disable'"), "{script}");
-            assert!(script.contains(r"id = '\Microsoft\Windows\X\Two'; kind = 'disable'"), "{script}");
+            assert!(
+                script.contains(r"id = '\Microsoft\Windows\X\One'; kind = 'disable'"),
+                "{script}"
+            );
+            assert!(
+                script.contains(r"id = '\Microsoft\Windows\X\Two'; kind = 'disable'"),
+                "{script}"
+            );
             Ok(std::process::Output {
                 status: std::os::windows::process::ExitStatusExt::from_raw(0),
                 stdout: b"---WF-TASK---|0|ok|\n---WF-TASK---|1|absent|\n".to_vec(),
@@ -743,14 +706,19 @@ mod tests {
         let calls = std::cell::Cell::new(0);
         let run = |script: &str| {
             calls.set(calls.get() + 1);
-            assert!(script.contains(r"id = '\P\One'; kind = 'enable'"), "{script}");
-            assert!(script.contains(r"id = '\A\Two'; kind = 'delete'"), "{script}");
-            assert!(script.contains(r"id = '\C\Three'; kind = 'enable'"), "{script}");
+            assert!(
+                script.contains(r"id = '\P\One'; kind = 'enable'"),
+                "{script}"
+            );
+            assert!(!script.contains("Two"), "{script}");
+            assert!(
+                script.contains(r"id = '\C\Three'; kind = 'enable'"),
+                "{script}"
+            );
             assert!(!script.contains(r"Four"), "{script}");
             Ok(std::process::Output {
                 status: std::os::windows::process::ExitStatusExt::from_raw(0),
-                stdout: b"---WF-TASK---|0|ok|\n---WF-TASK---|1|absent|\n---WF-TASK---|2|ok|\n"
-                    .to_vec(),
+                stdout: b"---WF-TASK---|0|ok|\n---WF-TASK---|1|ok|\n---WF-TASK---|2|ok|\n".to_vec(),
                 stderr: Vec::new(),
             })
         };
@@ -1002,7 +970,10 @@ mod tests_current {
             current_with(Some(&map), &same, false),
             (Status::Neutral, String::from("disabled"))
         );
-        let mut flipped = action(r"\Microsoft\Windows\.NET Framework\", ".NET Framework NGEN v4.0.30319 64 Critical");
+        let mut flipped = action(
+            r"\Microsoft\Windows\.NET Framework\",
+            ".NET Framework NGEN v4.0.30319 64 Critical",
+        );
         flipped.apply = TaskState::Disabled;
         flipped.reset = Some(TaskState::Disabled);
         assert_eq!(
@@ -1027,4 +998,3 @@ mod tests_current {
         );
     }
 }
-

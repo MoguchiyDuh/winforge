@@ -11,15 +11,13 @@ pub const GPT_OVERHEAD_BYTES: u64 = 2 * MIB;
 pub enum LayoutKind {
     WholeDisk,
     WithData,
-    KeepOtherDisks,
     Advanced,
 }
 
 impl LayoutKind {
-    pub const ALL: [LayoutKind; 4] = [
+    pub const ALL: [LayoutKind; 3] = [
         LayoutKind::WholeDisk,
         LayoutKind::WithData,
-        LayoutKind::KeepOtherDisks,
         LayoutKind::Advanced,
     ];
 
@@ -27,25 +25,17 @@ impl LayoutKind {
         return match self {
             LayoutKind::WholeDisk => "Whole disk: single C:",
             LayoutKind::WithData => "C: + data D: (set C: size)",
-            LayoutKind::KeepOtherDisks => "Keep other disks (single C: on target)",
             LayoutKind::Advanced => "Advanced manual sizes",
         };
     }
 
     pub fn description(self) -> &'static str {
         return match self {
-            LayoutKind::WholeDisk => {
-                "UEFI/GPT: ESP 300 MB, MSR 16 MB, Windows C: rest, WinRE 1 GB"
-            }
+            LayoutKind::WholeDisk => "UEFI/GPT: ESP 300 MB, MSR 16 MB, Windows C: rest, WinRE 1 GB",
             LayoutKind::WithData => {
                 "UEFI/GPT: ESP + MSR + Windows C: chosen size + data D: + WinRE"
             }
-            LayoutKind::KeepOtherDisks => {
-                "Partition target disk only; other disks stay untouched"
-            }
-            LayoutKind::Advanced => {
-                "Manual C: size; optional D: or leave remainder unallocated"
-            }
+            LayoutKind::Advanced => "Manual C: size; optional D: or leave remainder unallocated",
         };
     }
 }
@@ -101,8 +91,7 @@ impl Role {
         return match self {
             Role::EfiSystem => Some("FAT32"),
             Role::Msr => None,
-            Role::Windows | Role::Data => Some("NTFS"),
-            Role::Recovery => Some("NTFS"),
+            Role::Windows | Role::Data | Role::Recovery => Some("NTFS"),
         };
     }
 }
@@ -166,7 +155,7 @@ pub fn plan(disk_bytes: u64, layout: &Layout) -> Result<PartitionPlan, String> {
         }
         Layout::WithData { c_bytes } => {
             validate_c_size(c_bytes)?;
-            if fixed + c_bytes > usable {
+            if c_bytes > usable - fixed {
                 return Err(String::from("The C: size doesn't fit on this disk."));
             }
             let remainder = usable - fixed - c_bytes;
@@ -180,7 +169,7 @@ pub fn plan(disk_bytes: u64, layout: &Layout) -> Result<PartitionPlan, String> {
         }
         Layout::Advanced { c_bytes, data } => {
             validate_c_size(c_bytes)?;
-            if fixed + c_bytes > usable {
+            if c_bytes > usable - fixed {
                 return Err(String::from("The C: size doesn't fit on this disk."));
             }
             let remainder = usable - fixed - c_bytes;
@@ -280,13 +269,17 @@ pub fn parse_size(text: &str) -> Result<u64, String> {
     let number_text = &lower[..split];
     let unit = lower[split..].trim();
     if number_text.is_empty() {
-        return Err(format!("Can't read the size '{text}'. Use a number such as 64 or 64 GB."));
+        return Err(format!(
+            "Can't read the size '{text}'. Use a number such as 64 or 64 GB."
+        ));
     }
     let value = number_text
         .parse::<f64>()
         .map_err(|_| format!("Can't read the size '{text}'. Use a number such as 64 or 64 GB."))?;
     if !value.is_finite() || value <= 0.0 {
-        return Err(format!("Can't read the size '{text}'. Use a number such as 64 or 64 GB."));
+        return Err(format!(
+            "Can't read the size '{text}'. Use a number such as 64 or 64 GB."
+        ));
     }
     let multiplier = match unit {
         "" | "g" | "gb" | "gib" => GIB,
@@ -444,7 +437,7 @@ mod tests {
         assert_eq!(c % MIB, 0);
         assert!(c >= MIN_WINDOWS_BYTES);
         assert!(plan(disk, &Layout::WithData { c_bytes: c }).is_ok());
-        assert_eq!(LayoutKind::ALL.len(), 4);
+        assert_eq!(LayoutKind::ALL.len(), 3);
         assert!(LayoutKind::WholeDisk.label().contains("Whole disk"));
         assert!(
             Layout::Advanced {

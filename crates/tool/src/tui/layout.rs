@@ -71,8 +71,7 @@ pub fn about_split(area: Rect, show_about: bool) -> (Rect, Option<Rect>, bool) {
     if area.width >= ABOUT_BREAKPOINT {
         let about_width = (area.width as usize * 28 / 100).clamp(28, 44) as u16;
         let [content, about] =
-            Layout::horizontal([Constraint::Min(40), Constraint::Length(about_width)])
-                .areas(area);
+            Layout::horizontal([Constraint::Min(40), Constraint::Length(about_width)]).areas(area);
         return (content, Some(about), false);
     }
     let Some(rect) = about_overlay(area, true) else {

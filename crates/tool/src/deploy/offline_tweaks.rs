@@ -3,11 +3,11 @@ use std::collections::BTreeSet;
 use crate::action::Which;
 use crate::deploy::backend::DeployBackend;
 use crate::deploy::driver::DriverOptions;
-use crate::deploy::run::{Run, RunLog};
 use crate::deploy::extras::{FVE_PIN_POLICY, FVE_POLICY_PATH};
+use crate::deploy::run::{Run, RunLog};
 use crate::offline::{self, CommandSpec, OfflineHive, OfflineImage, Tool};
 use crate::schema::{
-    Action, AppxAction, Build, CapabilityOp, FeatureOp, Needs, OfflineAction, Os, Pack, RegType,
+    Action, AppxAction, Build, CapabilityOp, FeatureOp, OfflineAction, Os, Pack, RegType,
     RegistryAction, RegistryValue, ServiceAction, Stage, Tweak, Value,
 };
 use crate::sys;
@@ -16,7 +16,6 @@ use crate::sys;
 pub(super) struct StagedTweaks {
     pub(super) offline: Vec<Tweak>,
     pub(super) logon: Vec<String>,
-    pub(super) reboot: bool,
 }
 
 pub(crate) fn resolve_tweak_selection(
@@ -79,7 +78,6 @@ pub(super) fn route_tweaks(
         if !tweak.applies(os, build) {
             continue;
         }
-        let mut complete = false;
         if tweak.stage == Some(Stage::Offline) {
             let mut filtered = tweak.clone();
             let had_offline = !filtered.offline.is_empty();
@@ -88,21 +86,22 @@ pub(super) fn route_tweaks(
             if had_offline && filtered.offline.is_empty() {
                 continue;
             }
-            if filtered.offline.iter().any(|action| action.requires_online()) {
+            if filtered
+                .offline
+                .iter()
+                .any(super::super::schema::OfflineAction::requires_online)
+            {
                 if filtered.action.is_empty() {
                     return Err(format!(
                         "Tweak '{id}' needs internet access during Windows setup and has no action winforge can run before Windows starts."
                     ));
                 }
             } else {
-                complete = strip_user_classes(&mut filtered);
+                strip_user_classes(&mut filtered);
                 if !filtered.offline.is_empty() || !filtered.action.is_empty() {
                     staged.offline.push(filtered);
                 }
             }
-        }
-        if !complete && matches!(tweak.needs, Some(Needs::Reboot | Needs::Logoff)) {
-            staged.reboot = true;
         }
         staged.logon.push(id.clone());
     }
@@ -114,23 +113,16 @@ fn user_classes_path(path: &str) -> bool {
     return lowered == r"hkcu\software\classes" || lowered.starts_with(r"hkcu\software\classes\");
 }
 
-fn strip_user_classes(tweak: &mut Tweak) -> bool {
+fn strip_user_classes(tweak: &mut Tweak) {
     if !tweak.offline.is_empty() {
-        let before = tweak.offline.len();
         tweak.offline.retain(|action| {
             !matches!(action, OfflineAction::Registry(act) if user_classes_path(&act.path))
         });
-        return tweak.offline.len() == before;
+        return;
     }
-    let before = tweak.action.len();
-    tweak.action.retain(|action| {
-        !matches!(action, Action::Registry(act) if user_classes_path(&act.path))
-    });
-    let stripped = tweak.action.len() != before;
-    let offline_only = tweak.action.iter().all(|action| {
-        matches!(action, Action::Registry(_) | Action::Service(_) | Action::Appx(_))
-    });
-    return !stripped && offline_only;
+    tweak
+        .action
+        .retain(|action| !matches!(action, Action::Registry(act) if user_classes_path(&act.path)));
 }
 
 pub(super) fn journal_seed_tweaks(offline_tweaks: &[Tweak]) -> Vec<Tweak> {
@@ -174,7 +166,7 @@ enum OfflineBatch<'a> {
     Command(usize, &'a crate::schema::OfflineCommandAction),
 }
 
-fn effective_offline_actions<'a>(tweak: &'a Tweak) -> Vec<OfflineRef<'a>> {
+fn effective_offline_actions(tweak: &Tweak) -> Vec<OfflineRef<'_>> {
     let mut actions = Vec::new();
     if !tweak.offline.is_empty() {
         for action in &tweak.offline {
@@ -237,7 +229,7 @@ fn plan_offline_batches<'a>(tweaks: &'a [Tweak]) -> Vec<OfflineBatch<'a>> {
                 }
                 OfflineRef::Feature(act) => batches.push(OfflineBatch::Feature(index, act)),
                 OfflineRef::Capability(act) => {
-                    batches.push(OfflineBatch::Capability(index, act))
+                    batches.push(OfflineBatch::Capability(index, act));
                 }
                 OfflineRef::Command(act) => batches.push(OfflineBatch::Command(index, act)),
             }
@@ -246,12 +238,7 @@ fn plan_offline_batches<'a>(tweaks: &'a [Tweak]) -> Vec<OfflineBatch<'a>> {
     return batches;
 }
 
-fn announce_offline_tweak(
-    index: usize,
-    tweaks: &[Tweak],
-    announced: &mut [bool],
-    run: &mut Run,
-) {
+fn announce_offline_tweak(index: usize, tweaks: &[Tweak], announced: &mut [bool], run: &mut Run) {
     if announced[index] {
         return;
     }
@@ -279,8 +266,7 @@ pub(super) fn execute_offline_batches(
                 for (index, _) in &items {
                     announce_offline_tweak(*index, tweaks, &mut announced, run);
                 }
-                let actions: Vec<&RegistryAction> =
-                    items.iter().map(|(_, act)| *act).collect();
+                let actions: Vec<&RegistryAction> = items.iter().map(|(_, act)| *act).collect();
                 apply_registry_batch(image, &actions, &mut *run.backend, &mut run.log)?;
             }
             OfflineBatch::Service(items) => {
@@ -464,7 +450,11 @@ fn parse_offline_command(line: &str) -> Result<CommandSpec, String> {
     let tool = match first.trim_matches('"').to_ascii_lowercase().as_str() {
         "reg" | "reg.exe" => Tool::Reg,
         "dism" | "dism.exe" => Tool::Dism,
-        other => return Err(format!("Unsupported offline command tool '{other}'. Use reg or dism.")),
+        other => {
+            return Err(format!(
+                "Unsupported offline command tool '{other}'. Use reg or dism."
+            ));
+        }
     };
     return Ok(CommandSpec::new(tool, tokens[1..].to_vec()));
 }
@@ -590,7 +580,10 @@ apply = 1
             .map(|tweak| tweak.id.clone())
             .collect::<Vec<String>>();
         assert_eq!(offline_ids, vec!["off-reg", "off-svc"]);
-        assert_eq!(staged.logon, vec!["user-one", "off-reg", "boot-one", "off-svc"]);
+        assert_eq!(
+            staged.logon,
+            vec!["user-one", "off-reg", "boot-one", "off-svc"]
+        );
         let missing = route_tweaks(&packs(), &[String::from("nope")], None, None).unwrap_err();
         assert!(missing.contains("nope"), "{missing}");
         return;

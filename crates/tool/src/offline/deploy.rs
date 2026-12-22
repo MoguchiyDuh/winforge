@@ -85,10 +85,7 @@ pub fn diskpart_script(
     lines.push(String::from("format quick fs=fat32 label=\"System\""));
     lines.push(format!("assign letter=\"{esp}\""));
     lines.push(format!("create partition msr size={}", plan.msr_mb));
-    lines.push(format!(
-        "create partition primary size={}",
-        plan.windows_mb
-    ));
+    lines.push(format!("create partition primary size={}", plan.windows_mb));
     lines.push(String::from("format quick fs=ntfs label=\"Windows\""));
     lines.push(format!("assign letter=\"{windows}\""));
     lines.push(format!(
@@ -99,9 +96,7 @@ pub fn diskpart_script(
     lines.push(format!("assign letter=\"{recovery}\""));
     if let Some(data_mb) = plan.data_mb {
         let Some(data_letter) = letters.data else {
-            return Err(String::from(
-                "The data partition needs a drive letter",
-            ));
+            return Err(String::from("The data partition needs a drive letter"));
         };
         let data = data_letter.to_ascii_uppercase();
         lines.push(format!("create partition primary size={data_mb}"));
@@ -112,43 +107,34 @@ pub fn diskpart_script(
     return Ok(format!("{}\r\n", lines.join("\r\n")));
 }
 
-pub fn hide_recovery_script(
-    disk: u32,
-    recovery_partition: u32,
-    recovery_letter: char,
-) -> String {
+pub fn hide_recovery_script(disk: u32, recovery_partition: u32, recovery_letter: char) -> String {
     debug_assert!(validate_letter(recovery_letter, "Recovery").is_ok());
     let lines = [
         format!("select disk {disk}"),
         format!("select partition {recovery_partition}"),
         format!("set id=\"{RECOVERY_PARTITION_GUID}\""),
         String::from("gpt attributes=0x8000000000000001"),
-        format!("remove letter={} noerr", recovery_letter.to_ascii_uppercase()),
+        format!(
+            "remove letter={} noerr",
+            recovery_letter.to_ascii_uppercase()
+        ),
         String::from("exit"),
     ];
     return format!("{}\r\n", lines.join("\r\n"));
 }
 
-pub fn release_letters_for(letters: &[char]) -> String {
-    let mut lines = Vec::new();
+pub fn release_letter_scripts(letters: &[char]) -> Vec<String> {
     let mut seen: Vec<char> = Vec::new();
     for letter in letters {
-        if validate_letter(*letter, "Volume").is_err() {
-            continue;
-        }
         let upper = letter.to_ascii_uppercase();
-        if seen.contains(&upper) {
-            continue;
+        if validate_letter(upper, "Volume").is_ok() && !seen.contains(&upper) {
+            seen.push(upper);
         }
-        seen.push(upper);
-        lines.push(format!("select volume={upper} noerr"));
-        lines.push(format!("remove letter={upper} noerr"));
     }
-    if lines.is_empty() {
-        return String::new();
-    }
-    lines.push(String::from("exit"));
-    return format!("{}\r\n", lines.join("\r\n"));
+    return seen
+        .iter()
+        .map(|letter| format!("select volume={letter}\r\nremove letter={letter} noerr\r\nexit\r\n"))
+        .collect();
 }
 
 pub fn bcdboot_command(windows_root: &str, esp: &str) -> Result<CommandSpec, String> {
@@ -240,13 +226,76 @@ mod tests {
             data: None,
         };
         assert!(no_data.validate().is_ok());
-        assert!(VolumeLetters { esp: 'X', windows: 'W', recovery: 'R', data: None }.validate().is_err());
-        assert!(VolumeLetters { esp: 'S', windows: 'W', recovery: 'R', data: Some('X') }.validate().is_err());
-        assert!(VolumeLetters { esp: '1', windows: 'W', recovery: 'R', data: None }.validate().is_err());
-        assert!(VolumeLetters { esp: 'S', windows: 'S', recovery: 'R', data: None }.validate().is_err());
-        assert!(VolumeLetters { esp: 'S', windows: 'W', recovery: 's', data: None }.validate().is_err());
-        assert!(VolumeLetters { esp: 'S', windows: 'W', recovery: 'R', data: Some('w') }.validate().is_err());
-        assert!(VolumeLetters { esp: 'S', windows: 'W', recovery: 'R', data: Some('S') }.validate().is_err());
+        assert!(
+            VolumeLetters {
+                esp: 'X',
+                windows: 'W',
+                recovery: 'R',
+                data: None
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            VolumeLetters {
+                esp: 'S',
+                windows: 'W',
+                recovery: 'R',
+                data: Some('X')
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            VolumeLetters {
+                esp: '1',
+                windows: 'W',
+                recovery: 'R',
+                data: None
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            VolumeLetters {
+                esp: 'S',
+                windows: 'S',
+                recovery: 'R',
+                data: None
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            VolumeLetters {
+                esp: 'S',
+                windows: 'W',
+                recovery: 's',
+                data: None
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            VolumeLetters {
+                esp: 'S',
+                windows: 'W',
+                recovery: 'R',
+                data: Some('w')
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            VolumeLetters {
+                esp: 'S',
+                windows: 'W',
+                recovery: 'R',
+                data: Some('S')
+            }
+            .validate()
+            .is_err()
+        );
         return;
     }
 
@@ -260,7 +309,12 @@ mod tests {
             data_mb: None,
             reserved_mb: 2,
         };
-        let letters = VolumeLetters { esp: 'E', windows: 'G', recovery: 'H', data: None };
+        let letters = VolumeLetters {
+            esp: 'E',
+            windows: 'G',
+            recovery: 'H',
+            data: None,
+        };
         let script = diskpart_script(2, &plan, &letters).unwrap();
         let expected = "select disk 2\r\n\
 convert gpt\r\n\
@@ -292,7 +346,12 @@ exit\r\n";
             data_mb: Some(24194),
             reserved_mb: 2,
         };
-        let letters = VolumeLetters { esp: 'E', windows: 'G', recovery: 'H', data: Some('J') };
+        let letters = VolumeLetters {
+            esp: 'E',
+            windows: 'G',
+            recovery: 'H',
+            data: Some('J'),
+        };
         let script = diskpart_script(0, &plan, &letters).unwrap();
         let expected_tail = "assign letter=\"H\"\r\n\
 create partition primary size=24194\r\n\
@@ -315,13 +374,23 @@ exit\r\n";
             data_mb: Some(24194),
             reserved_mb: 2,
         };
-        let no_data = VolumeLetters { esp: 'S', windows: 'W', recovery: 'R', data: None };
+        let no_data = VolumeLetters {
+            esp: 'S',
+            windows: 'W',
+            recovery: 'R',
+            data: None,
+        };
         assert!(diskpart_script(0, &data_plan, &no_data).is_err());
         let whole_plan = PartitionPlan {
             data_mb: None,
             ..data_plan.clone()
         };
-        let with_data = VolumeLetters { esp: 'S', windows: 'W', recovery: 'R', data: Some('D') };
+        let with_data = VolumeLetters {
+            esp: 'S',
+            windows: 'W',
+            recovery: 'R',
+            data: Some('D'),
+        };
         let script = diskpart_script(0, &whole_plan, &with_data).unwrap();
         assert!(!script.contains("label=\"Data\""));
         assert!(!script.contains("assign letter=\"D\""));
@@ -378,10 +447,7 @@ exit\r\n";
         let plan = winre_setup_plan("R", "W:", "S").unwrap();
         assert_eq!(plan.recovery_dir, r"R:\Recovery\WindowsRE");
         assert_eq!(plan.dest_wim, r"R:\Recovery\WindowsRE\Winre.wim");
-        assert_eq!(
-            plan.source_wim,
-            r"W:\Windows\System32\Recovery\Winre.wim"
-        );
+        assert_eq!(plan.source_wim, r"W:\Windows\System32\Recovery\Winre.wim");
         assert_eq!(plan.reagentc_exe, r"W:\Windows\System32\Reagentc.exe");
         assert_eq!(
             plan.setreimage_args,
@@ -415,5 +481,4 @@ exit\r\n";
         assert!(winre_setup_plan("R", "W:", "R").is_err());
         assert!(winre_setup_plan("R", "W:", "W").is_err());
     }
-
 }

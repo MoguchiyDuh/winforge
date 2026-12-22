@@ -1,164 +1,227 @@
 # winforge
 
-One `winforge.exe` that does two jobs:
+A single `winforge.exe` with two jobs:
 
-1. **On a running Windows 10/11:** debloat and tweak it (privacy, AI/Copilot, Store apps, Explorer, updates, performance, services, Defender), with real undo, plus install apps through winget and activate with MAS.
-2. **From a USB stick:** wipe a PC and install Windows already tweaked, with a local admin account, no internet and no setup screens. You boot the stick, pick a few things, and the PC comes up at a ready desktop.
+- **Tune a running Windows 10/11 PC:** debloat it, change privacy, update, performance and shell settings, install apps, and undo what can be undone.
+- **Install Windows from a USB stick:** wipe a PC and set it up already tweaked, with a local admin account and no setup screens.
 
-Everything (tweak lists, app lists, scripts, wallpaper, MAS) is built into the exe. Nothing to install, no runtimes. Works on Windows 10 1809 (build 17763) and newer.
+Everything is built into the exe, with no installer or runtime. Needs Windows 10 1809 (build 17763) or newer.
+
+## Features
+
+- 227 tweaks in 11 categories, with three presets and live status for each tweak
+- Undo that restores the values your PC had before
+- 107 apps from winget, the Microsoft Store and GitHub releases
+- Windows installs from a [Ventoy](https://www.ventoy.net) stick, guided or fully unattended
+- Reinstall without losing files: the old ones move to `C:\Windows.old`, even from a BitLocker disk
+- Fast or secure wipe
+- Optional BitLocker setup during the install, with the recovery key saved to the stick
+- Windows 11 on PCs without a TPM
+- Activation through the bundled [MAS](https://github.com/massgravel/Microsoft-Activation-Scripts) script
 
 ## Quick start
 
-Download `winforge.exe` from the releases page and double-click it. It asks for admin rights (UAC), checks your Windows build and opens the tweak screen.
+1. Download `winforge.exe` from the releases page, run it and accept the admin prompt.
+2. Press `1`, `2` or `3` for a preset, or tick tweaks with `Space`.
+3. Press `Enter`, check the confirmation and apply.
+4. Restart or sign out if the footer asks for it.
 
-1. Pick a preset in the header (**Minimal**, **Standard** or **Maximum**) or tick tweaks one by one with `Space`.
-2. Press `Enter` to apply. The confirmation lists anything risky or one-way.
-3. Restart or sign out if the footer says so.
-
-To undo, select the same tweaks and press `U`. Press `?` at any time for every key.
+| key | action |
+|---|---|
+| `Space` | select |
+| `Enter` | apply, or install in Apps |
+| `u` | undo, or update in Apps |
+| `d` | uninstall (Apps) |
+| `f` | install from the fallback source (Apps) |
+| `r` | check statuses again, or install/repair winget in Apps |
+| `/` | search |
+| `i` / `I` | About pane / full-screen About |
+| `L` | full log |
+| `p` | prepare a USB stick |
+| `?` | all keys |
 
 ## Tweaks
 
-226 tweaks in 11 categories:
-
-| category | what's in it |
+| category | covers |
 |---|---|
-| Privacy & telemetry | diagnostic data, error reporting, telemetry tasks, activity and location, ads and suggestions, search and typing |
-| AI & Copilot | Recall, Copilot (including removal), AI features in Office, Edge and inbox apps |
-| Edge, OneDrive & Store apps | Edge settings, updates and removal, OneDrive removal, Teams, Outlook, preinstalled Store apps, classic app replacements, Internet Explorer |
-| Shell & UX | Explorer, context menu, taskbar, Start, notifications and nags, hotkeys, sign-in |
-| Windows Update | deferrals, target release, driver updates, automatic updates off, Delivery Optimization |
-| Performance | CPU scheduling, memory, GPU, network, search indexing, background work |
-| Power & storage | power plans, sleep and hibernation, disk cleanup, System Restore |
-| Background services | services and scheduled tasks you don't need |
-| Security | Defender off, Security Center, SmartScreen, UAC, firewall |
-| Personal | theme, wallpaper, cursor, taskbar layout, input (never in a preset) |
-| Dev & services | WSL2, OpenSSH server, long paths (never in a preset) |
+| Privacy & telemetry | diagnostics, error reporting, activity, location, ads |
+| AI & Copilot | Recall, Copilot, AI features in Office, Edge and inbox apps |
+| Edge, OneDrive & Store apps | Edge, OneDrive, Teams, Outlook, preinstalled apps |
+| Shell & UX | Explorer, taskbar, Start, context menu, notifications |
+| Windows Update | deferrals, drivers, automatic updates, Delivery Optimization |
+| Performance | CPU, memory, GPU, network, indexing |
+| Power & storage | power plans, sleep, hibernation, cleanup, System Restore |
+| Background services | unneeded services and scheduled tasks |
+| Security | Defender, SmartScreen, UAC, firewall |
+| Personal | theme, wallpaper, cursor, taskbar layout, input |
+| Dev & services | WSL2, OpenSSH server, long paths |
 
-**Presets** build on each other: Minimal (47) ⊂ Standard (111) ⊂ Maximum (151). 75 tweaks are never in a preset; pick them yourself.
+Each preset includes the one before it. The other 76 tweaks are only ever picked by hand.
 
-- **Minimal** belongs on every PC: telemetry, ads and suggestions, Recall and Copilot policies, and bloat nobody uses.
-- **Standard** is for everyday use and gaming. Microsoft's own apps go: Edge, OneDrive, Teams, Outlook, Copilot, Phone Link, Widgets, the Xbox app and the Store extras. Explorer, taskbar and Start are cleaned up. Windows Update stops pushing feature upgrades, drivers and Store updates, and stops restarting while you're signed in.
-- **Maximum** takes back every bit of performance, whatever it breaks: Defender, SmartScreen, VBS and Memory Integrity, automatic updates, search indexing, SysMain, memory compression, background maintenance and power saving on mains all go. Windows stops repairing itself: no restore points, no recovery environment, no crash dumps, no troubleshooters, no Update Medic. A broken install means reinstalling. It doesn't care about games whose anti-cheat needs VBS (see Pitfalls).
+| preset | tweaks | for |
+|---|---|---|
+| Minimal | 47 | any PC: telemetry, ads, Recall and Copilot policies, obvious bloat |
+| Standard | 111 | everyday use and gaming; also removes Edge, OneDrive, Teams, Outlook and the Xbox app |
+| Maximum | 151 | performance above all; also turns off Defender, VBS, automatic updates, restore points and recovery |
 
-Each row shows its state: `●` applied, `○` Windows default, `◐` partly applied, `?` unknown, `─` not on this PC. `⚠` marks risky rows and `one-way` marks removals. Tweaks that don't exist on your Windows version (7 are Windows 10 only, 16 Windows 11 only) are dimmed.
+**Status:** `●` applied, `○` Windows default, `◐` partly applied, `?` unknown, `─` not available on this PC, `⚠` risky.
 
-**Undo:** before winforge changes anything for the first time, it saves the current value in `C:\ProgramData\winforge\journal.json`. Undo puts exactly that value back, and removes keys winforge created. Without a saved value (another PC, or a command-type tweak), undo writes the Windows default instead. **One-way** tweaks (app removals, Edge/OneDrive/IE removal and similar, 22 in total) can't be undone; winforge asks twice before running them.
+**Undo:** the original value is saved before the first change. If there is no saved value, undo sets the Windows default. The 23 one-way tweaks, mostly app removals, can't be undone.
 
-## Apps
+## Command line
 
-107 apps in 10 groups, under **Apps** in the sidebar. `Space` selects, `Enter` installs, `U` updates, `D` uninstalls, `R` installs or repairs winget itself.
+```
+winforge                                     open the tweak screen
+winforge --list                              list tweaks and their status
+winforge --select <name>... --apply --yes    apply tweaks
+winforge --select <name>... --reset --yes    undo tweaks
+winforge --preset min|std|max --apply --yes  apply a preset
+winforge --winget-repair                     install or repair winget
+winforge --prepare-usb <drive>               prepare a Ventoy stick
+winforge --help                              all options
+```
 
-Apps come from winget, the Microsoft Store or GitHub releases. Some have a fallback source: if winget fails, winforge offers to retry from it, and `F` installs from the fallback directly. Portable GitHub apps go to `%LOCALAPPDATA%\Programs\winforge\<app>` and are added to your PATH. Apps need internet.
+A name is a tweak id, `<category>:all` or `all`. Some tweaks exclude each other, so `all` stops with a message naming them. `--jobs <n>` sets the number of parallel workers (default 4), and `--verbose` logs the output of every tool.
 
-## Activation
+Exit codes: `0` success, `1` something failed, `2` bad arguments.
 
-**Activate** in the sidebar opens the bundled [MAS](https://github.com/massgravel/Microsoft-Activation-Scripts) script in its own window, unmodified.
+## Install Windows from USB
 
-## Install Windows from a USB stick
+You need a Ventoy stick with a Windows 10 or 11 ISO on it.
 
-You need a [Ventoy](https://www.ventoy.net) stick with a Windows 10 or 11 ISO on it.
+1. Plug the stick into any Windows PC, run winforge and press `p`. Or use the command line:
 
-1. On any Windows PC, run `winforge --prepare-usb <drive>` (your stick's letter, for example `D:` or `E:`). It copies winforge to `<drive>\ventoy\winforge\` and adds an entry to `<drive>\ventoy\ventoy.json` so Ventoy starts winforge when you boot the ISO. Add `--capture` to save this PC's name, region, keyboards, timezone and Wi-Fi to a config file on the stick.
-2. Boot the target PC from the stick and pick the Windows ISO. Windows Setup's environment (WinPE) starts winforge instead of the normal installer.
-3. If the stick has `ventoy\winforge\deploy-config.toml`, the install runs without questions. Otherwise winforge walks you through it: disk, how to wipe it, layout, Windows edition, tweaks (the same list as above), account, region and keyboards. Press `?` for keys.
-4. winforge wipes and partitions the disk, writes Windows to it, applies the tweaks it can and restarts. Windows finishes setup on its own, with no setup screens, and stops at the sign-in screen.
-5. Sign in. A console window applies every selected tweak again inside the running Windows (a minute or two), then the PC restarts once if a tweak needs it. After that you're done.
+   ```
+   winforge --prepare-usb E:
+   ```
 
-Notes:
+   | option | effect |
+   |---|---|
+   | `--iso <path>` | ISO file, or folder of ISOs, to use |
+   | `--drivers <dir>` | folder of `.inf` drivers to load while installing |
+   | `--capture` | save this PC's name, region, keyboards, timezone and Wi-Fi to a config |
+   | `--scrub` | only erase the setup answer file from the stick; run without it to create it again |
 
-- **Wipe choices:** *Quick* removes the partition table (old data is still recoverable). *Overwrite* writes zeros over the whole disk. *Secure erase* asks the drive's firmware to erase itself (NVMe Sanitize/Format or ATA SANITIZE) and refuses drives that can't. *Preserve* skips the wipe and keeps your selected old files in `C:\Windows.old`. The default is secure erase for SSDs, overwrite for hard disks, quick when unknown.
-- **Edition and activation:** you pick the edition from the ISO and no product key is written. Activate afterwards with your digital license or MAS.
-- **Language:** Windows keeps the ISO's language; your region and keyboards are set for the account.
-- **BitLocker** (optional): the disk is prepared in WinPE, and at first sign-in winforge adds the TPM (or TPM+PIN) protector, saves the recovery password to a file on the stick and turns protection on. The export path is relative to the stick root (a leading drive letter is ignored), and winforge finds the stick by volume ID and label at first sign-in, so it works whatever drive letter the stick gets.
+2. Boot the target PC from the stick and pick the ISO. winforge starts instead of Windows Setup.
+3. Pick the disk, what to do with the old data, the edition, tweaks and a username and password. Check the summary and press `Enter`.
+4. Leave the PC alone. It restarts, signs in once by itself to finish the tweaks, restarts again and stops at the normal sign-in screen.
 
-Example `deploy-config.toml`:
+| old data | effect |
+|---|---|
+| Preserve | keeps your files and moves them to `C:\Windows.old`; preselected when the disk has Windows |
+| Fast | erases the disk in seconds; files may be recoverable with special tools |
+| Secure | erases everything for good; can take hours on a big hard drive |
+
+**Preserve** keeps user folders, app data, installed programs' files and other folders on the drive. Windows itself, caches and temporary files are removed, and programs have to be installed again. PC name, region, keyboard, timezone, Wi-Fi and username carry over unless you change them. The new account owns everything in `Windows.old`; a second reinstall creates `Windows.old.000`. If copying Windows fails, the old Windows is put back.
+
+**Disk encryption** has three settings:
+
+| setting | effect |
+|---|---|
+| Automatic | clean install: off. Preserve: stays as it was |
+| On | turns on BitLocker and saves the recovery key to `winforge-bitlocker-recovery.txt` on the stick; needs a TPM and an edition other than Home |
+| Off | no encryption; an encrypted disk gets decrypted |
+
+To preserve files from a BitLocker disk, winforge needs its recovery key. It looks for a saved key on the stick and otherwise asks you to type it.
+
+`s` on the summary saves your choices to the stick, without the password, and fills them in next time. `t` on the first screen switches to a command prompt.
+
+Windows keeps the language of the ISO. No product key is written, so activate afterwards.
+
+### Unattended install
+
+Put a config at `ventoy\winforge\deploy-config.toml` on the stick. **The install then starts and wipes the disk without asking.**
 
 ```toml
 pc_name = "WINFORGE-PC"
-locale = "English (United States)"  # name or tag such as en-US
-keyboard = "US;German"              # names separated by ;, or ids like 0409:00000409
+locale = "en-US"
+keyboard = "US;German"              # names or ids such as 0409:00000409
 timezone = "UTC"
-wipe = "quick"                      # quick | overwrite | secure-erase
-encryption = "none"                 # none | bitlocker
-
-[bitlocker]                         # only with encryption = "bitlocker"
-pin = "123456"                      # optional, 6-20 digits; omit for TPM only
-export = 'winforge-bitlocker-recovery.txt'  # path on the USB stick; no drive letter needed
-show_on_screen = false
+wipe = "fast"                       # fast | secure
+encryption = "auto"                 # auto | none | bitlocker
 
 [disk]
-number = 0                          # or model = "..." / serial = "..."
+number = 0                          # or model = "..."
 
 [layout]
 mode = "whole"                      # whole | split | keep-other-disks | advanced
+# c_size_gb = 200                   # required for split and advanced
 
 [credentials]
 username = "user"
 password = "secret"
 
-[edition]                           # optional, defaults to Pro
+[edition]                           # optional, default is Pro
 name = "Windows 11 Pro"             # or index = 6
+
+[wifi]                              # optional
+ssid = "MyNetwork"
+password = "wifi-password"
 
 [tweaks]                            # optional
 packs = ["privacy"]
 ids = ["context-menu-new", "wallpaper-black"]
+
+# With encryption = "bitlocker":
+# [bitlocker]
+# pin = "123456"                    # 6-20 digits; leave out for TPM only
+# export = 'winforge-bitlocker-recovery.txt'   # path on the stick
+# show_on_screen = false
 ```
 
-## Command line
+A config made with `--capture` has an empty password and no disk or tweaks. Fill those in before using it.
+
+## Build
+
+Cross-compile from Linux with Rust, the `x86_64-pc-windows-gnu` target and mingw-w64. Tests also need Wine.
 
 ```
-winforge                                   open the tweak screen
-winforge --list                            every tweak and whether it's applied
-winforge --select <names>... --apply --yes apply tweaks
-winforge --select <names>... --reset --yes undo tweaks
-winforge --preset std --apply --yes        apply a preset
-winforge --winget-repair                   install or repair winget
-winforge --prepare-usb <drive>             set up a Ventoy stick for installs
-winforge --help                            everything else, including install options
+rustup target add x86_64-pc-windows-gnu
+git clone --recursive https://github.com/MoguchiyDuh/winforge.git
+cd winforge
+cargo build --release -p winforge
+cargo test --workspace
 ```
 
-Names are tweak ids (see `--list`), `<category>:all`, or `all`. `--jobs <n>` sets parallel workers (default 4). Without administrator rights, `--list` and `--prepare-usb` work, and `--apply` or `--reset` run only tweaks for your own user and skip the rest with a warning. Undo information for them stays in `%LOCALAPPDATA%\winforge\journal.json` until the next elevated run moves it to the shared journal. Exit codes: `0` ok, `1` something failed, `2` bad arguments.
-
-## Logs
-
-winforge and live-killer share one logger: timestamped records in `logs\winforge.log`. On a USB stick the log sits next to the exe (`ventoy\winforge\logs\winforge.log` on the prepared stick); on an installed system it is always `C:\ProgramData\winforge\logs\winforge.log`, wherever the exe runs. This covers tweak runs, app installs, the USB install, WinPE, the first sign-in run (with the status of every tweak at the end) and BitLocker setup. Over 2 MB the log moves to `winforge.log.old` at the next start. Only one winforge runs at a time; a second one exits with "winforge is already running". `--verbose` adds the output of every tool. If something goes wrong, this file is what to send.
+The result is `target/x86_64-pc-windows-gnu/release/winforge.exe`. In an existing clone, run `git submodule update --init --recursive` first.
 
 ## Pitfalls
 
-- **Maximum and Defender:** turn **Tamper Protection** off in Windows Security first, or the Defender tweaks refuse to run. Defender is switched off during one automatic Safe Mode restart; that's on purpose.
-- **Maximum and anti-cheat:** Maximum turns off VBS and the hypervisor. Games whose anti-cheat requires them won't start, and neither will WSL2, Hyper-V or Windows Sandbox. Untick `vbs-hvci-off` if you need any of them.
-- **Tweaks apply to the admin account that runs winforge.** If you elevate with a different admin's password, per-user tweaks land in that profile; winforge warns you.
-- Some Windows 11 taskbar settings are protected and can't be written; the row then shows as failed. Change them in Settings.
-- Windows doesn't let programs change default apps: pick "Open with → Windows Photo Viewer" yourself once.
-- winforge takes no restore point. One-way tweaks are permanent.
-- GitHub apps use GitHub's anonymous API (60 requests per hour); after that their status shows as unknown.
-- winget 1.30+ won't update or remove per-user packages from an elevated window; do that from a normal window.
-- **USB install:** UEFI/GPT only, and the chosen disk is wiped. `deploy-config.toml` keeps the account password in plain text, so delete it after the install. Windows 11 Home still needs internet to finish setup. Tweaks that download Windows components (WSL, classic Notepad/Media Player, OpenSSH server) need internet at first sign-in. BitLocker in WinPE needs `WinPE-WMI` and `WinPE-SecureStartup` in `boot.wim`; winforge checks before wiping anything.
+**Tweaks**
 
-## Building
+- Turn off Tamper Protection in Windows Security before applying the Defender tweaks. They restart the PC once in Safe Mode.
+- Maximum turns off VBS and the hypervisor. WSL2, Hyper-V, Windows Sandbox and some anti-cheats stop working; untick `vbs-hvci-off` to keep them.
+- winforge makes no restore point.
+- Per-user tweaks go to the account that runs winforge, which may not be yours if you elevate with another admin's password.
+- Without admin rights, only per-user tweaks run.
+- Windows blocks changes to some Windows 11 taskbar settings and to default apps. Set those in Settings.
 
-Cross-compiles from Linux with mingw-w64 and the `x86_64-pc-windows-gnu` Rust target (`.cargo/config.toml` sets the target and static CRT):
+**Apps**
 
-```
-git clone --recursive https://github.com/MoguchiyDuh/winforge.git
-cd winforge
-cargo build --release -p winforge  # target/x86_64-pc-windows-gnu/release/winforge.exe
-cargo test --workspace             # runs under Wine; touches only Wine's registry
-```
+- Apps need internet. GitHub allows 60 anonymous requests an hour; after that, status shows as unknown.
+- winget 1.30+ can't update or remove per-user packages from an elevated window. Use a normal one.
+- Portable GitHub apps are installed in `%LOCALAPPDATA%\Programs\winforge` and added to your PATH.
 
-Existing clone: `git submodule update --init --recursive` (MAS is a submodule).
+**USB install**
 
-## How it works
+- UEFI/GPT only.
+- Windows can delete `Windows.old` by itself (Disk Cleanup, Storage Sense). Move what you need out of it.
+- Preserve removes the old Windows before copying the new one when less than 32 GB is free. It can't be put back then, but your files stay.
+- Keep the recovery key file somewhere safe. The stick may hold the only copy.
+- `deploy-config.toml` stores passwords in plain text. Delete it after the install.
+- Windows 11 Home still needs internet to finish setup, as do WSL, OpenSSH server and other tweaks that download Windows components.
+- BitLocker can't be turned on while a bootable DVD is in the PC. If setting it up fails, the drive is decrypted again and a note appears on the desktop.
+- BitLocker needs `WinPE-WMI` and `WinPE-SecureStartup` in `boot.wim`. This is checked before the wipe.
 
-- **Tweaks are data.** Each category is a TOML file in `crates/tool/packs/`. A tweak is a list of actions (registry value, service start type, scheduled task, AppX package, file, PowerShell command), each with an `apply` and a `reset` value; commands also have a `check` script that reports the state. `crates/tool/build.rs` validates every pack and app file and embeds them, so a broken TOML fails the build, not the run.
-- **Running tweaks:** `crates/tool/src/executor.rs` runs tweaks on parallel workers. Tweaks that touch the same registry keys wait for each other, and Windows component changes (AppX, DISM) run one at a time. `crates/tool/src/journal.rs` saves each original value before the first change. `crates/tool/src/status.rs` reads the current state for the list.
-- **UI:** `crates/tool/src/tui/` is a ratatui terminal UI. The normal screen and the USB install screens share the same tweak list (`crates/tool/src/tui/tweaklist.rs`).
-- **USB install:** `crates/tool/src/deploy/` runs in WinPE: `preflight.rs` checks everything before touching the disk, then `steps.rs` runs the steps in order: wipe (`wipe.rs`), partition, `DISM /Apply-Image`, drivers, offline tweaks into the image's registry hives (`offline_tweaks.rs`, `crates/tool/src/offline/`), boot files, WinRE and the answer file (`crates/tool/src/unattend/`). The answer file only has the `specialize` and `oobeSystem` passes; it creates the local account, skips every setup screen and runs `winforge-firstboot.cmd` at the first sign-in to re-apply the tweaks.
-- **Undo across the install:** values saved in WinPE are taken over by the first account the first time winforge runs there, so undo after an install restores Windows' stock values.
+## Logs and saved data
 
-Repository: `crates/tool/` holds the program (`src/`), tweak categories (`packs/`), app groups (`apps/`), embedded PowerShell helpers (`scripts/`), embedded files (`assets/`), and the MAS submodule (`mas/`); `crates/shared/` holds shared Windows helpers used by winforge and plugins.
+| path | contents |
+|---|---|
+| `C:\ProgramData\winforge\logs\winforge.log` | log on an installed system |
+| `ventoy\winforge\logs\winforge.log` | log on the USB stick |
+| `C:\ProgramData\winforge\journal.json` | original values used by undo |
+| `%LOCALAPPDATA%\winforge\journal.json` | the same, from runs without admin rights |
 
 ## Credits
 
-Activation is the unmodified [MAS](https://github.com/massgravel/Microsoft-Activation-Scripts) script by massgravel (GPL-3.0), embedded and launched as-is.
+Activation uses the unmodified [MAS](https://github.com/massgravel/Microsoft-Activation-Scripts) script by massgravel (GPL-3.0).

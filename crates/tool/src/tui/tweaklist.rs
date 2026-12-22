@@ -79,8 +79,8 @@ impl TweakList {
         if self.packs.is_empty() {
             return;
         }
-        let next = (self.category as i64 + delta as i64)
-            .clamp(0, self.packs.len() as i64 - 1) as usize;
+        let next = (self.category as i64 + i64::from(delta)).clamp(0, self.packs.len() as i64 - 1)
+            as usize;
         self.set_category(next);
     }
 
@@ -108,8 +108,11 @@ impl TweakList {
             self.cursor = 0;
             return;
         }
-        let current = positions.iter().position(|&pos| pos >= self.cursor).unwrap_or(0);
-        let next = (current as i64 + delta as i64).clamp(0, positions.len() as i64 - 1);
+        let current = positions
+            .iter()
+            .position(|&pos| pos >= self.cursor)
+            .unwrap_or(0);
+        let next = (current as i64 + i64::from(delta)).clamp(0, positions.len() as i64 - 1);
         self.cursor = positions[next as usize];
     }
 
@@ -172,15 +175,9 @@ impl TweakList {
     }
 
     pub fn toggle_hovered(&mut self) -> Option<String> {
-        let Some((category, tweak_index)) = self.hovered() else {
-            return None;
-        };
-        let Some(pack) = self.packs.get(category) else {
-            return None;
-        };
-        let Some(tweak) = pack.tweak.get(tweak_index) else {
-            return None;
-        };
+        let (category, tweak_index) = self.hovered()?;
+        let pack = self.packs.get(category)?;
+        let tweak = pack.tweak.get(tweak_index)?;
         if !self.selectable(tweak) {
             return Some(String::from(self.not_applicable));
         }

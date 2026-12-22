@@ -9,10 +9,10 @@ mod undo;
 pub use command::{CommandSpec, Tool};
 pub use deploy::{
     PartitionPlan, RECOVERY_PARTITION_NUMBER, VolumeLetters, WinreSetup, bcdboot_command,
-    diskpart_script, hide_recovery_script, release_letters_for, winre_setup_plan,
+    diskpart_script, hide_recovery_script, release_letter_scripts, winre_setup_plan,
 };
 pub use dism::{
-    ProvisionedAppx, appx_commands, appx_pattern_matches, apply_image_command, capability_command,
+    ProvisionedAppx, apply_image_command, appx_commands, appx_pattern_matches, capability_command,
     feature_command, get_provisioned_appx_command, parse_provisioned_appx,
     remove_provisioned_appx_command,
 };

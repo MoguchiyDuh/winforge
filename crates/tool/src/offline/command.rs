@@ -17,7 +17,6 @@ impl Tool {
             Tool::Bcdboot => "bcdboot",
         };
     }
-
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

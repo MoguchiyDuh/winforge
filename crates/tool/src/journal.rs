@@ -7,12 +7,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
 use serde::{Deserialize, Serialize};
+use winreg::RegKey;
+use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE};
 
 use crate::action::{Outcome, registry, service, task};
+use crate::schema::{Action, ServiceStart};
 use shared::paths;
 use shared::storage;
-use crate::schema::{Action, ServiceStart};
-
 
 pub use shared::time::{now_rfc3339, rfc3339_from_unix};
 
@@ -41,6 +42,15 @@ pub enum State {
     Registry(RegistryState),
     Service(ServiceState),
     Task(TaskState),
+}
+
+impl State {
+    pub fn restorable(&self) -> bool {
+        return !matches!(
+            self,
+            State::Service(ServiceState::Absent) | State::Task(TaskState::Absent)
+        );
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,7 +111,7 @@ pub enum TaskState {
     Absent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Msg {
     Capture {
         key: String,
@@ -112,6 +122,7 @@ pub enum Msg {
         key: String,
     },
     Flush,
+    Sync(Sender<Result<(), String>>),
 }
 
 #[derive(Debug)]
@@ -122,7 +133,7 @@ pub struct Journal {
 
 impl Journal {
     pub fn open(path: PathBuf) -> Result<Journal, String> {
-        let data = match fs::read_to_string(&path) {
+        let mut data = match fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str::<JournalFile>(&text)
                 .map_err(|err| format!("journal {} is corrupt: {err}", path.display()))?,
             Err(err) if err.kind() == ErrorKind::NotFound => JournalFile {
@@ -140,6 +151,7 @@ impl Journal {
                 data.version
             ));
         }
+        data.entries.retain(|_, entry| entry.state.restorable());
         return Ok(Journal { path, data });
     }
 
@@ -175,13 +187,7 @@ impl Journal {
         return self.capture_at(key, tweak, state, now_rfc3339());
     }
 
-    pub fn capture_at(
-        &mut self,
-        key: String,
-        tweak: &str,
-        state: State,
-        captured: String,
-    ) -> bool {
+    pub fn capture_at(&mut self, key: String, tweak: &str, state: State, captured: String) -> bool {
         if self.data.entries.contains_key(&key) {
             return false;
         }
@@ -228,11 +234,9 @@ impl Journal {
 
     pub fn apply(&mut self, msg: &Msg) -> bool {
         return match msg {
-            Msg::Capture { key, tweak, state } => {
-                self.capture(key.clone(), tweak, state.clone())
-            }
+            Msg::Capture { key, tweak, state } => self.capture(key.clone(), tweak, state.clone()),
             Msg::Restored { key } => self.take(key).is_some(),
-            Msg::Flush => false,
+            Msg::Flush | Msg::Sync(_) => false,
         };
     }
 
@@ -294,16 +298,22 @@ impl Writer {
 
 pub fn run(mut journal: Journal, rx: Receiver<Msg>) {
     loop {
-        let msg = match rx.recv() {
-            Ok(msg) => msg,
-            Err(_) => return,
+        let Ok(msg) = rx.recv() else {
+            return;
         };
-        journal.apply(&msg);
-        while let Ok(next) = rx.try_recv() {
-            journal.apply(&next);
+        let mut waiting = Vec::new();
+        for msg in std::iter::once(msg).chain(rx.try_iter()) {
+            journal.apply(&msg);
+            if let Msg::Sync(reply) = msg {
+                waiting.push(reply);
+            }
         }
-        if let Err(err) = journal.save() {
+        let saved = journal.save();
+        if let Err(err) = &saved {
             log::error!(target: "journal", "journal save failed: {err}");
+        }
+        for reply in waiting {
+            let _ = reply.send(saved.clone());
         }
     }
 }
@@ -313,13 +323,15 @@ pub fn default_path() -> PathBuf {
 }
 
 pub fn user_path() -> PathBuf {
-    let base = env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            env::var_os("USERPROFILE")
-                .map(|profile| PathBuf::from(profile).join("AppData").join("Local"))
-                .unwrap_or_else(|| paths::system_drive_path(r"Users\Default\AppData\Local"))
-        });
+    let base = env::var_os("LOCALAPPDATA").map_or_else(
+        || {
+            env::var_os("USERPROFILE").map_or_else(
+                || paths::system_drive_path(r"Users\Default\AppData\Local"),
+                |profile| PathBuf::from(profile).join("AppData").join("Local"),
+            )
+        },
+        PathBuf::from,
+    );
     return base.join("winforge").join(FILE_NAME);
 }
 
@@ -329,16 +341,14 @@ pub fn user_path_for_sid(sid: &str) -> Option<PathBuf> {
     {
         return Some(user_path());
     }
-    use winreg::RegKey;
-    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE};
-    let subkey = format!(
-        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}"
-    );
+    let subkey = format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}");
     let key = RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey_with_flags(subkey, KEY_QUERY_VALUE)
         .ok()?;
     let raw: String = key.get_value("ProfileImagePath").ok()?;
-    let profile = PathBuf::from(crate::winget::expand_percent(&raw, &|name| env::var(name).ok()));
+    let profile = PathBuf::from(crate::winget::expand_percent(&raw, &|name| {
+        env::var(name).ok()
+    }));
     return Some(
         profile
             .join("AppData")
@@ -421,9 +431,20 @@ pub fn created_key_paths(action: &Action, state: &State) -> Vec<String> {
     };
 }
 
+pub fn created_prefixes(key: &str, state: &State) -> Vec<String> {
+    let State::Registry(RegistryState::Absent { created, .. }) = state else {
+        return Vec::new();
+    };
+    return key
+        .rsplit_once('\\')
+        .map(|(path, _)| shared::registry::created_paths(path, created))
+        .unwrap_or_default();
+}
+
 pub fn sweep_created(paths: &[String]) -> Vec<String> {
     return registry::sweep_created(paths);
-}pub fn task_key(path: &str, name: &str) -> String {
+}
+pub fn task_key(path: &str, name: &str) -> String {
     let full = if path.ends_with('\\') {
         format!("{path}{name}")
     } else {
@@ -441,8 +462,7 @@ mod tests {
     fn nanos() -> u128 {
         return SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|diff| diff.as_nanos())
-            .unwrap_or(0);
+            .map_or(0, |diff| diff.as_nanos());
     }
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -513,11 +533,7 @@ mod tests {
 
     #[test]
     fn hkcu_is_normalised_to_hku_sid() {
-        let key = registry_key(
-            r"HKCU\Software\Winforge\Test",
-            "Value",
-            Some("S-1-5-21-1"),
-        );
+        let key = registry_key(r"HKCU\Software\Winforge\Test", "Value", Some("S-1-5-21-1"));
         assert_eq!(key, r"reg:hku\s-1-5-21-1\software\winforge\test\value");
     }
 
@@ -634,7 +650,8 @@ mod tests {
 
     #[test]
     fn json_shape_matches_spec() {
-        let value = serde_json::to_value(State::Registry(RegistryState::Dword { data: 5 })).unwrap();
+        let value =
+            serde_json::to_value(State::Registry(RegistryState::Dword { data: 5 })).unwrap();
         assert_eq!(
             value,
             serde_json::json!({"kind": "registry", "type": "dword", "data": 5})
@@ -672,7 +689,8 @@ mod tests {
             absent_service,
             serde_json::json!({"kind": "service", "type": "absent"})
         );
-        let task = serde_json::to_value(State::Task(TaskState::Present { enabled: false })).unwrap();
+        let task =
+            serde_json::to_value(State::Task(TaskState::Present { enabled: false })).unwrap();
         assert_eq!(
             task,
             serde_json::json!({"kind": "task", "type": "present", "enabled": false})
@@ -811,9 +829,9 @@ mod tests {
         assert!(journal.apply(&Msg::Restored {
             key: String::from("task:a"),
         }));
-        assert!(journal.apply(&Msg::Restored {
+        assert!(!journal.apply(&Msg::Restored {
             key: String::from("task:a"),
-        }) == false);
+        }));
         assert!(journal.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -836,7 +854,13 @@ mod tests {
         assert!(path.exists());
         assert!(!storage::temp_path(&path).exists());
         let loaded = Journal::open(path.clone()).unwrap();
-        assert_eq!(loaded.entries(), journal.entries());
+        let restorable: BTreeMap<String, Entry> = journal
+            .entries()
+            .iter()
+            .filter(|(_, entry)| entry.state.restorable())
+            .map(|(key, entry)| (key.clone(), entry.clone()))
+            .collect();
+        assert_eq!(loaded.entries(), &restorable);
         assert_eq!(loaded.path(), path.as_path());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -880,7 +904,10 @@ mod tests {
         writer.capture(
             String::from("svc:one"),
             "tweak-a",
-            State::Service(ServiceState::Absent),
+            State::Service(ServiceState::Present {
+                start: ServiceStart::Disabled,
+                delayed: Some(false),
+            }),
         );
         writer.capture(
             String::from("svc:one"),
@@ -902,7 +929,13 @@ mod tests {
         assert_eq!(journal.len(), 1);
         let entry = journal.get("svc:one").unwrap();
         assert_eq!(entry.tweak, "tweak-a");
-        assert_eq!(entry.state, State::Service(ServiceState::Absent));
+        assert_eq!(
+            entry.state,
+            State::Service(ServiceState::Present {
+                start: ServiceStart::Disabled,
+                delayed: Some(false),
+            })
+        );
         assert!(!journal.contains("task:two"));
         let _ = fs::remove_dir_all(&dir);
     }

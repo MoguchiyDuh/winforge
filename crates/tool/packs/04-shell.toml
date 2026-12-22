@@ -713,6 +713,7 @@ reset = 2
 [[tweak.action]]
 type = "registry"
 os = "11"
+build = "26100"
 path = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
 name = "SearchOnTaskbarMode"
 regtype = "dword"

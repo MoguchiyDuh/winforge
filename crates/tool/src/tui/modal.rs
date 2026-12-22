@@ -121,7 +121,11 @@ pub fn summarize(packs: &[Pack], items: &[TweakRef]) -> TweakSummary {
 
 pub fn body(verb: &str, summary: &TweakSummary, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
-    let noun = if summary.count == 1 { "tweak" } else { "tweaks" };
+    let noun = if summary.count == 1 {
+        "tweak"
+    } else {
+        "tweaks"
+    };
     let category = if summary.categories.len() == 1 {
         "category"
     } else {
@@ -178,9 +182,7 @@ pub fn list_lines(label: &str, values: &[String], width: usize) -> Vec<String> {
     let mut first = true;
     for value in values {
         let separator = if first { "" } else { ", " };
-        if current.chars().count() + separator.len() + value.chars().count() > width
-            && !first
-        {
+        if current.chars().count() + separator.len() + value.chars().count() > width && !first {
             lines.push(current);
             current = format!("  {value}");
             first = false;
@@ -220,6 +222,7 @@ pub enum Modal {
     FullLog,
     FullAbout,
     Quit,
+    Usb,
     Unavailable {
         lines: Vec<String>,
     },
@@ -246,14 +249,8 @@ pub fn journal_lines(message: &str) -> Vec<String> {
 
 pub fn common_help_lines() -> Vec<(String, String)> {
     let lines: Vec<(String, String)> = vec![
-        (
-            String::from("↑↓"),
-            String::from("Move up and down"),
-        ),
-        (
-            String::from("←→ / Tab"),
-            String::from("Move between panes"),
-        ),
+        (String::from("↑↓"), String::from("Move up and down")),
+        (String::from("←→ / Tab"), String::from("Move between panes")),
         (
             String::from("[ / ]"),
             String::from("Previous or next category"),
@@ -263,23 +260,20 @@ pub fn common_help_lines() -> Vec<(String, String)> {
             String::from("Toggle the highlighted tweak"),
         ),
         (
-            String::from("A / Shift+A"),
+            String::from("a / A"),
             String::from("Select all in this category / everywhere"),
         ),
-        (
-            String::from("C / 0"),
-            String::from("Clear the selection"),
-        ),
+        (String::from("c / 0"), String::from("Clear the selection")),
         (
             String::from("1 / 2 / 3"),
-            String::from("Choose Minimal / Standard / Maximum (also M / S / Shift+M)"),
+            String::from("Choose Minimal / Standard / Maximum (also m / s / M)"),
         ),
         (
-            String::from("I"),
+            String::from("i"),
             String::from("Show or hide the About pane"),
         ),
         (
-            String::from("Shift+I"),
+            String::from("I"),
             String::from("Open the full-screen About pane (↑↓ scroll, mouse wheel scrolls)"),
         ),
         (
@@ -287,17 +281,11 @@ pub fn common_help_lines() -> Vec<(String, String)> {
             String::from("Open the full-screen log (↑↓ scroll, ←→ pan, mouse wheel scrolls)"),
         ),
         (
-            String::from("Ctrl+E / Ctrl+Y"),
+            String::from("Ctrl+e / Ctrl+y"),
             String::from("Scroll the About pane down or up"),
         ),
-        (
-            String::from("?"),
-            String::from("Show this help"),
-        ),
-        (
-            String::from("Ctrl+C"),
-            String::from("Quit immediately"),
-        ),
+        (String::from("?"), String::from("Show this help")),
+        (String::from("Ctrl+c"), String::from("Quit immediately")),
     ];
     return lines;
 }
@@ -309,14 +297,14 @@ pub fn help_lines() -> Vec<(String, String)> {
         2,
         (
             String::from("Home / End"),
-            String::from("Go to the top or bottom (also GG / G)"),
+            String::from("Go to the top or bottom (also gg / G)"),
         ),
     );
     lines.insert(
         3,
         (
             String::from("PgDn / PgUp"),
-            String::from("Move half a page down or up (also Ctrl+D / Ctrl+U)"),
+            String::from("Move half a page down or up (also Ctrl+d / Ctrl+u)"),
         ),
     );
     lines.insert(
@@ -331,7 +319,7 @@ pub fn help_lines() -> Vec<(String, String)> {
         String::from("Apply the selection or the highlighted row"),
     ));
     lines.push((
-        String::from("U"),
+        String::from("u"),
         String::from("Undo the selection or the highlighted row"),
     ));
     lines.push((
@@ -339,15 +327,16 @@ pub fn help_lines() -> Vec<(String, String)> {
         String::from("Search names, IDs and descriptions (matches are highlighted)"),
     ));
     lines.push((
-        String::from("N / Shift+N"),
+        String::from("n / N"),
         String::from("Next or previous match (Enter keeps it, Esc clears search)"),
     ));
+    lines.push((String::from("R"), String::from("Check every status again")));
     lines.push((
-        String::from("R"),
-        String::from("Check every status again"),
+        String::from("p"),
+        String::from("Prepare a Ventoy USB stick with winforge"),
     ));
     lines.push((
-        String::from("Q / Esc"),
+        String::from("q / Esc"),
         String::from("Quit (asks first while tweaks are selected)"),
     ));
     lines.push((
@@ -359,7 +348,7 @@ pub fn help_lines() -> Vec<(String, String)> {
         String::from("In Apps: install from the fallback source, if available"),
     ));
     lines.push((
-        String::from("R"),
+        String::from("r"),
         String::from("In Apps: install or repair WinGet"),
     ));
     lines.push((
@@ -505,7 +494,11 @@ reset = 1
         };
         let lines = body("Undo", &summary, 80);
         assert_eq!(lines[0], "Undo 1 tweak in 1 category");
-        assert!(lines.iter().any(|line| line.contains("1 File Explorer restart")));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("1 File Explorer restart"))
+        );
     }
 
     #[test]
@@ -520,7 +513,8 @@ reset = 1
 
     #[test]
     fn journal_lines_name_the_problem_and_the_file() {
-        let message = String::from("journal C:\\ProgramData\\winforge\\journal.json is corrupt: EOF");
+        let message =
+            String::from("journal C:\\ProgramData\\winforge\\journal.json is corrupt: EOF");
         let lines = journal_lines(&message);
         let text = lines.join(" ");
         assert!(text.contains("can't be read"));
@@ -558,9 +552,28 @@ reset = 1
             .collect::<Vec<_>>()
             .join(" ");
         for key in [
-            "↑↓", "←→ / Tab", "Home / End", "PgDn / PgUp", "Ctrl+E / Ctrl+Y", "{ / }", "[ / ]",
-            "Space", "A / Shift+A", "C / 0", "1 / 2 / 3", "Enter", "U", "/", "N / Shift+N", "I",
-            "Shift+I", "L", "R", "?", "Q / Esc", "Ctrl+C",
+            "↑↓",
+            "←→ / Tab",
+            "Home / End",
+            "PgDn / PgUp",
+            "Ctrl+e / Ctrl+y",
+            "{ / }",
+            "[ / ]",
+            "Space",
+            "a / A",
+            "c / 0",
+            "1 / 2 / 3",
+            "Enter",
+            "u",
+            "/",
+            "n / N",
+            "I",
+            "i",
+            "L",
+            "R",
+            "?",
+            "q / Esc",
+            "Ctrl+c",
         ] {
             assert!(text.contains(key), "missing {key}");
         }

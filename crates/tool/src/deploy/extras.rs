@@ -1,19 +1,24 @@
-use crate::deploy::config::{DeployConfig, WifiConfig, WipeMode};
-use crate::sys::ps_quote;
+use crate::deploy::config::{DeployConfig, WifiConfig};
+use windows_sys::Win32::Security::Cryptography::{
+    BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+};
+
 use crate::deploy::intl::{resolve_keyboard_value, resolve_locale_value};
 use crate::deploy::letters::normalize_volume;
-use crate::deploy::disks::Bus;
+use crate::sys::ps_quote;
 use crate::unattend::{Element, document};
 
 pub const WIFI_PROFILE_RELATIVE: &str = r"ProgramData\winforge\wifi.xml";
+pub const WIFI_FOLDER_RELATIVE: &str = r"ProgramData\winforge\wifi";
+pub const WIFI_FOLDER_LINES: [&str; 2] = [
+    "for %%f in (\"%ProgramData%\\winforge\\wifi\\*.xml\") do netsh wlan add profile filename=\"%%f\" user=all",
+    "rd /s /q \"%ProgramData%\\winforge\\wifi\" >nul 2>&1",
+];
 pub const WIFI_PROFILE_BOOTED: &str = r"%ProgramData%\winforge\wifi.xml";
 pub const DEFAULT_SYSTEM_VOLUME: &str = "C:";
 pub const FVE_POLICY_PATH: &str = r"HKLM\SOFTWARE\Policies\Microsoft\FVE";
-pub const FVE_PIN_POLICY: [(&str, u32); 3] = [
-    ("UseAdvancedStartup", 1),
-    ("UseTPM", 2),
-    ("UseTPMPIN", 2),
-];
+pub const FVE_PIN_POLICY: [(&str, u32); 3] =
+    [("UseAdvancedStartup", 1), ("UseTPM", 2), ("UseTPMPIN", 2)];
 pub const BITLOCKER_FIRSTBOOT_RELATIVE: &str = r"Windows\Setup\Scripts\winforge-bitlocker.ps1";
 
 const PC_NAME_FORBIDDEN: &str = "{|}~[\\]^':;<=>?@!\"#$%`()+/.,*&";
@@ -77,9 +82,7 @@ impl ExtraCommand {
         for arg in &self.args {
             let quote = arg.is_empty()
                 || arg.chars().any(|ch| {
-                    ch.is_whitespace()
-                        || ch == '"'
-                        || matches!(ch, '&' | '|' | '<' | '>' | '^')
+                    ch.is_whitespace() || ch == '"' || matches!(ch, '&' | '|' | '<' | '>' | '^')
                 });
             if quote {
                 parts.push(format!("\"{}\"", arg.replace('"', "\\\"")));
@@ -93,45 +96,6 @@ impl ExtraCommand {
             None => line,
         };
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MediaKind {
-    Hdd,
-    Ssd,
-    Unknown,
-}
-
-pub fn classify_media(bus: Bus, model: &str) -> MediaKind {
-    let lowered = model.to_ascii_lowercase();
-    let looks_ssd = lowered.contains("ssd")
-        || lowered.contains("nvme")
-        || lowered.contains("solid state")
-        || lowered.contains("m.2");
-    let looks_hdd = lowered.contains("hdd")
-        || lowered.contains("hard disk")
-        || lowered.contains("hard drive");
-    return match bus {
-        Bus::Nvme => MediaKind::Ssd,
-        Bus::Ata | Bus::Scsi | Bus::Sas | Bus::Sata => {
-            if looks_ssd {
-                MediaKind::Ssd
-            } else if looks_hdd {
-                MediaKind::Hdd
-            } else {
-                MediaKind::Unknown
-            }
-        }
-        Bus::Unknown | Bus::Usb | Bus::Raid | Bus::Virtual | Bus::Other(_) => MediaKind::Unknown,
-    };
-}
-
-pub fn default_wipe_mode(media: MediaKind) -> WipeMode {
-    return match media {
-        MediaKind::Ssd => WipeMode::SecureErase,
-        MediaKind::Hdd => WipeMode::Overwrite,
-        MediaKind::Unknown => WipeMode::Quick,
-    };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +142,8 @@ impl RecoveryKeyExport {
 pub struct BitLockerPlan {
     pub preprovision: ExtraCommand,
     pub firstboot_script: String,
+    pub recovery_password: String,
+    pub saved_key_script: String,
     pub firstboot_lines: Vec<String>,
     pub export: RecoveryKeyExport,
     pub info: Vec<String>,
@@ -210,10 +176,23 @@ pub fn bitlocker_plan(
         BitLockerProtector::Tpm => None,
         BitLockerProtector::TpmPin(pin) => Some(validate_pin(pin)?),
     };
-    let firstboot_script =
-        bitlocker_firstboot_script(&system_volume, pin.as_deref(), export, export_file.as_deref());
+    let firstboot_script = bitlocker_firstboot_script(
+        &system_volume,
+        pin.as_deref(),
+        "",
+        export,
+        export_file.as_deref(),
+    );
+    let recovery_password = new_recovery_password()?;
+    let saved_key_script = bitlocker_firstboot_script(
+        &system_volume,
+        pin.as_deref(),
+        &recovery_password,
+        export,
+        None,
+    );
     let firstboot_lines = bitlocker_firstboot_lines();
-    let mut secrets = Vec::new();
+    let mut secrets = vec![recovery_password.clone()];
     if let Some(pin) = pin {
         secrets.push(pin);
     }
@@ -226,6 +205,8 @@ pub fn bitlocker_plan(
     return Ok(BitLockerPlan {
         preprovision,
         firstboot_script,
+        recovery_password,
+        saved_key_script,
         firstboot_lines,
         export: normalized_export,
         info: vec![
@@ -325,8 +306,15 @@ fn bitlocker_firstboot_lines() -> Vec<String> {
         String::from(
             "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%SystemRoot%\\Setup\\Scripts\\winforge-bitlocker.ps1\"",
         ),
+        String::from("if errorlevel 1 set \"WINFORGE_BITLOCKER_FAILED=1\""),
         String::from(
-            "if errorlevel 1 echo [%date% %time%] ERROR bitlocker: BitLocker setup failed at first sign-in>>\"%ProgramData%\\winforge\\logs\\winforge.log\"",
+            "if defined WINFORGE_BITLOCKER_FAILED echo [%date% %time%] ERROR bitlocker: BitLocker setup failed at first sign-in, turning BitLocker off>>\"%ProgramData%\\winforge\\logs\\winforge.log\"",
+        ),
+        String::from(
+            "if defined WINFORGE_BITLOCKER_FAILED manage-bde -off %SystemDrive% >>\"%ProgramData%\\winforge\\logs\\winforge.log\" 2>&1",
+        ),
+        String::from(
+            "if defined WINFORGE_BITLOCKER_FAILED echo BitLocker could not be turned on, so this drive is being decrypted and is not protected. See %ProgramData%\\winforge\\logs\\winforge.log>\"%PUBLIC%\\Desktop\\BitLocker is off.txt\"",
         ),
         String::from(
             "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"$p = Join-Path $env:SystemRoot 'Setup\\Scripts\\winforge-bitlocker.ps1'; if (Test-Path -LiteralPath $p) { try { $n = (Get-Item -LiteralPath $p).Length; [IO.File]::WriteAllBytes($p, (New-Object byte[] $n)) } catch {}; Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }\"",
@@ -356,12 +344,14 @@ fn render_placeholders(template: &str, values: &[(&str, String)]) -> String {
 fn bitlocker_firstboot_script(
     system_volume: &str,
     pin: Option<&str>,
+    recovery_password: &str,
     export: &RecoveryKeyExport,
     export_file: Option<&str>,
 ) -> String {
     let values = [
         ("__WF_VOLUME__", ps_quote(system_volume)),
         ("__WF_PIN__", ps_quote(pin.unwrap_or(""))),
+        ("__WF_RECOVERY_PASSWORD__", ps_quote(recovery_password)),
         ("__WF_EXPORT_FILE__", ps_quote(export_file.unwrap_or(""))),
         (
             "__WF_EXPORT_GUID__",
@@ -373,17 +363,22 @@ fn bitlocker_firstboot_script(
         ),
         (
             "__WF_SHOW_ON_SCREEN__",
-            String::from(if export.show_on_screen { "$true" } else { "$false" }),
+            String::from(if export.show_on_screen {
+                "$true"
+            } else {
+                "$false"
+            }),
         ),
     ];
     let script = render_placeholders(BITLOCKER_FIRSTBOOT_TEMPLATE, &values);
-    return script.replace('\n', "\r\n");
+    return format!("\u{feff}{}", script.replace('\n', "\r\n"));
 }
 
 const BITLOCKER_FIRSTBOOT_TEMPLATE: &str = r#"$ErrorActionPreference = 'Stop'
 $Volume = $env:SystemDrive
 if (-not $Volume) { $Volume = __WF_VOLUME__ }
 $Pin = __WF_PIN__
+$RecoveryPassword = __WF_RECOVERY_PASSWORD__
 $ExportFile = __WF_EXPORT_FILE__
 $ExportVolumeGuid = __WF_EXPORT_GUID__
 $ExportVolumeLabel = __WF_EXPORT_LABEL__
@@ -391,6 +386,9 @@ $ShowOnScreen = __WF_SHOW_ON_SCREEN__
 $ProgramData = $env:ProgramData
 if (-not $ProgramData) { $ProgramData = Join-Path $env:SystemDrive 'ProgramData' }
 $LogPath = Join-Path $ProgramData 'winforge\logs\winforge.log'
+$RetryTask = 'winforge-bitlocker'
+$RetryPath = Join-Path $env:SystemRoot 'Setup\Scripts\winforge-bitlocker-retry.ps1'
+$Retry = $PSCommandPath -eq $RetryPath
 
 function Write-Log {
     param([string]$Message, [string]$Level = 'INFO')
@@ -565,8 +563,36 @@ function Test-ExpectedProtectors {
     return ($types -contains 'Tpm')
 }
 
+function Test-TpmPresent {
+    try { return [bool](Get-Tpm).TpmPresent } catch { return $false }
+}
+
+function Wait-Tpm {
+    $tries = 1
+    if ($Retry) { $tries = 36 }
+    for ($i = 0; $i -lt $tries; $i++) {
+        if ($i -gt 0) { Start-Sleep -Seconds 5 }
+        $tpm = Get-Tpm
+        if (-not $tpm.TpmPresent) { throw 'this PC has no TPM' }
+        if ($tpm.TpmReady -and $tpm.TpmOwned) { return }
+    }
+    throw 'Windows is not done setting up the TPM'
+}
+
+function Register-Retry {
+    Copy-Item -LiteralPath $PSCommandPath -Destination $RetryPath -Force
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $RetryPath + '"')
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName $RetryTask -Action $action -Trigger $trigger -Settings $settings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+}
+
 $exitCode = 0
 try {
+    if ($Retry) {
+        Unregister-ScheduledTask -TaskName $RetryTask -Confirm:$false
+        Write-Log 'trying again after the restart'
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\manage-bde.exe'))) {
         throw 'manage-bde.exe is missing'
     }
@@ -602,11 +628,13 @@ try {
         Write-Log ('existing key protectors: ' + $oldProtectorIds.Count)
     }
     $addArgs = @('-protectors', '-add', $Volume, '-rp')
+    if ($RecoveryPassword) { $addArgs += $RecoveryPassword }
     if ($Pin) {
         $addArgs += @('-tpmandpin', $Pin)
     } else {
         $addArgs += '-tpm'
     }
+    Wait-Tpm
     Invoke-Bde -Label 'add-key-protector' -Arguments $addArgs
     foreach ($oldId in $oldProtectorIds) {
         if ($oldId) {
@@ -624,7 +652,7 @@ try {
             Write-Log (Redact $exportOutput.Trim())
             throw ('export-recovery-password failed with exit code ' + $exportCode)
         }
-        [System.IO.File]::WriteAllText($exportPath, $exportOutput, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::AppendAllText($exportPath, $env:COMPUTERNAME + "`r`n" + $exportOutput, [System.Text.Encoding]::UTF8)
         Write-Log ('ok export-recovery-password -> ' + $exportPath)
     }
     if ($ShowOnScreen) {
@@ -677,6 +705,21 @@ try {
 } catch {
     Write-Log ('FAILED ' + (Redact $_.Exception.Message)) 'ERROR'
     $exitCode = 1
+    if ($Retry) {
+        $ErrorActionPreference = 'Continue'
+        Write-Log 'BitLocker setup failed again, turning BitLocker off' 'ERROR'
+        & manage-bde.exe -off $Volume 2>&1 | Out-Null
+        Set-Content -LiteralPath (Join-Path $env:PUBLIC 'Desktop\BitLocker is off.txt') -Value ('BitLocker could not be turned on, so this drive is being decrypted and is not protected. See ' + $LogPath)
+    } elseif (Test-TpmPresent) {
+        try {
+            Register-Retry
+            Write-Log 'winforge tries again after the restart' 'WARN'
+            $exitCode = 0
+        } catch {
+            Write-Log ('could not schedule another try: ' + (Redact $_.Exception.Message)) 'ERROR'
+            Remove-Item -LiteralPath $RetryPath -Force -ErrorAction SilentlyContinue
+        }
+    }
 } finally {
     try {
         $selfPath = $PSCommandPath
@@ -699,14 +742,39 @@ try {
 exit $exitCode
 "#;
 
+fn new_recovery_password() -> Result<String, String> {
+    let mut random = [0u8; 16];
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            random.as_mut_ptr(),
+            random.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status != 0 {
+        return Err(format!(
+            "Couldn't create a BitLocker recovery key (0x{status:08X})."
+        ));
+    }
+    let groups: Vec<String> = random
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            let value = u32::from(u16::from_le_bytes(*pair)) * 11;
+            return format!("{value:06}");
+        })
+        .collect();
+    return Ok(groups.join("-"));
+}
+
 fn validate_pin(pin: &str) -> Result<String, String> {
     let trimmed = pin.trim();
     if !(6..=20).contains(&trimmed.chars().count())
         || !trimmed.chars().all(|ch| ch.is_ascii_digit())
     {
-        return Err(String::from(
-            "The BitLocker PIN must be 6 to 20 digits.",
-        ));
+        return Err(String::from("The BitLocker PIN must be 6 to 20 digits."));
     }
     return Ok(trimmed.to_owned());
 }
@@ -733,52 +801,11 @@ pub fn validate_recovery_password(password: &str) -> Result<String, String> {
 pub fn validate_recovery_key_path(path: &str) -> Result<String, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() || trimmed.chars().any(|ch| ch.is_control() || ch == '"') {
-        return Err(String::from("Enter a valid path to the .bek recovery key file."));
+        return Err(String::from(
+            "Enter a valid path to the .bek recovery key file.",
+        ));
     }
     return Ok(trimmed.to_owned());
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UnlockCredential {
-    RecoveryPassword(String),
-    PasswordPrompt,
-    RecoveryKeyFile(String),
-}
-
-pub fn unlock_old_disk(
-    drive: &str,
-    credential: Option<UnlockCredential>,
-) -> Result<ExtraCommand, String> {
-    let drive = normalize_volume(drive, "BitLocker")?;
-    let Some(credential) = credential else {
-        return Err(format!(
-            "Disk {drive} is locked by BitLocker. Provide a recovery password, a .bek recovery key file or a password prompt before keeping your old files."
-        ));
-    };
-    let args = match credential {
-        UnlockCredential::RecoveryPassword(password) => {
-            let password = validate_recovery_password(&password)?;
-            vec![
-                String::from("-unlock"),
-                drive,
-                String::from("-recoverypassword"),
-                password,
-            ]
-        }
-        UnlockCredential::PasswordPrompt => {
-            vec![String::from("-unlock"), drive, String::from("-password")]
-        }
-        UnlockCredential::RecoveryKeyFile(path) => {
-            let path = validate_recovery_key_path(&path)?;
-            vec![
-                String::from("-unlock"),
-                drive,
-                String::from("-recoverykey"),
-                path,
-            ]
-        }
-    };
-    return Ok(ExtraCommand::new(ExtraTool::ManageBde, args).displayed());
 }
 
 pub fn driver_injection_commands(
@@ -871,11 +898,19 @@ pub struct PreseedPlan {
 
 impl PreseedPlan {
     pub fn firstboot_lines(&self) -> Vec<String> {
-        return self
+        let mut lines: Vec<String> = self
             .firstboot_commands
             .iter()
             .map(ExtraCommand::render)
             .collect();
+        if self
+            .files
+            .iter()
+            .any(|file| file.relative_path == WIFI_PROFILE_RELATIVE)
+        {
+            lines.push(format!("del /f /q \"{WIFI_PROFILE_BOOTED}\" >nul 2>&1"));
+        }
+        return lines;
     }
 }
 
@@ -897,7 +932,10 @@ pub fn preseed_plan(config: &DeployConfig) -> Result<PreseedPlan, String> {
             relative_path: String::from(WIFI_PROFILE_RELATIVE),
             contents: xml,
         });
-        firstboot_commands.extend(wifi_commands(WIFI_PROFILE_BOOTED, &wifi.ssid)?);
+        firstboot_commands.extend(wifi_commands(
+            WIFI_PROFILE_BOOTED,
+            &wifi.ssid.replace('%', "%%"),
+        )?);
         if let Some(password) = wifi.password.as_deref()
             && !password.is_empty()
         {
@@ -931,7 +969,9 @@ pub fn wifi_profile_xml(wifi: &WifiConfig) -> Result<String, String> {
     let password = match wifi.password.as_deref() {
         Some(raw) => {
             if raw.is_empty() || raw.chars().any(char::is_control) {
-                return Err(String::from("The Wi-Fi password is empty or contains invalid characters."));
+                return Err(String::from(
+                    "The Wi-Fi password is empty or contains invalid characters.",
+                ));
             }
             if raw.len() < 8 || raw.len() > 63 || !raw.is_ascii() {
                 return Err(String::from(
@@ -962,7 +1002,7 @@ pub fn wifi_profile_xml(wifi: &WifiConfig) -> Result<String, String> {
     let profile = Element::new("WLANProfile")
         .attr(
             "xmlns",
-            "https://www.microsoft.com/networking/WLAN/profile/v1",
+            "http://www.microsoft.com/networking/WLAN/profile/v1",
         )
         .child(Element::leaf("name", ssid))
         .child(
@@ -1013,14 +1053,16 @@ fn validate_pc_name(name: &str) -> Result<String, String> {
         return Err(String::from("Enter a computer name."));
     }
     if trimmed.len() > 15 {
-        return Err(String::from("The computer name must be 15 characters or fewer."));
+        return Err(String::from(
+            "The computer name must be 15 characters or fewer.",
+        ));
     }
     if trimmed
         .chars()
         .any(|ch| ch.is_control() || ch.is_whitespace() || PC_NAME_FORBIDDEN.contains(ch))
     {
         return Err(String::from(
-            "The computer name can't contain spaces or any of {| }~[\\]^\':;<=>?@!\"#$%`()+/.,*&."
+            "The computer name can't contain spaces or any of {| }~[\\]^\':;<=>?@!\"#$%`()+/.,*&.",
         ));
     }
     if trimmed.chars().all(|ch| ch.is_ascii_digit()) {
@@ -1043,8 +1085,7 @@ mod tests {
     use super::*;
     use crate::deploy::config::DeployConfig;
 
-    const RECOVERY_PASSWORD: &str =
-        "668976-510873-597465-719598-358666-463518-550462-075460";
+    const RECOVERY_PASSWORD: &str = "668976-510873-597465-719598-358666-463518-550462-075460";
 
     fn config(text: &str) -> DeployConfig {
         return toml::from_str::<DeployConfig>(text).expect("test config parses");
@@ -1070,41 +1111,11 @@ password = "pass"
     }
 
     #[test]
-    fn media_type_steers_default_wipe_mode() {
-        assert_eq!(default_wipe_mode(MediaKind::Ssd), WipeMode::SecureErase);
-        assert_eq!(default_wipe_mode(MediaKind::Hdd), WipeMode::Overwrite);
-        assert_eq!(default_wipe_mode(MediaKind::Unknown), WipeMode::Quick);
-        assert_eq!(classify_media(Bus::Nvme, "Whatever"), MediaKind::Ssd);
-        assert_eq!(
-            classify_media(Bus::Sata, "Example SSD"),
-            MediaKind::Ssd
-        );
-        assert_eq!(classify_media(Bus::Sata, "Example HDD"), MediaKind::Hdd);
-        assert_eq!(classify_media(Bus::Sata, "Generic Disk"), MediaKind::Unknown);
-        assert_eq!(classify_media(Bus::Ata, "Example Hard Disk"), MediaKind::Hdd);
-        assert_eq!(classify_media(Bus::Ata, "Generic Disk"), MediaKind::Unknown);
-        assert_eq!(classify_media(Bus::Scsi, "Generic Disk"), MediaKind::Unknown);
-        assert_eq!(classify_media(Bus::Sas, "Generic Disk"), MediaKind::Unknown);
-        assert_eq!(classify_media(Bus::Scsi, "Solid State Drive"), MediaKind::Ssd);
-        assert_eq!(classify_media(Bus::Usb, "Flash"), MediaKind::Unknown);
-        return;
-    }
-
-    #[test]
-    fn wipe_mode_parse_label_and_legacy_aliases() {
-        assert_eq!(WipeMode::parse("quick"), Some(WipeMode::Quick));
-        assert_eq!(WipeMode::parse("Overwrite"), Some(WipeMode::Overwrite));
-        assert_eq!(WipeMode::parse("zero-fill"), Some(WipeMode::Overwrite));
-        assert_eq!(WipeMode::parse("zero_fill"), Some(WipeMode::Overwrite));
-        assert_eq!(WipeMode::parse("secure-erase"), Some(WipeMode::SecureErase));
-        assert_eq!(WipeMode::parse("secure_erase"), Some(WipeMode::SecureErase));
-        assert_eq!(WipeMode::parse("crypto-erase"), Some(WipeMode::SecureErase));
-        assert_eq!(WipeMode::parse("crypto_erase"), Some(WipeMode::SecureErase));
-        assert_eq!(WipeMode::parse("clean"), None);
-        assert_eq!(WipeMode::Quick.label(), "quick");
-        assert_eq!(WipeMode::Overwrite.label(), "overwrite");
-        assert_eq!(WipeMode::SecureErase.label(), "secure-erase");
-        return;
+    fn new_recovery_passwords_are_valid_and_differ() {
+        let first = new_recovery_password().unwrap();
+        let second = new_recovery_password().unwrap();
+        assert_eq!(validate_recovery_password(&first).unwrap(), first);
+        assert_ne!(first, second);
     }
 
     #[test]
@@ -1113,30 +1124,30 @@ password = "pass"
             validate_recovery_password(RECOVERY_PASSWORD).unwrap(),
             RECOVERY_PASSWORD
         );
-        assert!(validate_recovery_password(
-            "000000-000000-000000-000000-000000-000000-000000-000000"
-        )
-        .is_ok());
-        assert!(validate_recovery_password(
-            "111111-222222-333333-444444-555555-666666-777777-888888"
-        )
-        .is_err());
-        assert!(validate_recovery_password(
-            "668976-510873-597465-719598-358666-463518-550462-720896"
-        )
-        .is_err());
-        assert!(validate_recovery_password(
-            "668976-510873-597465-719598-358666-463518-550462-123456"
-        )
-        .is_err());
-        assert!(validate_recovery_password(
-            "668976-510873-597465-719598-358666-463518-550462-07546"
-        )
-        .is_err());
-        assert!(validate_recovery_password(
-            "668976-510873-597465-719598-358666-463518-550462-07546a"
-        )
-        .is_err());
+        assert!(
+            validate_recovery_password("000000-000000-000000-000000-000000-000000-000000-000000")
+                .is_ok()
+        );
+        assert!(
+            validate_recovery_password("111111-222222-333333-444444-555555-666666-777777-888888")
+                .is_err()
+        );
+        assert!(
+            validate_recovery_password("668976-510873-597465-719598-358666-463518-550462-720896")
+                .is_err()
+        );
+        assert!(
+            validate_recovery_password("668976-510873-597465-719598-358666-463518-550462-123456")
+                .is_err()
+        );
+        assert!(
+            validate_recovery_password("668976-510873-597465-719598-358666-463518-550462-07546")
+                .is_err()
+        );
+        assert!(
+            validate_recovery_password("668976-510873-597465-719598-358666-463518-550462-07546a")
+                .is_err()
+        );
         return;
     }
 
@@ -1148,13 +1159,20 @@ password = "pass"
             plan.preprovision.render(),
             "manage-bde -on W: -usedspaceonly -skiphardwaretest"
         );
-        assert_eq!(plan.firstboot_lines.len(), 4);
+        assert_eq!(plan.firstboot_lines.len(), 7);
         assert!(plan.firstboot_lines[0].contains("mkdir"));
         assert!(plan.firstboot_lines[1].contains("powershell.exe"));
         assert!(plan.firstboot_lines[1].contains("winforge-bitlocker.ps1"));
         assert!(plan.firstboot_lines[2].contains("if errorlevel 1"));
-        assert!(plan.firstboot_lines[3].contains("WriteAllBytes"));
-        assert!(plan.firstboot_lines[3].contains("Remove-Item"));
+        assert!(plan.firstboot_lines[4].contains("manage-bde -off %SystemDrive%"));
+        assert!(plan.firstboot_lines[5].contains("BitLocker is off.txt"));
+        assert!(
+            plan.firstboot_lines[3..6]
+                .iter()
+                .all(|line| line.starts_with("if defined WINFORGE_BITLOCKER_FAILED "))
+        );
+        assert!(plan.firstboot_lines[6].contains("WriteAllBytes"));
+        assert!(plan.firstboot_lines[6].contains("Remove-Item"));
         let script = &plan.firstboot_script;
         assert!(script.contains("$Volume = $env:SystemDrive"));
         assert!(script.contains("if (-not $Volume) { $Volume = 'C:' }"));
@@ -1163,6 +1181,14 @@ password = "pass"
         assert!(script.contains("$ShowOnScreen = $false"));
         assert!(script.contains("$addArgs = @('-protectors', '-add', $Volume, '-rp')"));
         assert!(script.contains("$addArgs += '-tpm'"));
+        assert!(script.contains("elseif (Test-TpmPresent)"));
+        assert!(script.contains("New-ScheduledTaskTrigger -AtStartup"));
+        let wait = script.rfind("Wait-Tpm").unwrap();
+        assert!(
+            wait < script
+                .find("Invoke-Bde -Label 'add-key-protector'")
+                .unwrap()
+        );
         assert!(script.contains("'-protectors', '-delete', $Volume, '-id', $oldId"));
         assert!(script.contains("Get-ProtectorIds"));
         assert!(script.contains("Test-ExpectedProtectors"));
@@ -1174,7 +1200,7 @@ password = "pass"
         assert!(script.contains("scrub-overwrite-failed"));
         assert!(script.contains(r"logs\winforge.log"));
         assert!(script.contains(" bitlocker: "));
-        assert!(plan.secrets.is_empty());
+        assert_eq!(plan.secrets, std::slice::from_ref(&plan.recovery_password));
         return;
     }
 
@@ -1219,29 +1245,40 @@ password = "pass"
         assert!(script.contains("UseTPMPIN"));
         assert!(script.contains("$ShowOnScreen = $true"));
         assert!(script.contains("manage-bde.exe"));
-        assert_eq!(plan.secrets, vec!["123456"]);
-        assert!(!plan.firstboot_lines.iter().any(|line| line.contains("123456")));
-        assert!(bitlocker_plan(
-            "W:",
-            "C:",
-            &BitLockerProtector::TpmPin(String::from("abc")),
-            &export
-        )
-        .is_err());
-        assert!(bitlocker_plan(
-            "W:",
-            "C:",
-            &BitLockerProtector::TpmPin(String::from("12345")),
-            &export
-        )
-        .is_err());
-        assert!(bitlocker_plan(
-            "W:",
-            "C:",
-            &BitLockerProtector::TpmPin(String::from("123456789012345678901")),
-            &export
-        )
-        .is_err());
+        assert!(plan.secrets.iter().any(|secret| secret == "123456"));
+        assert!(
+            !plan
+                .firstboot_lines
+                .iter()
+                .any(|line| line.contains("123456"))
+        );
+        assert!(
+            bitlocker_plan(
+                "W:",
+                "C:",
+                &BitLockerProtector::TpmPin(String::from("abc")),
+                &export
+            )
+            .is_err()
+        );
+        assert!(
+            bitlocker_plan(
+                "W:",
+                "C:",
+                &BitLockerProtector::TpmPin(String::from("12345")),
+                &export
+            )
+            .is_err()
+        );
+        assert!(
+            bitlocker_plan(
+                "W:",
+                "C:",
+                &BitLockerProtector::TpmPin(String::from("123456789012345678901")),
+                &export
+            )
+            .is_err()
+        );
         return;
     }
 
@@ -1258,9 +1295,11 @@ password = "pass"
         let plan = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &export).unwrap();
         let script = &plan.firstboot_script;
         assert!(script.contains(r"$ExportFile = 'recovery.txt'"));
-        assert!(script.contains(
-            r"$ExportVolumeGuid = '\\?\Volume{11111111-2222-3333-4444-555555555555}\'"
-        ));
+        assert!(
+            script.contains(
+                r"$ExportVolumeGuid = '\\?\Volume{11111111-2222-3333-4444-555555555555}\'"
+            )
+        );
         assert!(script.contains("$ExportVolumeLabel = 'Ventoy'"));
         assert!(script.contains("Resolve-ExportPath"));
         assert!(script.contains("Get-VolumeRoot"));
@@ -1278,14 +1317,18 @@ password = "pass"
     fn bitlocker_plan_fails_without_any_recovery_key_export_destination() {
         let none = RecoveryKeyExport::default();
         let err = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &none).unwrap_err();
-        assert!(err.contains("Save the BitLocker recovery password"), "{err}");
+        assert!(
+            err.contains("Save the BitLocker recovery password"),
+            "{err}"
+        );
         let empty = RecoveryKeyExport::usb_file("  ");
         assert!(bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &empty).is_err());
         let relative = RecoveryKeyExport::usb_file(r"recovery.txt");
         let plan = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &relative).unwrap();
-        assert!(plan
-            .firstboot_script
-            .contains(r"$ExportFile = 'recovery.txt'"));
+        assert!(
+            plan.firstboot_script
+                .contains(r"$ExportFile = 'recovery.txt'")
+        );
         let traversal = RecoveryKeyExport::usb_file(r"..\recovery.txt");
         assert!(bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &traversal).is_err());
         let system = RecoveryKeyExport::usb_file(r"C:\recovery.txt");
@@ -1293,64 +1336,15 @@ password = "pass"
         assert!(err.contains("encrypted Windows drive"), "{err}");
         let both = RecoveryKeyExport::usb_file_and_screen(r"E:\recovery.txt");
         let plan = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &both).unwrap();
-        assert!(plan
-            .firstboot_script
-            .contains(r"$ExportFile = 'recovery.txt'"));
+        assert!(
+            plan.firstboot_script
+                .contains(r"$ExportFile = 'recovery.txt'")
+        );
         assert!(plan.firstboot_script.contains("$ShowOnScreen = $true"));
         let screen_only = RecoveryKeyExport::screen();
         let plan = bitlocker_plan("W:", "C:", &BitLockerProtector::Tpm, &screen_only).unwrap();
         assert!(plan.firstboot_script.contains("$ExportFile = ''"));
         assert!(plan.firstboot_script.contains("$ShowOnScreen = $true"));
-        return;
-    }
-
-    #[test]
-    fn unlock_old_disk_generates_recovery_password_prompt_and_key_commands() {
-        let recovery = unlock_old_disk(
-            "E",
-            Some(UnlockCredential::RecoveryPassword(
-                RECOVERY_PASSWORD.to_owned(),
-            )),
-        )
-        .unwrap();
-        assert_eq!(
-            recovery.render(),
-            format!("manage-bde -unlock E: -recoverypassword {RECOVERY_PASSWORD}")
-        );
-        assert!(recovery.display_output);
-        let prompt = unlock_old_disk("e:", Some(UnlockCredential::PasswordPrompt)).unwrap();
-        assert_eq!(prompt.render(), "manage-bde -unlock e: -password");
-        let key_file = unlock_old_disk(
-            "D:",
-            Some(UnlockCredential::RecoveryKeyFile(
-                r"F:\Backupkeys\recoverykey.bek".to_owned(),
-            )),
-        )
-        .unwrap();
-        assert_eq!(
-            key_file.render(),
-            r"manage-bde -unlock D: -recoverykey F:\Backupkeys\recoverykey.bek"
-        );
-        let missing = unlock_old_disk("E:", None).unwrap_err();
-        assert!(missing.contains("locked by BitLocker"), "{missing}");
-        assert!(unlock_old_disk("", Some(UnlockCredential::PasswordPrompt)).is_err());
-        assert!(unlock_old_disk(
-            "E:",
-            Some(UnlockCredential::RecoveryPassword(String::from("nope")))
-        )
-        .is_err());
-        assert!(unlock_old_disk(
-            "E:",
-            Some(UnlockCredential::RecoveryKeyFile(String::new()))
-        )
-        .is_err());
-        assert!(unlock_old_disk(
-            "E:",
-            Some(UnlockCredential::RecoveryKeyFile(String::from(
-                "F:\\bad\"path.bek"
-            )))
-        )
-        .is_err());
         return;
     }
 
@@ -1372,7 +1366,11 @@ password = "pass"
             commands[1].render(),
             r"dism /Image:W:\ /Add-Driver /Driver:E:\drivers\net\foo.inf"
         );
-        assert!(commands.iter().all(|command| command.tool == ExtraTool::Dism));
+        assert!(
+            commands
+                .iter()
+                .all(|command| command.tool == ExtraTool::Dism)
+        );
         assert!(driver_injection_commands("", &[String::from(r"E:\drivers")]).is_err());
         assert!(driver_injection_commands(r"W:\", &[String::new()]).is_err());
         let spare = driver_injection_commands(r"W:\", &[String::from(r"C:\my drivers")]).unwrap();
@@ -1445,12 +1443,30 @@ password = "wifi-secret"
         assert_eq!(plan.timezone.as_deref(), Some("Pacific Standard Time"));
         assert_eq!(plan.files.len(), 1);
         assert_eq!(plan.files[0].relative_path, WIFI_PROFILE_RELATIVE);
-        assert!(plan.files[0].contents.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"));
-        assert!(plan.files[0].contents.contains("<WLANProfile xmlns=\"https://www.microsoft.com/networking/WLAN/profile/v1\">"));
+        assert!(
+            plan.files[0]
+                .contents
+                .starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
+        );
+        assert!(plan.files[0].contents.contains(
+            "<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">"
+        ));
         assert!(plan.files[0].contents.contains("<name>HomeNet</name>"));
-        assert!(plan.files[0].contents.contains("<authentication>WPA2PSK</authentication>"));
-        assert!(plan.files[0].contents.contains("<encryption>AES</encryption>"));
-        assert!(plan.files[0].contents.contains("<keyMaterial>wifi-secret</keyMaterial>"));
+        assert!(
+            plan.files[0]
+                .contents
+                .contains("<authentication>WPA2PSK</authentication>")
+        );
+        assert!(
+            plan.files[0]
+                .contents
+                .contains("<encryption>AES</encryption>")
+        );
+        assert!(
+            plan.files[0]
+                .contents
+                .contains("<keyMaterial>wifi-secret</keyMaterial>")
+        );
         let lines = plan.firstboot_lines();
         assert_eq!(
             lines,
@@ -1459,6 +1475,7 @@ password = "wifi-secret"
                     r"netsh wlan add profile filename=%ProgramData%\winforge\wifi.xml user=all"
                 ),
                 String::from("netsh wlan connect name=HomeNet"),
+                String::from(r#"del /f /q "%ProgramData%\winforge\wifi.xml" >nul 2>&1"#),
             ]
         );
         assert_eq!(plan.secrets, vec!["wifi-secret"]);
@@ -1505,6 +1522,7 @@ ssid = "Guest&Net"
                     r"netsh wlan add profile filename=%ProgramData%\winforge\wifi.xml user=all"
                 ),
                 String::from(r#"netsh wlan connect "name=Guest&Net""#),
+                String::from(r#"del /f /q "%ProgramData%\winforge\wifi.xml" >nul 2>&1"#),
             ]
         );
         assert!(plan.secrets.is_empty());
@@ -1538,10 +1556,19 @@ ssid = "Guest&Net"
         assert!(validate_locale("en-").is_err());
         assert!(validate_locale("en--US").is_err());
         assert!(validate_locale("en-").is_err());
-        assert_eq!(validate_keyboard(" 0409:00000409 ").unwrap(), "0409:00000409");
-        assert_eq!(validate_keyboard("0409:00000409;0407:00000407").unwrap(), "0409:00000409;0407:00000407");
+        assert_eq!(
+            validate_keyboard(" 0409:00000409 ").unwrap(),
+            "0409:00000409"
+        );
+        assert_eq!(
+            validate_keyboard("0409:00000409;0407:00000407").unwrap(),
+            "0409:00000409;0407:00000407"
+        );
         assert_eq!(validate_keyboard("en-US").unwrap(), "en-US");
-        assert_eq!(validate_keyboard("en-US;0409:00000409").unwrap(), "en-US;0409:00000409");
+        assert_eq!(
+            validate_keyboard("en-US;0409:00000409").unwrap(),
+            "en-US;0409:00000409"
+        );
         assert_eq!(
             validate_keyboard("US;German").unwrap(),
             "0409:00000409;0407:00000407"
@@ -1574,16 +1601,20 @@ ssid = "Guest&Net"
         assert!(validate_timezone("   ").is_err());
         assert!(validate_timezone("UTC\"bad").is_err());
         assert_eq!(validate_timezone(" UTC ").unwrap(), "UTC");
-        assert!(wifi_profile_xml(&WifiConfig {
-            ssid: String::new(),
-            password: None,
-        })
-        .is_err());
-        assert!(wifi_profile_xml(&WifiConfig {
-            ssid: String::from("HomeNet"),
-            password: Some(String::from("short")),
-        })
-        .is_err());
+        assert!(
+            wifi_profile_xml(&WifiConfig {
+                ssid: String::new(),
+                password: None,
+            })
+            .is_err()
+        );
+        assert!(
+            wifi_profile_xml(&WifiConfig {
+                ssid: String::from("HomeNet"),
+                password: Some(String::from("short")),
+            })
+            .is_err()
+        );
         assert!(wifi_commands("", "HomeNet").is_err());
         assert!(wifi_commands(WIFI_PROFILE_BOOTED, "").is_err());
         return;

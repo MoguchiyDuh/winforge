@@ -151,7 +151,11 @@ fn validate_tweak(
         fail(String::from("offline actions require stage = \"offline\""));
     }
     if tweak.stage == Some(Stage::Offline) {
-        if tweak.action.iter().any(|action| matches!(action, Action::Task(_))) {
+        if tweak
+            .action
+            .iter()
+            .any(|action| matches!(action, Action::Task(_)))
+        {
             fail(String::from("offline tweak must not use task actions"));
         }
         if tweak.offline.is_empty() {
@@ -294,11 +298,7 @@ fn validate_offline_capable(action: &Action, fail: &mut dyn FnMut(String)) {
     }
 }
 
-fn validate_offline_action(
-    action: &OfflineAction,
-    oneway: bool,
-    fail: &mut dyn FnMut(String),
-) {
+fn validate_offline_action(action: &OfflineAction, oneway: bool, fail: &mut dyn FnMut(String)) {
     let (kind, has_reset) = match action {
         OfflineAction::Registry(act) => {
             for (field, payload) in [("apply", Some(&act.apply)), ("reset", act.reset.as_ref())] {
@@ -398,7 +398,7 @@ fn action_build_raw(action: &Action) -> Option<&str> {
 fn reg_ok(regtype: RegType, value: &RegistryValue) -> bool {
     return match (regtype, value) {
         (RegType::Dword, RegistryValue::U32(_)) => true,
-        (RegType::Dword, RegistryValue::U64(number)) => *number <= u32::MAX as u64,
+        (RegType::Dword, RegistryValue::U64(number)) => *number <= u64::from(u32::MAX),
         (RegType::Qword, RegistryValue::U32(_) | RegistryValue::U64(_)) => true,
         (RegType::Sz | RegType::ExpandSz, RegistryValue::Str(_)) => true,
         (RegType::MultiSz, RegistryValue::Multi(_)) => true,
@@ -528,9 +528,9 @@ fn owner_key(action: &Action) -> Option<String> {
     return match action {
         Action::Registry(act) => Some(registry_key(&act.path, &act.name, act.os)),
         Action::Service(act) => Some(service_key(&act.name, act.os)),
-        Action::Task(act) => Some(
-            format!("task:{}{}|{}", act.path, act.name, os_key(act.os)).to_lowercase(),
-        ),
+        Action::Task(act) => {
+            Some(format!("task:{}{}|{}", act.path, act.name, os_key(act.os)).to_lowercase())
+        }
         _ => None,
     };
 }
@@ -839,10 +839,7 @@ check = "dism /online /get-featureinfo /featurename:Microsoft-Windows-Subsystem-
             "regtype = \"dword\"\nelevation = \"administrator\"",
         );
         let errors = check("01-privacy.toml", &invalid);
-        assert!(
-            joined(&errors).contains("trustedinstaller"),
-            "{errors:?}"
-        );
+        assert!(joined(&errors).contains("trustedinstaller"), "{errors:?}");
         for (name, oneway, action) in [
             (
                 "service",
@@ -1148,9 +1145,7 @@ preset = "manual"
             "type = \"task\"\npath = '\\X\\'\nname = \"T\"\napply = \"disabled\"\nreset = \"enabled\"",
             "[[tweak.offline]]\ntype = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
         );
-        assert!(
-            joined(&check("01-privacy.toml", &task_override)).contains("task")
-        );
+        assert!(joined(&check("01-privacy.toml", &task_override)).contains("task"));
         let file = offline_tweak(
             "stage = \"offline\"",
             "type = \"file\"\nfrom = \"a.bmp\"\nto = 'C:\\a.bmp'",
@@ -1163,8 +1158,7 @@ preset = "manual"
             "[[tweak.offline]]\ntype = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"B\"\nregtype = \"dword\"\napply = 1\nreset = 0",
         );
         assert!(
-            joined(&check("01-privacy.toml", &no_stage))
-                .contains("offline actions require stage")
+            joined(&check("01-privacy.toml", &no_stage)).contains("offline actions require stage")
         );
         return;
     }
@@ -1233,8 +1227,7 @@ preset = "manual"
             "[[tweak.offline]]\ntype = \"capability\"\nname = \"X\"\napply = \"remove\"\nreset = \"add\"",
         );
         assert!(
-            joined(&check("01-privacy.toml", &reset_on_oneway))
-                .contains("must not have reset")
+            joined(&check("01-privacy.toml", &reset_on_oneway)).contains("must not have reset")
         );
         return;
     }
@@ -1259,36 +1252,28 @@ preset = "manual"
             "[[tweak.offline]]\ntype = \"command\"\napply = \"dism.exe /Enable-Feature /FeatureName:X /All /NoRestart\"\ncheck = \"dism.exe /Get-FeatureInfo /FeatureName:X\"\noffline_safe = true",
         );
         assert!(
-            joined(&check("01-privacy.toml", &dism_enable))
-                .contains("installs online content")
+            joined(&check("01-privacy.toml", &dism_enable)).contains("installs online content")
         );
         let unmarked = offline_tweak(
             "stage = \"offline\"",
             "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
             "[[tweak.offline]]\ntype = \"command\"\napply = \"reg add HKLM\\\\SOFTWARE\\\\Test /v X /t REG_DWORD /d 1 /f\"\nreset = \"reg delete HKLM\\\\SOFTWARE\\\\Test /v X /f\"\ncheck = \"reg query HKLM\\\\SOFTWARE\\\\Test /v X\"",
         );
-        assert!(
-            joined(&check("01-privacy.toml", &unmarked))
-                .contains("offline_safe = true")
-        );
+        assert!(joined(&check("01-privacy.toml", &unmarked)).contains("offline_safe = true"));
         let ps_in_offline = offline_tweak(
             "stage = \"offline\"",
             "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
             "[[tweak.offline]]\ntype = \"command\"\napply = \"powershell.exe -Command exit 0\"\nreset = \"exit 0\"\ncheck = \"exit 0\"\noffline_safe = true",
         );
         assert!(
-            joined(&check("01-privacy.toml", &ps_in_offline))
-                .contains("reg or dism invocation")
+            joined(&check("01-privacy.toml", &ps_in_offline)).contains("reg or dism invocation")
         );
         let not_offline = offline_tweak(
             "stage = \"offline\"",
             "type = \"registry\"\npath = 'HKLM\\SOFTWARE\\Test'\nname = \"A\"\nregtype = \"dword\"\napply = 1\nreset = 0",
             "[[tweak.offline]]\ntype = \"command\"\napply = \"cmd.exe /c echo hi\"\nreset = \"exit 0\"\ncheck = \"exit 0\"\noffline_safe = true",
         );
-        assert!(
-            joined(&check("01-privacy.toml", &not_offline))
-                .contains("reg or dism invocation")
-        );
+        assert!(joined(&check("01-privacy.toml", &not_offline)).contains("reg or dism invocation"));
         return;
     }
 }

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::env;
 use std::fs::{self, File, OpenOptions};
@@ -60,12 +61,14 @@ pub fn register_secret(secret: &str) {
     if trimmed.chars().count() < 4 {
         return;
     }
-    let mut secrets = SECRETS.lock().unwrap_or_else(|err| err.into_inner());
+    let mut secrets = SECRETS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if secrets.iter().any(|existing| existing == trimmed) {
         return;
     }
     secrets.push(trimmed.to_owned());
-    secrets.sort_by(|left, right| right.chars().count().cmp(&left.chars().count()));
+    secrets.sort_by_key(|secret| Reverse(secret.chars().count()));
 }
 
 pub fn register_secrets<'a>(secrets: impl IntoIterator<Item = &'a str>) {
@@ -80,7 +83,7 @@ fn redact_with(secrets: &[String], text: &str) -> String {
         .map(String::as_str)
         .filter(|secret| secret.chars().count() >= 4)
         .collect::<Vec<&str>>();
-    usable.sort_by(|left, right| right.chars().count().cmp(&left.chars().count()));
+    usable.sort_by_key(|secret| Reverse(secret.chars().count()));
     let mut out = text.to_owned();
     for secret in usable {
         out = out.replace(secret, "<redacted>");
@@ -89,7 +92,9 @@ fn redact_with(secrets: &[String], text: &str) -> String {
 }
 
 pub fn redact(text: &str) -> String {
-    let secrets = SECRETS.lock().unwrap_or_else(|err| err.into_inner());
+    let secrets = SECRETS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     return redact_with(&secrets, text);
 }
 
@@ -127,12 +132,7 @@ fn is_winpe() -> bool {
     return root.join("System32").join("winpeshl.exe").is_file();
 }
 
-fn log_dir_for(
-    exe: &Path,
-    winpe: bool,
-    removable: bool,
-    program_data: &Path,
-) -> Option<PathBuf> {
+fn log_dir_for(exe: &Path, winpe: bool, removable: bool, program_data: &Path) -> Option<PathBuf> {
     let parent = exe.parent()?;
     if winpe || shared::paths::is_ventoy_stick_path(exe) || removable {
         return Some(parent.join("logs"));
@@ -148,7 +148,12 @@ pub fn log_dir() -> Option<PathBuf> {
     }
     let exe = env::current_exe().ok()?;
     let removable = shared::paths::is_removable_drive(&exe);
-    return log_dir_for(&exe, is_winpe(), removable, &shared::paths::program_data_dir());
+    return log_dir_for(
+        &exe,
+        is_winpe(),
+        removable,
+        &shared::paths::program_data_dir(),
+    );
 }
 
 fn component(target: &str) -> String {
@@ -184,7 +189,10 @@ static LOGGER: Logger = Logger {
 
 impl Logger {
     fn lock(&self) -> MutexGuard<'_, LogState> {
-        return self.state.lock().unwrap_or_else(|err| err.into_inner());
+        return self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 }
 
@@ -288,8 +296,7 @@ mod tests {
     fn unique_suffix() -> String {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|value| value.as_nanos())
-            .unwrap_or(0);
+            .map_or(0, |value| value.as_nanos());
         return format!("{}-{nanos}", std::process::id());
     }
 
@@ -337,7 +344,10 @@ mod tests {
             .iter()
             .find(|line| line.ends_with(&inner))
             .expect("tagged line missing");
-        assert!(tagged.contains(&format!("tweak:{marker}: {inner}")), "{tagged}");
+        assert!(
+            tagged.contains(&format!("tweak:{marker}: {inner}")),
+            "{tagged}"
+        );
         let plain = lines
             .iter()
             .find(|line| line.ends_with(&outer))

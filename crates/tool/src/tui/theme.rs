@@ -326,7 +326,8 @@ mod tests {
         assert_eq!(log_style(tagged_ok).fg, Some(GREEN));
         let winget = "20261217-081837 winget install Sysinternals [9P7KNL5RWT25] failed: hash does not match";
         assert_eq!(log_style(winget).fg, Some(RED));
-        let bad_exit = "20261217-081837 winget install Sysinternals [9P7KNL5RWT25] exit -1978335215";
+        let bad_exit =
+            "20261217-081837 winget install Sysinternals [9P7KNL5RWT25] exit -1978335215";
         assert_eq!(log_style(bad_exit).fg, Some(RED));
         let good_exit = "20261217-081837 winget install Sysinternals [9P7KNL5RWT25] exit 0";
         assert_eq!(log_style(good_exit).fg, Some(MUTED));
@@ -334,8 +335,7 @@ mod tests {
         assert_eq!(log_style(scan).fg, Some(RED));
         let refresh = "20261217-081837 refresh.ps1 failed: boom";
         assert_eq!(log_style(refresh).fg, Some(RED));
-        let unmatch =
-            "20261217-081837 winget install Sysinternals [Microsoft.Sysinternals.Suite]: Installer hash does not match";
+        let unmatch = "20261217-081837 winget install Sysinternals [Microsoft.Sysinternals.Suite]: Installer hash does not match";
         assert_eq!(log_style(unmatch).fg, Some(RED));
     }
 
@@ -371,7 +371,10 @@ mod tests {
             let (glyph, _) = status_glyph(status);
             assert!(!glyph.is_empty());
         }
-        assert_eq!(status_glyph(Status::Neutral).0, status_glyph(Status::Applied).0);
+        assert_eq!(
+            status_glyph(Status::Neutral).0,
+            status_glyph(Status::Applied).0
+        );
     }
 
     #[test]

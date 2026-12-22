@@ -857,7 +857,7 @@ exit 0
 check = '''
 $pkg = @(Get-AppxPackage -Name 'MicrosoftWindows.Client.WebExperience' -ErrorAction SilentlyContinue)
 $left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*Widget*' })
-if ($pkg.Count -eq 0 -or $left.Count -eq 0) { exit 0 }
+if ($pkg.Count -eq 0 -and $left.Count -eq 0) { exit 0 }
 exit 1
 '''
 

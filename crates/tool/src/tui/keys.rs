@@ -36,6 +36,7 @@ pub enum Command {
     UpdateApps,
     UninstallApps,
     InstallFallback,
+    PrepareUsb,
 }
 
 #[derive(Default)]
@@ -94,10 +95,10 @@ impl Keymap {
             KeyCode::Char(' ') => Some(Command::Toggle),
             KeyCode::Char('a') => Some(Command::SelectCategory),
             KeyCode::Char('A') => Some(Command::SelectAll),
-            KeyCode::Char('c') | KeyCode::Char('0') => Some(Command::Clear),
-            KeyCode::Char('1') | KeyCode::Char('m') => Some(Command::Preset(Tier::Min)),
-            KeyCode::Char('2') | KeyCode::Char('s') => Some(Command::Preset(Tier::Std)),
-            KeyCode::Char('3') | KeyCode::Char('M') => Some(Command::Preset(Tier::Max)),
+            KeyCode::Char('c' | '0') => Some(Command::Clear),
+            KeyCode::Char('1' | 'm') => Some(Command::Preset(Tier::Min)),
+            KeyCode::Char('2' | 's') => Some(Command::Preset(Tier::Std)),
+            KeyCode::Char('3' | 'M') => Some(Command::Preset(Tier::Max)),
             KeyCode::Enter => Some(Command::Apply),
             KeyCode::Char('u') => Some(Command::Undo),
             KeyCode::Char('/') => Some(Command::Search),
@@ -112,6 +113,7 @@ impl Keymap {
             KeyCode::Char('U') => Some(Command::UpdateApps),
             KeyCode::Char('D') => Some(Command::UninstallApps),
             KeyCode::Char('F') => Some(Command::InstallFallback),
+            KeyCode::Char('p') => Some(Command::PrepareUsb),
             KeyCode::Char('q') | KeyCode::Esc => Some(Command::Quit),
             _ => None,
         };
@@ -122,7 +124,7 @@ impl Keymap {
 mod tests {
     use super::*;
 
-    fn key(code: KeyCode) -> KeyEvent {
+    pub(super) fn key(code: KeyCode) -> KeyEvent {
         return KeyEvent::new(code, KeyModifiers::NONE);
     }
 
@@ -133,15 +135,33 @@ mod tests {
     #[test]
     fn navigation_keys() {
         let mut keymap = Keymap::new();
-        assert_eq!(feed(&mut keymap, KeyCode::Char('j')), Some(Command::Move(1)));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('k')), Some(Command::Move(-1)));
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('j')),
+            Some(Command::Move(1))
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('k')),
+            Some(Command::Move(-1))
+        );
         assert_eq!(feed(&mut keymap, KeyCode::Down), Some(Command::Move(1)));
         assert_eq!(feed(&mut keymap, KeyCode::Up), Some(Command::Move(-1)));
         assert_eq!(feed(&mut keymap, KeyCode::Char('G')), Some(Command::Bottom));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('}')), Some(Command::NextGroup));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('{')), Some(Command::PrevGroup));
-        assert_eq!(feed(&mut keymap, KeyCode::Char(']')), Some(Command::NextCategory));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('[')), Some(Command::PrevCategory));
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('}')),
+            Some(Command::NextGroup)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('{')),
+            Some(Command::PrevGroup)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char(']')),
+            Some(Command::NextCategory)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('[')),
+            Some(Command::PrevCategory)
+        );
     }
 
     #[test]
@@ -153,7 +173,10 @@ mod tests {
         assert!(!keymap.pending());
         assert_eq!(feed(&mut keymap, KeyCode::Char('g')), None);
         assert_eq!(feed(&mut keymap, KeyCode::Char('j')), None);
-        assert_eq!(feed(&mut keymap, KeyCode::Char('j')), Some(Command::Move(1)));
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('j')),
+            Some(Command::Move(1))
+        );
     }
 
     #[test]
@@ -175,16 +198,40 @@ mod tests {
     fn selection_and_preset_keys() {
         let mut keymap = Keymap::new();
         assert_eq!(feed(&mut keymap, KeyCode::Char(' ')), Some(Command::Toggle));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('a')), Some(Command::SelectCategory));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('A')), Some(Command::SelectAll));
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('a')),
+            Some(Command::SelectCategory)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('A')),
+            Some(Command::SelectAll)
+        );
         assert_eq!(feed(&mut keymap, KeyCode::Char('c')), Some(Command::Clear));
         assert_eq!(feed(&mut keymap, KeyCode::Char('0')), Some(Command::Clear));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('1')), Some(Command::Preset(Tier::Min)));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('2')), Some(Command::Preset(Tier::Std)));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('3')), Some(Command::Preset(Tier::Max)));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('m')), Some(Command::Preset(Tier::Min)));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('s')), Some(Command::Preset(Tier::Std)));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('M')), Some(Command::Preset(Tier::Max)));
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('1')),
+            Some(Command::Preset(Tier::Min))
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('2')),
+            Some(Command::Preset(Tier::Std))
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('3')),
+            Some(Command::Preset(Tier::Max))
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('m')),
+            Some(Command::Preset(Tier::Min))
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('s')),
+            Some(Command::Preset(Tier::Std))
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('M')),
+            Some(Command::Preset(Tier::Max))
+        );
     }
 
     #[test]
@@ -193,17 +240,44 @@ mod tests {
         assert_eq!(feed(&mut keymap, KeyCode::Enter), Some(Command::Apply));
         assert_eq!(feed(&mut keymap, KeyCode::Char('u')), Some(Command::Undo));
         assert_eq!(feed(&mut keymap, KeyCode::Char('/')), Some(Command::Search));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('n')), Some(Command::SearchNext));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('N')), Some(Command::SearchPrev));
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('n')),
+            Some(Command::SearchNext)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('N')),
+            Some(Command::SearchPrev)
+        );
         assert_eq!(feed(&mut keymap, KeyCode::Char('R')), Some(Command::Rescan));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('i')), Some(Command::ToggleAbout));
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('i')),
+            Some(Command::ToggleAbout)
+        );
         assert_eq!(feed(&mut keymap, KeyCode::Char('?')), Some(Command::Help));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('I')), Some(Command::FullAbout));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('L')), Some(Command::FullLog));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('r')), Some(Command::RepairWinget));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('U')), Some(Command::UpdateApps));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('D')), Some(Command::UninstallApps));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('F')), Some(Command::InstallFallback));
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('I')),
+            Some(Command::FullAbout)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('L')),
+            Some(Command::FullLog)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('r')),
+            Some(Command::RepairWinget)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('U')),
+            Some(Command::UpdateApps)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('D')),
+            Some(Command::UninstallApps)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('F')),
+            Some(Command::InstallFallback)
+        );
     }
 
     #[test]
@@ -216,8 +290,14 @@ mod tests {
     #[test]
     fn focus_keys() {
         let mut keymap = Keymap::new();
-        assert_eq!(feed(&mut keymap, KeyCode::Char('h')), Some(Command::FocusLeft));
-        assert_eq!(feed(&mut keymap, KeyCode::Char('l')), Some(Command::FocusRight));
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('h')),
+            Some(Command::FocusLeft)
+        );
+        assert_eq!(
+            feed(&mut keymap, KeyCode::Char('l')),
+            Some(Command::FocusRight)
+        );
         assert_eq!(feed(&mut keymap, KeyCode::Tab), Some(Command::FocusRight));
     }
 

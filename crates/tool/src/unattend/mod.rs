@@ -17,15 +17,43 @@ impl LogonCommand {
     }
 }
 
+pub(crate) use answer::base64;
 pub use answer::{DeployAnswer, deploy_answer, setup_answer};
-pub use scripts::{FIRSTBOOT_SCRIPT_RELATIVE, firstboot_logon_command, firstboot_script};
+pub use scripts::{
+    FIRSTBOOT_SCRIPT_RELATIVE, FORGET_AUTOLOGON_FLAG, firstboot_logon_command, firstboot_script,
+};
 pub use xml::{Element, document};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::answer::{Answer, Pass};
     use super::xml::escape;
+    use super::*;
+
+    fn utf16le(text: &str) -> Vec<u8> {
+        return text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    }
+
+    #[test]
+    fn auto_logon_keeps_non_ascii_names_and_needs_first_logon_commands() {
+        let answer = |first_logon: &[LogonCommand]| {
+            return deploy_answer(&DeployAnswer {
+                username: "Кирилл & Zoë",
+                password: "пароль",
+                computer_name: None,
+                timezone: None,
+                input_locale: None,
+                locale: None,
+                device_encryption: true,
+                first_logon,
+            });
+        };
+        let xml = answer(&[firstboot_logon_command()]);
+        assert!(xml.contains("<Username>Кирилл &amp; Zoë</Username>"));
+        assert!(!xml.contains("пароль"));
+        assert!(!answer(&[]).contains("<AutoLogon>"));
+        return;
+    }
 
     fn ids(list: &[&str]) -> Vec<String> {
         return list.iter().map(|item| (*item).to_owned()).collect();
@@ -92,6 +120,7 @@ mod tests {
             timezone: Some("UTC"),
             input_locale: None,
             locale: None,
+            device_encryption: true,
             first_logon: &[],
         });
         let expected = format!(
@@ -150,12 +179,17 @@ mod tests {
             timezone: Some("Pacific Standard Time"),
             input_locale: Some("0409:00000409"),
             locale: Some("en-US"),
+            device_encryption: true,
             first_logon: &commands,
         });
         assert!(!xml.contains("windowsPE"));
-        let specialize_start = xml.find("<settings pass=\"specialize\">").expect("specialize");
+        let specialize_start = xml
+            .find("<settings pass=\"specialize\">")
+            .expect("specialize");
         let specialize_tail = &xml[specialize_start..];
-        let specialize_end = specialize_tail.find("  </settings>").expect("specialize close");
+        let specialize_end = specialize_tail
+            .find("  </settings>")
+            .expect("specialize close");
         let specialize = &specialize_tail[..specialize_end];
         assert!(!specialize.contains("<ProductKey>"));
         assert!(specialize.contains("<TimeZone>Pacific Standard Time</TimeZone>"));
@@ -167,11 +201,22 @@ mod tests {
         assert!(!specialize.contains("UILanguage"));
         let oobe_start = xml.find("<settings pass=\"oobeSystem\">").expect("oobe");
         let oobe = &xml[oobe_start..];
-        let intl = oobe.find("<component name=\"Microsoft-Windows-International-Core\"").expect("oobe intl");
-        let shell = oobe.find("<component name=\"Microsoft-Windows-Shell-Setup\"").expect("oobe shell");
+        let intl = oobe
+            .find("<component name=\"Microsoft-Windows-International-Core\"")
+            .expect("oobe intl");
+        let shell = oobe
+            .find("<component name=\"Microsoft-Windows-Shell-Setup\"")
+            .expect("oobe shell");
         assert!(intl < shell);
         assert!(oobe.contains("<Name>Bob &amp; &lt;Co&gt; &quot;x&quot; &apos;y&apos;</Name>"));
-        assert!(oobe.contains("<DisplayName>Bob &amp; &lt;Co&gt; &quot;x&quot; &apos;y&apos;</DisplayName>"));
+        assert!(oobe.contains(
+            "<DisplayName>Bob &amp; &lt;Co&gt; &quot;x&quot; &apos;y&apos;</DisplayName>"
+        ));
+        assert!(oobe.contains(&format!(
+            "<AutoLogon>\n        <Username>Bob &amp; &lt;Co&gt; &quot;x&quot; &apos;y&apos;</Username>\n        <Enabled>true</Enabled>\n        <LogonCount>1</LogonCount>\n        <Password>\n          <Value>{}</Value>\n          <PlainText>false</PlainText>",
+            super::base64(&utf16le("p&ssPassword"))
+        )));
+        assert!(!specialize.contains("<AutoLogon>"));
         assert!(oobe.contains("<FirstLogonCommands>"));
         assert!(oobe.contains("<SynchronousCommand wcm:action=\"add\">"));
         assert!(oobe.contains("<Order>1</Order>"));
@@ -192,15 +237,16 @@ mod tests {
             timezone: None,
             input_locale: None,
             locale: None,
+            device_encryption: true,
             first_logon: &commands,
         });
         assert!(!xml.contains("<ProductKey>"));
         assert!(!xml.contains("<settings pass=\"specialize\">"));
         assert!(!xml.contains("Microsoft-Windows-International-Core"));
         assert!(xml.contains("<Description>Run &lt;a &amp; b&gt;</Description>"));
-        assert!(xml.contains(
-            "<CommandLine>tool &quot;x&quot; &apos;y&apos; &amp; z</CommandLine>"
-        ));
+        assert!(
+            xml.contains("<CommandLine>tool &quot;x&quot; &apos;y&apos; &amp; z</CommandLine>")
+        );
         return;
     }
 
@@ -229,10 +275,15 @@ mod tests {
         );
         let xml = answer.render();
         assert_eq!(
-            xml.matches("<component name=\"Microsoft-Windows-Shell-Setup\"").count(),
+            xml.matches("<component name=\"Microsoft-Windows-Shell-Setup\"")
+                .count(),
             2
         );
-        assert_eq!(xml.matches("<component name=\"Microsoft-Windows-Shell-Setup\"").count(), 2);
+        assert_eq!(
+            xml.matches("<component name=\"Microsoft-Windows-Shell-Setup\"")
+                .count(),
+            2
+        );
         let oobe = xml.find("pass=\"oobeSystem\"").expect("oobe");
         let oobe_block = &xml[oobe..];
         let a = oobe_block.find("<A>1</A>").expect("A");
@@ -265,13 +316,14 @@ mod tests {
         let script = firstboot_script(
             &[String::from("echo setup line")],
             &ids(&["nagle-off", "folder-type-discovery"]),
-            false,
             r"C:\ProgramData\winforge\winforge.exe",
         );
         assert!(script.starts_with("@echo off\r\n"));
         assert!(script.contains("set \"WINFORGE_EXE=C:\\ProgramData\\winforge\\winforge.exe\""));
         assert!(script.contains("set \"WINFORGE_LOG=%WINFORGE_LOG_DIR%\\winforge.log\""));
-        assert!(script.contains(">>\"%WINFORGE_LOG%\" echo [%date% %time%] INFO  first logon: start"));
+        assert!(
+            script.contains(">>\"%WINFORGE_LOG%\" echo [%date% %time%] INFO  first logon: start")
+        );
         let setup = script.find("echo setup line").expect("setup line");
         let apply = script
             .find("\"%WINFORGE_EXE%\" --select nagle-off folder-type-discovery --apply --yes")
@@ -290,23 +342,38 @@ mod tests {
         assert!(script.contains("first logon: tweaks finished with exit code %errorlevel%"));
         assert!(!script.contains("%errorlevel%>>"));
         assert!(script.contains("del /f /q \"%SystemRoot%\\Panther\\AutoUnattend.xml\""));
-        assert!(script.contains("del /f /q \"%SystemRoot%\\Panther\\Unattend\\unattend.xml\""));
-        assert!(!script.to_ascii_lowercase().contains("shutdown"));
+        assert!(script.contains("del /f /q \"%SystemRoot%\\Panther\\Unattend\\*.xml\""));
+        assert!(script.contains("del /f /q \"%SystemRoot%\\Panther\\UnattendGC\\*.xml\""));
+        for trace in [
+            "/v AutoAdminLogon /t REG_SZ /d 0 /f",
+            "/v DefaultPassword /f",
+            "/v AutoLogonCount /f",
+        ] {
+            assert!(script.find(trace).expect(trace) < setup, "{trace}");
+            assert!(script.rfind(trace).expect(trace) > status, "{trace}");
+        }
+        assert!(!script.contains("DefaultUserName"));
+        let forget = script
+            .find("\"%WINFORGE_EXE%\" --forget-autologon")
+            .expect("forget line");
+        assert!(forget < setup);
+        let restart_at = script.find("shutdown /r /t 10").expect("restart");
+        assert!(scrub < restart_at);
         assert!(script.trim_end().ends_with("endlocal"));
 
-        let restart = firstboot_script(&[], &ids(&["vbs-hvci-off"]), true, "x.exe");
-        let restart_at = restart.find("shutdown /r /t 10").expect("restart");
-        assert!(restart.find("Panther\\unattend.xml").unwrap() < restart_at);
-
-        let empty = firstboot_script(&[], &[], false, r"C:\ProgramData\winforge\winforge.exe");
+        let empty = firstboot_script(&[], &[], r"C:\ProgramData\winforge\winforge.exe");
         assert!(!empty.contains("--select"));
         assert!(!empty.contains(":winforge_missing"));
         assert!(empty.contains("del /f /q \"%SystemRoot%\\Panther\\unattend.xml\""));
+        assert!(empty.contains("shutdown /r /t 10"));
         assert_eq!(
             firstboot_logon_command().command_line,
             r#"cmd.exe /c "%SystemRoot%\Setup\Scripts\winforge-firstboot.cmd""#
         );
-        assert_eq!(FIRSTBOOT_SCRIPT_RELATIVE, r"Windows\Setup\Scripts\winforge-firstboot.cmd");
+        assert_eq!(
+            FIRSTBOOT_SCRIPT_RELATIVE,
+            r"Windows\Setup\Scripts\winforge-firstboot.cmd"
+        );
         return;
     }
 }

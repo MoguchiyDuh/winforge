@@ -17,9 +17,7 @@ pub fn is_removable_drive(path: &Path) -> bool {
         return false;
     };
     let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
-    let kind = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide.as_ptr())
-    };
+    let kind = unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide.as_ptr()) };
     return kind == DRIVE_REMOVABLE;
 }
 
@@ -42,17 +40,14 @@ pub fn is_ventoy_stick_path(exe: &Path) -> bool {
 }
 
 pub fn system_drive_path(relative: &str) -> PathBuf {
-    let base = env::var_os("SystemDrive")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:"));
+    let base = env::var_os("SystemDrive").map_or_else(|| PathBuf::from(r"C:"), PathBuf::from);
     return base.join(relative);
 }
 
 pub fn program_data_dir() -> PathBuf {
     return env::var_os("ProgramData")
         .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| system_drive_path("ProgramData"));
+        .map_or_else(|| system_drive_path("ProgramData"), PathBuf::from);
 }
 
 pub fn winforge_dir() -> PathBuf {

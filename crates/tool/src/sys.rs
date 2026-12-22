@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
@@ -14,9 +14,7 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows_sys::Win32::Security::{
-    GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
-};
+use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::System::Console::{
     ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE,
     STD_OUTPUT_HANDLE, SetConsoleMode,
@@ -30,7 +28,7 @@ use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use crate::schema::{Build, Os};
 
 pub use shared::proc::{
-    is_admin, output_text, powershell_exe, run, run_env, system32,
+    is_admin, output_text, powershell_exe, run, run_env, run_watched, system32,
 };
 pub use shared::wide::{from_wide_nul, ps_quote, to_wide};
 
@@ -84,14 +82,16 @@ pub fn run_diskpart_script(script: &str, timeout: Duration) -> Result<Output, St
 }
 
 pub fn rand_suffix() -> String {
-    return format!("{}-{}", std::process::id(), nanos());
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    return format!("{}-{}-{sequence}", std::process::id(), nanos());
 }
 
 pub fn enable_vt() {
     unsafe {
         let handle = GetStdHandle(STD_OUTPUT_HANDLE);
         let mut mode = 0u32;
-        if GetConsoleMode(handle, &mut mode) != 0 {
+        if GetConsoleMode(handle, &raw mut mode) != 0 {
             SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
         }
     }
@@ -101,7 +101,7 @@ pub fn stdin_is_console() -> bool {
     unsafe {
         let handle = GetStdHandle(STD_INPUT_HANDLE);
         let mut mode = 0u32;
-        return GetConsoleMode(handle, &mut mode) != 0;
+        return GetConsoleMode(handle, &raw mut mode) != 0;
     }
 }
 
@@ -146,7 +146,7 @@ pub fn set_origin_sid(sid: Option<String>) {
 }
 
 pub fn origin_sid() -> Option<String> {
-    return ORIGIN_SID.get().and_then(|sid| sid.clone());
+    return ORIGIN_SID.get().and_then(std::clone::Clone::clone);
 }
 
 pub fn foreign_user_warning() -> Option<String> {
@@ -163,26 +163,26 @@ pub fn foreign_user_warning() -> Option<String> {
 pub fn current_user_sid() -> Option<String> {
     unsafe {
         let mut token = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) == 0 {
             return None;
         }
         let mut needed = 0u32;
-        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &raw mut needed);
         let mut buf = vec![0u64; (needed as usize).div_ceil(8).max(1)];
         let ok = GetTokenInformation(
             token,
             TokenUser,
-            buf.as_mut_ptr() as *mut core::ffi::c_void,
+            buf.as_mut_ptr().cast::<core::ffi::c_void>(),
             (buf.len() * 8) as u32,
-            &mut needed,
+            &raw mut needed,
         );
         CloseHandle(token);
         if ok == 0 {
             return None;
         }
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let user = &*buf.as_ptr().cast::<TOKEN_USER>();
         let mut wide: *mut u16 = std::ptr::null_mut();
-        if ConvertSidToStringSidW(user.User.Sid, &mut wide) == 0 || wide.is_null() {
+        if ConvertSidToStringSidW(user.User.Sid, &raw mut wide) == 0 || wide.is_null() {
             return None;
         }
         let mut len = 0usize;
@@ -190,7 +190,7 @@ pub fn current_user_sid() -> Option<String> {
             len += 1;
         }
         let sid = String::from_utf16_lossy(std::slice::from_raw_parts(wide, len));
-        LocalFree(wide as *mut core::ffi::c_void);
+        LocalFree(wide.cast::<core::ffi::c_void>());
         return Some(sid);
     }
 }
@@ -206,7 +206,9 @@ pub fn claim_instance() -> Result<(), String> {
             if code == ERROR_ACCESS_DENIED {
                 return Err(String::from("winforge is already running."));
             }
-            return Err(format!("Couldn't create the single-instance lock: error {code}."));
+            return Err(format!(
+                "Couldn't create the single-instance lock: error {code}."
+            ));
         }
         if code == ERROR_ALREADY_EXISTS {
             CloseHandle(handle);
@@ -266,7 +268,9 @@ pub fn elevate(args: &[String]) -> Result<(), String> {
         if result as isize > 32 {
             return Ok(());
         }
-        return Err(String::from("Administrator rights are needed. Approve the Windows prompt and try again."));
+        return Err(String::from(
+            "Administrator rights are needed. Approve the Windows prompt and try again.",
+        ));
     }
 }
 
@@ -361,17 +365,17 @@ fn run_script_on(
     extra_args: &[&str],
     timeout: Duration,
 ) -> Result<Output, String> {
-    let path = write_temp("winforge-ps", "ps1", script.as_bytes())?;
-    let mut line = format!("& \"{}\"", path.to_string_lossy());
+    let path = write_temp("winforge-ps", "ps1", format!("\u{feff}{script}").as_bytes())?;
+    let mut line = format!("& {}", ps_quote(&path.to_string_lossy()));
     for arg in extra_args {
         if is_switch(arg) {
             line.push(' ');
             line.push_str(arg);
             continue;
         }
-        line.push_str(&format!(" \"{}\"", arg.replace('"', "")));
+        line.push(' ');
+        line.push_str(&ps_quote(arg));
     }
-    line.push('\n');
     let result = match lane {
         Lane::Job => ps_host_run(&line, timeout),
         Lane::Scan => ps_host_run_scan(&line, timeout),
@@ -389,7 +393,7 @@ fn is_switch(arg: &str) -> bool {
 
 const PS_MARKER: &str = "__WF_RC__";
 const PS_EOF: &str = "__WF_EOF__";
-const PS_BOOTSTRAP: &str = "while ($true) { $p = [Console]::In.ReadLine(); if ($null -eq $p) { break }; $global:LASTEXITCODE = 0; try { Invoke-Expression $p 2>&1 | ForEach-Object { \"$_\" } } catch { $_ | Out-String; $global:LASTEXITCODE = 1 }; \"__WF_RC__$($global:LASTEXITCODE)\" }";
+const PS_BOOTSTRAP: &str = "while ($true) { $p = [Console]::In.ReadLine(); if ($null -eq $p) { break }; $p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p)); $global:LASTEXITCODE = 0; try { Invoke-Expression $p 2>&1 | ForEach-Object { \"$_\" } } catch { $_ | Out-String; $global:LASTEXITCODE = 1 }; \"__WF_RC__$($global:LASTEXITCODE)\" }";
 
 pub const POOL_SIZE: usize = 4;
 pub const SCAN_SLOTS: usize = 2;
@@ -505,8 +509,9 @@ impl PsExec for PsHost {
         if let Ok(mut guard) = self.buf.lock() {
             guard.clear();
         }
-        self.err_offset = fs::metadata(&self.err_path).map(|meta| meta.len()).unwrap_or(0);
-        if self.stdin.write_all(line.as_bytes()).is_err() || self.stdin.flush().is_err() {
+        self.err_offset = fs::metadata(&self.err_path).map_or(0, |meta| meta.len());
+        let encoded = format!("{}\n", crate::unattend::base64(line.as_bytes()));
+        if self.stdin.write_all(encoded.as_bytes()).is_err() || self.stdin.flush().is_err() {
             return Err(PsExecError::Dead);
         }
         let code: i32 = match self.rx.recv_timeout(timeout) {
@@ -534,9 +539,8 @@ impl PsExec for PsHost {
 }
 
 fn read_stderr_tail(path: &Path, offset: &mut u64) -> Vec<u8> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(_) => return Vec::new(),
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
     };
     let start = usize::try_from(*offset).unwrap_or(0).min(bytes.len());
     *offset = bytes.len() as u64;
@@ -574,7 +578,7 @@ impl Drop for HostCheckout<'_> {
                 .pool
                 .state
                 .lock()
-                .unwrap_or_else(|err| err.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.busy[self.index] = false;
             if self.job {
                 state.job_active = state.job_active.saturating_sub(1);
@@ -584,8 +588,10 @@ impl Drop for HostCheckout<'_> {
     }
 }
 
-fn lock_slot<'a>(slot: &'a Mutex<Option<Box<dyn PsExec>>>) -> MutexGuard<'a, Option<Box<dyn PsExec>>> {
-    return slot.lock().unwrap_or_else(|err| err.into_inner());
+fn lock_slot(slot: &Mutex<Option<Box<dyn PsExec>>>) -> MutexGuard<'_, Option<Box<dyn PsExec>>> {
+    return slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 }
 
 fn lane_slots(lane: Lane) -> std::ops::Range<usize> {
@@ -633,7 +639,7 @@ impl HostPool {
         let mut state = self
             .state
             .lock()
-            .unwrap_or_else(|err| err.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             match lane {
                 Lane::Job => {
@@ -646,7 +652,7 @@ impl HostPool {
                     state = self
                         .ready
                         .wait(state)
-                        .unwrap_or_else(|err| err.into_inner());
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     state.job_waiting -= 1;
                 }
                 Lane::Scan => {
@@ -656,8 +662,7 @@ impl HostPool {
                     }
                     if state.job_active == 0
                         && state.job_waiting == 0
-                        && let Some(index) =
-                            lane_slots(Lane::Job).find(|&index| !state.busy[index])
+                        && let Some(index) = lane_slots(Lane::Job).find(|&index| !state.busy[index])
                     {
                         state.busy[index] = true;
                         return (index, false);
@@ -665,7 +670,7 @@ impl HostPool {
                     state = self
                         .ready
                         .wait(state)
-                        .unwrap_or_else(|err| err.into_inner());
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                 }
             }
         }
@@ -697,9 +702,9 @@ impl HostCheckout<'_> {
         let mut retried = false;
         loop {
             if self.slot.is_none() {
-                match (self.factory)() {
-                    Ok(host) => *self.slot = Some(host),
-                    Err(err) => return Err(err),
+                {
+                    let host = (self.factory)()?;
+                    *self.slot = Some(host);
                 }
             }
             let Some(host) = self.slot.as_mut() else {
@@ -776,9 +781,8 @@ pub fn pid_running(pid: u32) -> bool {
 
 pub fn cleanup_stale_err_logs() {
     let dir = env::temp_dir();
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
     };
     let now = SystemTime::now();
     for entry in entries.flatten() {
@@ -839,13 +843,8 @@ fn ps_host_run_on(lane: Lane, line: &str, timeout: Duration) -> Result<Output, S
     return checkout.exec(line, timeout);
 }
 
-
 pub fn write_temp(prefix: &str, ext: &str, data: &[u8]) -> Result<PathBuf, String> {
-    let path = temp_file(&format!(
-        "{prefix}-{}-{}.{ext}",
-        std::process::id(),
-        nanos()
-    ));
+    let path = temp_file(&format!("{prefix}-{}.{ext}", rand_suffix()));
     fs::write(&path, data).map_err(|err| format!("Couldn't write {}: {err}.", path.display()))?;
     return Ok(path);
 }
@@ -855,10 +854,9 @@ pub fn temp_file(name: &str) -> PathBuf {
 }
 
 fn nanos() -> u128 {
-    return SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as u128 * 1_000_000_000 + d.subsec_nanos() as u128)
-        .unwrap_or(0);
+    return SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| {
+        u128::from(d.as_secs()) * 1_000_000_000 + u128::from(d.subsec_nanos())
+    });
 }
 
 pub use crate::logger::{
@@ -890,7 +888,10 @@ mod tests {
         fn exec(&mut self, line: &str, timeout: Duration) -> Result<Output, PsExecError> {
             let _ = timeout;
             {
-                let mut dead = self.dead.lock().unwrap_or_else(|err| err.into_inner());
+                let mut dead = self
+                    .dead
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if *dead > 0 {
                     *dead -= 1;
                     return Err(PsExecError::Dead);
@@ -911,7 +912,9 @@ mod tests {
         let spawns: Arc<Mutex<Vec<usize>>> = Arc::new(Mutex::new(Vec::new()));
         let counter = Arc::clone(&spawns);
         let factory: Box<HostFactory> = Box::new(move || {
-            let mut seen = counter.lock().unwrap_or_else(|err| err.into_inner());
+            let mut seen = counter
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let id = seen.len();
             seen.push(id);
             let dead = if id == 0 { dead_first } else { 0 };
@@ -932,7 +935,10 @@ mod tests {
         assert_eq!(lane_slots(Lane::Scan), 0..SCAN_SLOTS);
         assert_eq!(lane_slots(Lane::Job), SCAN_SLOTS..POOL_SIZE);
         assert!(lane_slots(Lane::Scan).all(|slot| !lane_slots(Lane::Job).contains(&slot)));
-        assert_eq!(lane_slots(Lane::Scan).count() + lane_slots(Lane::Job).count(), POOL_SIZE);
+        assert_eq!(
+            lane_slots(Lane::Scan).count() + lane_slots(Lane::Job).count(),
+            POOL_SIZE
+        );
     }
 
     #[test]
@@ -1088,11 +1094,17 @@ mod tests {
         assert!(scan_rx.recv_timeout(Duration::from_millis(100)).is_err());
         drop(borrow0);
         assert_eq!(
-            job_rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap(),
+            job_rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .unwrap(),
             "2:job"
         );
         drop(scan0);
-        let scan = scan_rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        let scan = scan_rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
         assert!(scan == "0:scan" || scan == "2:scan", "{scan}");
         drop(scan1);
         drop(borrow1);
@@ -1122,10 +1134,7 @@ mod tests {
         let factory: Box<HostFactory> = Box::new(|| Err(String::from("no powershell")));
         let pool = HostPool::with_factory(factory);
         let mut host = pool.checkout(Lane::Job);
-        assert_eq!(
-            host.exec("x", TIMEOUT_PROBE).unwrap_err(),
-            "no powershell"
-        );
+        assert_eq!(host.exec("x", TIMEOUT_PROBE).unwrap_err(), "no powershell");
     }
 
     #[test]
@@ -1167,7 +1176,10 @@ mod tests {
 
     impl Drop for DropHost {
         fn drop(&mut self) {
-            *self.0.lock().unwrap_or_else(|err| err.into_inner()) += 1;
+            *self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
         }
     }
 

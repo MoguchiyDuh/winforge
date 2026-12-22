@@ -3,22 +3,26 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::deploy::carry::CarryCommand;
+use crate::deploy::carry::{BitLockerKey, CarryCommand};
 use crate::deploy::config::WipeMode;
-use crate::deploy::detect::{FirmwareMode, detect_environment};
+use crate::deploy::detect::{FirmwareMode, detect_environment, has_tpm};
 use crate::deploy::disks::{Bus, DiskSource, SystemDisks};
-use crate::deploy::driver::{emit_progress, winpe_bitlocker_components};
-use crate::deploy::extras::{ExtraCommand, ExtraTool};
-use crate::deploy::plan::DeployPlan;
-use crate::deploy::preserve::{CarryProbe, detect_system_carry};
-use crate::offline::{self, CommandSpec, OfflineImage, Tool, VolumeLetters};
-use crate::schema::{
-    AppxAction, CapabilityOp, FeatureOp, RegistryAction, ServiceAction, Tweak,
+use crate::deploy::driver::{
+    clear_percent, emit_percent, emit_progress, winpe_bitlocker_components,
 };
+use crate::deploy::editions::read_editions;
+use crate::deploy::extras::{ExtraCommand, ExtraTool};
+use crate::deploy::old_settings::{self, OldSettings};
+use crate::deploy::plan::DeployPlan;
+use crate::deploy::preserve::{CarryProbe, detect_system_carry, recovery_file_path};
+use crate::deploy::{unlock, windows_old};
+use crate::offline::{self, CommandSpec, OfflineImage, Tool, VolumeLetters};
+use crate::schema::{AppxAction, CapabilityOp, FeatureOp, RegistryAction, ServiceAction, Tweak};
 
 pub trait DeployBackend {
     fn check_image(&mut self, path: &Path) -> Result<(), String>;
     fn check_disk(&mut self, number: u32, model: &str, bytes: u64) -> Result<(), String>;
+    fn is_on_disk(&mut self, path: &str, number: u32) -> Result<bool, String>;
     fn check_uefi(&mut self) -> Result<(), String>;
     fn check_tool(&mut self, _tool: &str) -> Result<(), String> {
         return Ok(());
@@ -27,16 +31,30 @@ pub trait DeployBackend {
     fn check_winpe_components(&mut self) -> Result<(), String> {
         return Ok(());
     }
+    fn has_tpm(&mut self) -> bool;
+    fn image_language(&mut self, path: &Path, index: u32) -> Option<String>;
+    fn save_recovery_key(
+        &mut self,
+        password: &str,
+        file: &str,
+        target_disk: u32,
+        label: &str,
+    ) -> Result<String, String>;
     fn prepare_keep_partition_volumes(
         &mut self,
         _disk: u32,
-        _esp_letter: Option<char>,
+        _esp_letter: char,
         _recovery_letter: char,
-    ) -> Result<u32, String> {
-        return Ok(offline::RECOVERY_PARTITION_NUMBER);
+    ) -> Result<Option<u32>, String> {
+        return Ok(Some(offline::RECOVERY_PARTITION_NUMBER));
     }
-    fn precheck_wipe(&mut self, _disk: u32, _mode: WipeMode, _bus: Option<Bus>) -> Result<(), String> {
-        return Ok(());
+    fn precheck_wipe(
+        &mut self,
+        _disk: u32,
+        _mode: WipeMode,
+        _bus: Option<Bus>,
+    ) -> Result<String, String> {
+        return Ok(String::new());
     }
     fn wipe_disk(
         &mut self,
@@ -51,12 +69,8 @@ pub trait DeployBackend {
         plan: &offline::PartitionPlan,
         letters: &VolumeLetters,
     ) -> Result<(), String>;
-    fn apply_image(
-        &mut self,
-        image_file: &str,
-        index: u32,
-        apply_root: &str,
-    ) -> Result<(), String>;
+    fn apply_image(&mut self, image_file: &str, index: u32, apply_root: &str)
+    -> Result<(), String>;
     fn apply_registry(
         &mut self,
         image: &OfflineImage,
@@ -89,8 +103,7 @@ pub trait DeployBackend {
         image: &OfflineImage,
         spec: &CommandSpec,
     ) -> Result<(), String>;
-    fn seed_journal(&mut self, image: &OfflineImage, tweaks: &[Tweak])
-    -> Result<String, String>;
+    fn seed_journal(&mut self, image: &OfflineImage, tweaks: &[Tweak]) -> Result<String, String>;
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<(), String>;
     fn replace_file(&mut self, path: &str, data: &[u8]) -> Result<(), String> {
         return self.write_file(path, data);
@@ -113,6 +126,12 @@ pub trait DeployBackend {
     fn run_carry_command(&mut self, command: &CarryCommand) -> Result<CarryCommandResult, String>;
     fn path_exists(&mut self, path: &str) -> Result<bool, String>;
     fn detect_carry(&mut self, plan: &DeployPlan) -> Result<Option<CarryProbe>, String>;
+    fn free_old_name(&mut self, root: &str) -> Result<String, String>;
+    fn saved_bitlocker_keys(&mut self, target_disk: u32) -> Vec<BitLockerKey>;
+    fn read_old_settings(&mut self, root: &str) -> OldSettings;
+    fn stash_old_install(&mut self, root: &str, old_root: &str) -> Result<(), String>;
+    fn unstash_old_install(&mut self, root: &str, old_root: &str) -> Result<(), String>;
+    fn prune_old_install(&mut self, root: &str, old_root: &str) -> Result<(), String>;
     fn progress(&mut self, _line: &str) {}
 }
 
@@ -161,7 +180,8 @@ impl DeployBackend for RealBackend {
                 Duration::from_secs(60),
             )?;
             let text = crate::sys::output_text(&output).to_ascii_lowercase();
-            presence.push(output.status.success() && text.contains(&component.to_ascii_lowercase()));
+            presence
+                .push(output.status.success() && text.contains(&component.to_ascii_lowercase()));
         }
         if presence[0] && presence[1] {
             return Ok(());
@@ -177,46 +197,60 @@ impl DeployBackend for RealBackend {
         ));
     }
 
+    fn has_tpm(&mut self) -> bool {
+        return has_tpm();
+    }
+
+    fn image_language(&mut self, path: &Path, index: u32) -> Option<String> {
+        return read_editions(path)
+            .ok()?
+            .into_iter()
+            .find(|edition| edition.index == index)?
+            .language;
+    }
+
+    fn save_recovery_key(
+        &mut self,
+        password: &str,
+        file: &str,
+        target_disk: u32,
+        label: &str,
+    ) -> Result<String, String> {
+        let path = recovery_file_path(file)?;
+        let text = path.to_string_lossy().into_owned();
+        if self.is_on_disk(&text, target_disk)? {
+            return Err(format!("{text} is on the disk that is being encrypted."));
+        }
+        unlock::write_recovery_key(&path, label, password)?;
+        return Ok(text);
+    }
+
     fn prepare_keep_partition_volumes(
         &mut self,
         disk: u32,
-        esp_letter: Option<char>,
+        esp_letter: char,
         recovery_letter: char,
-    ) -> Result<u32, String> {
-        let recovery = crate::deploy::wipe::recovery_partition_number(disk)?.ok_or_else(|| {
+    ) -> Result<Option<u32>, String> {
+        let esp = crate::deploy::wipe::esp_partition_number(disk)?.ok_or_else(|| {
             format!(
-                "Keeping your old files needs an existing WinRE recovery partition (type {}) on disk {disk}. Choose another wipe method or disk layout.",
-                crate::deploy::wipe::RECOVERY_PARTITION_GUID
+                "Disk {disk} has no EFI system partition, so Windows can't boot from it in UEFI mode. Back up your files and choose a wipe instead."
             )
         })?;
+        let recovery = crate::deploy::wipe::recovery_partition_number(disk)?;
         let mut lines = vec![format!("select disk {disk}")];
-        let mut assigned: Vec<char> = Vec::new();
-        if let Some(esp) = esp_letter {
-            let esp_partition = crate::deploy::wipe::esp_partition_number(disk)?.ok_or_else(|| {
-                format!(
-                    "Keeping your old files needs an existing EFI system partition on disk {disk} to assign letter {}.",
-                    esp.to_ascii_uppercase()
-                )
-            })?;
-            lines.push(format!("select partition {esp_partition}"));
-            lines.push(format!("assign letter=\"{}\"", esp.to_ascii_uppercase()));
-            assigned.push(esp.to_ascii_uppercase());
+        let mut roots: Vec<String> = Vec::new();
+        for (partition, letter) in std::iter::once((esp, esp_letter))
+            .chain(recovery.map(|recovery| (recovery, recovery_letter)))
+        {
+            lines.push(format!("select partition {partition}"));
+            lines.push(format!("assign letter=\"{letter}\""));
+            roots.push(format!("{letter}:\\"));
         }
-        lines.push(format!("select partition {recovery}"));
-        lines.push(format!(
-            "assign letter=\"{}\"",
-            recovery_letter.to_ascii_uppercase()
-        ));
-        assigned.push(recovery_letter.to_ascii_uppercase());
         lines.push(String::from("exit"));
-        let script = format!("{}\r\n", lines.join("\r\n"));
-        self.run_diskpart_script(&script)?;
-        for letter in assigned {
-            let root = format!("{letter}:\\");
+        self.run_diskpart_script(&format!("{}\r\n", lines.join("\r\n")))?;
+        for root in roots {
             if !Path::new(&root).exists() {
-                return Err(format!(
-                    "Can't access volume {root} after keeping the old layout on disk {disk}. Choose another wipe method or disk layout."
-                ));
+                return Err(format!("Can't open volume {root} on disk {disk}."));
             }
         }
         return Ok(recovery);
@@ -225,7 +259,9 @@ impl DeployBackend for RealBackend {
     fn check_disk(&mut self, number: u32, model: &str, bytes: u64) -> Result<(), String> {
         let disks = SystemDisks.list()?;
         let Some(disk) = disks.iter().find(|disk| disk.number == number) else {
-            return Err(format!("Target disk {number} was not found. Check that the right disk is connected."));
+            return Err(format!(
+                "Target disk {number} was not found. Check that the right disk is connected."
+            ));
         };
         if !model.trim().is_empty() && !disk.model.trim().eq_ignore_ascii_case(model.trim()) {
             return Err(format!(
@@ -240,6 +276,19 @@ impl DeployBackend for RealBackend {
             ));
         }
         return Ok(());
+    }
+
+    fn is_on_disk(&mut self, path: &str, number: u32) -> Result<bool, String> {
+        let path = std::path::absolute(path)
+            .map_err(|err| format!("Can't find {path}: {err}."))?
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        return Ok(SystemDisks
+            .list()?
+            .iter()
+            .filter(|disk| disk.number == number)
+            .flat_map(|disk| &disk.volumes)
+            .any(|volume| path.starts_with(&volume.drive.to_ascii_lowercase())));
     }
 
     fn check_uefi(&mut self) -> Result<(), String> {
@@ -266,7 +315,12 @@ impl DeployBackend for RealBackend {
         ));
     }
 
-    fn precheck_wipe(&mut self, disk: u32, mode: WipeMode, bus: Option<Bus>) -> Result<(), String> {
+    fn precheck_wipe(
+        &mut self,
+        disk: u32,
+        mode: WipeMode,
+        bus: Option<Bus>,
+    ) -> Result<String, String> {
         return crate::deploy::wipe::precheck(disk, mode, bus);
     }
 
@@ -295,7 +349,15 @@ impl DeployBackend for RealBackend {
         index: u32,
         apply_root: &str,
     ) -> Result<(), String> {
-        return offline::apply_image(image_file, index, apply_root, offline::TIMEOUT_DISM);
+        let result = offline::apply_image(
+            image_file,
+            index,
+            apply_root,
+            offline::TIMEOUT_DISM,
+            &mut emit_percent,
+        );
+        clear_percent();
+        return result;
     }
 
     fn apply_registry(
@@ -368,11 +430,7 @@ impl DeployBackend for RealBackend {
         return offline::execute_command(spec, timeout);
     }
 
-    fn seed_journal(
-        &mut self,
-        image: &OfflineImage,
-        tweaks: &[Tweak],
-    ) -> Result<String, String> {
+    fn seed_journal(&mut self, image: &OfflineImage, tweaks: &[Tweak]) -> Result<String, String> {
         return offline::write_seed_journal(image, tweaks, None);
     }
 
@@ -423,8 +481,17 @@ impl DeployBackend for RealBackend {
         let dest_dir = Path::new(&plan.recovery_dir);
         fs::create_dir_all(dest_dir)
             .map_err(|err| format!("Can't create {}: {err}.", dest_dir.display()))?;
+        let dest_wim = Path::new(&plan.dest_wim);
+        if dest_wim.exists() {
+            windows_old::remove_entry(dest_wim)
+                .map_err(|err| format!("Can't replace {}: {err}.", plan.dest_wim))?;
+        }
         fs::copy(source, &plan.dest_wim).map_err(|err| {
-            format!("Can't copy {} to {}: {err}.", plan.source_wim, plan.dest_wim)
+            let _ = fs::remove_file(&plan.dest_wim);
+            return format!(
+                "Can't copy {} to {}: {err}.",
+                plan.source_wim, plan.dest_wim
+            );
         })?;
         let program = Path::new(&plan.reagentc_exe);
         let args: Vec<&str> = plan.setreimage_args.iter().map(String::as_str).collect();
@@ -497,20 +564,9 @@ impl DeployBackend for RealBackend {
 
     fn run_carry_command(&mut self, command: &CarryCommand) -> Result<CarryCommandResult, String> {
         let name = command.program.to_ascii_lowercase();
-        let program = match name.as_str() {
-            "cmd" => crate::sys::cmd_exe(),
-            "robocopy" => crate::sys::system32("robocopy.exe"),
-            "takeown" => crate::sys::system32("takeown.exe"),
-            "icacls" => crate::sys::system32("icacls.exe"),
-            "manage-bde" => crate::sys::system32("manage-bde.exe"),
-            other => crate::sys::system32(&format!("{other}.exe")),
-        };
+        let program = crate::sys::system32(&format!("{name}.exe"));
         let args = command.arg_refs();
-        let timeout = match name.as_str() {
-            "robocopy" => Duration::from_secs(6 * 3600),
-            _ => Duration::from_secs(300),
-        };
-        let output = crate::sys::run(&program, &args, timeout)?;
+        let output = crate::sys::run(&program, &args, Duration::from_secs(300))?;
         return Ok(CarryCommandResult {
             code: output.status.code().unwrap_or(-1),
             output: crate::sys::output_text(&output),
@@ -525,6 +581,30 @@ impl DeployBackend for RealBackend {
         return detect_system_carry(plan);
     }
 
+    fn free_old_name(&mut self, root: &str) -> Result<String, String> {
+        return windows_old::free_name(root);
+    }
+
+    fn saved_bitlocker_keys(&mut self, target_disk: u32) -> Vec<BitLockerKey> {
+        return unlock::find_saved_keys(target_disk);
+    }
+
+    fn read_old_settings(&mut self, root: &str) -> OldSettings {
+        return old_settings::read(root);
+    }
+
+    fn stash_old_install(&mut self, root: &str, old_root: &str) -> Result<(), String> {
+        return windows_old::stash(root, old_root);
+    }
+
+    fn unstash_old_install(&mut self, root: &str, old_root: &str) -> Result<(), String> {
+        return windows_old::unstash(root, old_root);
+    }
+
+    fn prune_old_install(&mut self, root: &str, old_root: &str) -> Result<(), String> {
+        return windows_old::prune(root, old_root);
+    }
+
     fn progress(&mut self, line: &str) {
         emit_progress(line);
     }
@@ -535,8 +615,7 @@ pub(crate) fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|err| format!("Can't create {}: {err}.", parent.display()))?;
     }
-    fs::write(path, data)
-        .map_err(|err| format!("Can't write {}: {err}.", path.display()))?;
+    fs::write(path, data).map_err(|err| format!("Can't write {}: {err}.", path.display()))?;
     return Ok(());
 }
 
@@ -546,7 +625,10 @@ pub(crate) fn write_file_atomic(path: &Path, data: &[u8]) -> Result<(), String> 
             .map_err(|err| format!("Can't create {}: {err}.", parent.display()))?;
     }
     let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
-        return Err(format!("Can't write {}: the file name is invalid.", path.display()));
+        return Err(format!(
+            "Can't write {}: the file name is invalid.",
+            path.display()
+        ));
     };
     let temp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
     let write_result = (|| -> Result<(), String> {
@@ -612,10 +694,8 @@ mod tests {
 
     #[test]
     fn atomic_replace_replaces_file_without_leftover_temp() {
-        let dir = std::env::temp_dir().join(format!(
-            "winforge-atomic-{}",
-            crate::sys::rand_suffix()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("winforge-atomic-{}", crate::sys::rand_suffix()));
         let path = dir.join("deploy.log");
         write_file_atomic(&path, b"first").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"first");
@@ -630,8 +710,7 @@ mod tests {
     fn scrub_answer_file_overwrites_and_removes_usb_copy() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|diff| diff.as_nanos())
-            .unwrap_or(0);
+            .map_or(0, |diff| diff.as_nanos());
         let path = std::env::temp_dir().join(format!(
             "winforge-usb-unattend-{}-{nanos}.xml",
             std::process::id()
@@ -642,5 +721,4 @@ mod tests {
         assert!(!scrub_answer_file(&path).unwrap());
         return;
     }
-
 }
