@@ -3,6 +3,7 @@ use std::fmt::Write;
 use super::LogonCommand;
 
 pub const FIRSTBOOT_SCRIPT_RELATIVE: &str = r"Windows\Setup\Scripts\winforge-firstboot.cmd";
+pub const BOOT_WINDOWS_NEXT_ARGS: [&str; 4] = ["/set", "{fwbootmgr}", "bootsequence", "{bootmgr}"];
 const FIRSTBOOT_SCRIPT_PATH: &str = r"%SystemRoot%\Setup\Scripts\winforge-firstboot.cmd";
 pub const FORGET_AUTOLOGON_FLAG: &str = "--forget-autologon";
 const WINLOGON_KEY: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
@@ -92,6 +93,11 @@ pub fn firstboot_script(
     for file in ANSWER_FILES {
         let _ = writeln!(out, "del /f /q \"%SystemRoot%\\{file}\" >nul 2>&1");
     }
+    let _ = writeln!(
+        out,
+        "bcdedit {} >>\"%WINFORGE_LOG%\" 2>&1",
+        BOOT_WINDOWS_NEXT_ARGS.join(" ")
+    );
     log_line(&mut out, "done, restarting to the sign-in screen");
     let _ = writeln!(
         out,

@@ -57,6 +57,10 @@ pub fn bcdboot_exe() -> PathBuf {
     return system32("bcdboot.exe");
 }
 
+pub fn bcdedit_exe() -> PathBuf {
+    return system32("bcdedit.exe");
+}
+
 pub fn run_reg(args: &[&str], timeout: Duration) -> Result<Output, String> {
     return run(&reg_exe(), args, timeout);
 }

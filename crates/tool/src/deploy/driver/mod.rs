@@ -240,9 +240,20 @@ pub(crate) fn execute_with_packs(
             Err(err) => return Err(run.fail(err.context, &err.detail)),
         }
     }
+    let rebooted = options.reboot;
+    if rebooted {
+        run.log.command_text(&format!(
+            "bcdedit {}",
+            crate::unattend::BOOT_WINDOWS_NEXT_ARGS.join(" ")
+        ));
+        if let Err(err) = run.backend.boot_windows_next() {
+            run.log.warn(format!(
+                "Couldn't make the PC start Windows next: {err}. If it starts from the USB stick again, unplug the stick and restart."
+            ));
+        }
+    }
     run.log.info(String::from("Install complete."));
     run.log.flush(run.backend);
-    let rebooted = options.reboot;
     if rebooted && let Err(err) = run.backend.reboot() {
         return Err(run.fail("Couldn't restart the PC", &err));
     }

@@ -20,7 +20,8 @@ impl LogonCommand {
 pub(crate) use answer::base64;
 pub use answer::{DeployAnswer, deploy_answer, setup_answer};
 pub use scripts::{
-    FIRSTBOOT_SCRIPT_RELATIVE, FORGET_AUTOLOGON_FLAG, firstboot_logon_command, firstboot_script,
+    BOOT_WINDOWS_NEXT_ARGS, FIRSTBOOT_SCRIPT_RELATIVE, FORGET_AUTOLOGON_FLAG,
+    firstboot_logon_command, firstboot_script,
 };
 pub use xml::{Element, document};
 
@@ -130,6 +131,15 @@ mod tests {
     <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">
       <ComputerName>PC-01</ComputerName>
       <TimeZone>UTC</TimeZone>
+    </component>
+    <component name=\"Microsoft-Windows-Deployment\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action=\"add\">
+          <Order>1</Order>
+          <Path>cmd.exe /c &quot;bcdedit /set {{fwbootmgr}} bootsequence {{bootmgr}} &amp; exit /b 0&quot;</Path>
+          <Description>Start Windows after the next restart</Description>
+        </RunSynchronousCommand>
+      </RunSynchronous>
     </component>
   </settings>
   <settings pass=\"oobeSystem\">
@@ -241,7 +251,6 @@ mod tests {
             first_logon: &commands,
         });
         assert!(!xml.contains("<ProductKey>"));
-        assert!(!xml.contains("<settings pass=\"specialize\">"));
         assert!(!xml.contains("Microsoft-Windows-International-Core"));
         assert!(xml.contains("<Description>Run &lt;a &amp; b&gt;</Description>"));
         assert!(
@@ -359,6 +368,10 @@ mod tests {
         assert!(forget < setup);
         let restart_at = script.find("shutdown /r /t 10").expect("restart");
         assert!(scrub < restart_at);
+        let boot_next = script
+            .find("bcdedit /set {fwbootmgr} bootsequence {bootmgr}")
+            .expect("boot next");
+        assert!(boot_next < restart_at);
         assert!(script.trim_end().ends_with("endlocal"));
 
         let empty = firstboot_script(&[], &[], r"C:\ProgramData\winforge\winforge.exe");

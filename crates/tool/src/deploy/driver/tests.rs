@@ -518,6 +518,11 @@ impl DeployBackend for FakeBackend {
         return Ok(true);
     }
 
+    fn boot_windows_next(&mut self) -> Result<(), String> {
+        self.call(String::from("boot_windows_next"));
+        return Ok(());
+    }
+
     fn reboot(&mut self) -> Result<(), String> {
         self.rebooted = true;
         self.call(String::from("reboot"));
@@ -795,7 +800,7 @@ fn synthetic_plan_runs_the_full_step_and_command_sequence() {
     assert!(unattend.contains("<Name>alice</Name>"));
     assert!(!unattend.contains("windowsPE"));
     assert!(!unattend.contains("BypassTPMCheck"));
-    assert!(!unattend.contains("<RunSynchronous>"));
+    assert!(unattend.contains("bcdedit /set {fwbootmgr} bootsequence {bootmgr}"));
     assert!(!unattend.contains("<ProductKey>"));
     assert!(!unattend.contains("<Key>"));
     assert!(!unattend.contains("UILanguage"));
@@ -1193,6 +1198,7 @@ fn reboot_gate_runs_only_when_enabled() {
         .iter()
         .position(|call| call == "reboot")
         .expect("reboot called");
+    assert!(call_pos(&backend, "boot_windows_next") < reboot);
     let final_log = backend
         .calls
         .iter()

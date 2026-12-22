@@ -120,6 +120,7 @@ pub trait DeployBackend {
         esp_letter: &str,
     ) -> Result<bool, String>;
     fn scrub_file(&mut self, path: &Path) -> Result<bool, String>;
+    fn boot_windows_next(&mut self) -> Result<(), String>;
     fn reboot(&mut self) -> Result<(), String>;
     fn run_diskpart_script(&mut self, script: &str) -> Result<(), String>;
     fn run_extra_command(&mut self, command: &ExtraCommand) -> Result<String, String>;
@@ -507,6 +508,21 @@ impl DeployBackend for RealBackend {
 
     fn scrub_file(&mut self, path: &Path) -> Result<bool, String> {
         return scrub_answer_file(path);
+    }
+
+    fn boot_windows_next(&mut self) -> Result<(), String> {
+        let output = crate::sys::run(
+            &crate::sys::bcdedit_exe(),
+            &crate::unattend::BOOT_WINDOWS_NEXT_ARGS,
+            Duration::from_secs(60),
+        )?;
+        if !output.status.success() {
+            return Err(format!(
+                "bcdedit failed: {}",
+                crate::sys::output_text(&output)
+            ));
+        }
+        return Ok(());
     }
 
     fn reboot(&mut self) -> Result<(), String> {

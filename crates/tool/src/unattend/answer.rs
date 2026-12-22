@@ -1,4 +1,5 @@
 use super::LogonCommand;
+use super::scripts::BOOT_WINDOWS_NEXT_ARGS;
 use super::xml::{self, Element};
 
 const COMPONENT_ATTRS: [(&str, &str); 6] = [
@@ -171,6 +172,19 @@ pub fn deploy_answer(answer: &DeployAnswer) -> String {
             Element::leaf("PreventDeviceEncryption", "true"),
         );
     }
+    let boot_next = format!(
+        "cmd.exe /c \"bcdedit {} & exit /b 0\"",
+        BOOT_WINDOWS_NEXT_ARGS.join(" ")
+    );
+    rendered.add(
+        Pass::Specialize,
+        "Microsoft-Windows-Deployment",
+        Element::new("RunSynchronous").child(run_synchronous_command(
+            1,
+            "Start Windows after the next restart",
+            &boot_next,
+        )),
+    );
     let international = international_children(answer);
     for pass in [Pass::Specialize, Pass::OobeSystem] {
         for element in &international {

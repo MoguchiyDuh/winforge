@@ -205,6 +205,7 @@ The result is `target/x86_64-pc-windows-gnu/release/winforge.exe`. In an existin
 **USB install**
 
 - UEFI/GPT only.
+- If the BIOS always starts USB first, unplug the stick once you reach the sign-in screen. Later restarts would open it again.
 - Windows can delete `Windows.old` by itself (Disk Cleanup, Storage Sense). Move what you need out of it.
 - Preserve removes the old Windows before copying the new one when less than 32 GB is free. It can't be put back then, but your files stay.
 - Keep the recovery key file somewhere safe. The stick may hold the only copy.

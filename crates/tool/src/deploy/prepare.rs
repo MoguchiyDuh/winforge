@@ -213,7 +213,7 @@ pub fn normalize_drive(raw: &str) -> Result<String, String> {
 
 pub fn winpe_launch_command() -> String {
     return format!(
-        r##"X:\Windows\System32\cmd.exe /v:on /c "(for %D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do @if exist %D:\{EXE_REL} (call %D:\{LAUNCH_REL} %D: & exit /b !errorlevel!)) & echo [winforge] No USB stick with {EXE_REL} was found. Plug in the Ventoy USB stick and press a key. & pause & exit /b 1""##
+        r##"X:\Windows\System32\cmd.exe /v:on /c "(for %D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do @if exist %D:\{EXE_REL} (call %D:\{LAUNCH_REL} %D: & exit /b !errorlevel!))&echo No USB stick found& pause & exit /b 1""##
     );
 }
 
@@ -1054,7 +1054,8 @@ mod tests {
             r"(call %D:\ventoy\winforge\launch.cmd %D: & exit /b !errorlevel!)"
         ));
         assert!(command.contains(" Z)"));
-        assert!(command.contains("No USB stick with"));
+        assert!(command.contains("No USB stick found"));
+        assert!(command.len() < 256, "{}", command.len());
         assert!(command.contains("pause & exit /b 1"));
     }
 
