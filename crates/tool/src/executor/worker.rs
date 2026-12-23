@@ -95,10 +95,10 @@ pub(super) fn action_line(
     return match outcome {
         Outcome::Done => match (mode, source) {
             (Mode::Apply, _) => format!("applied {pack} {tweak} :: {desc}"),
-            (Mode::Reset, Source::Captured) => {
+            (Mode::Reset | Mode::Rollback, Source::Captured) => {
                 format!("restored (captured) {pack} {tweak} :: {desc}")
             }
-            (Mode::Reset, Source::Catalog) => {
+            (Mode::Reset | Mode::Rollback, Source::Catalog) => {
                 format!("reset (catalog default) {pack} {tweak} :: {desc}")
             }
         },
@@ -307,7 +307,7 @@ fn did_work(meta: &JobMeta) -> bool {
 }
 
 fn finish_job(shared: &Shared, job: JobId, meta: &JobMeta) {
-    if meta.mode == Mode::Reset && !meta.created.is_empty() {
+    if meta.mode != Mode::Apply && !meta.created.is_empty() {
         for path in shared.backend.sweep_created(&meta.created) {
             log::info!(target: "executor", "removed empty registry key {path}");
         }
@@ -514,19 +514,56 @@ impl TweakRun<'_> {
         }
     }
 
+    fn keep_reason(&self, index: usize) -> Option<&'static str> {
+        if self.mode != Mode::Rollback || matches!(self.tweak.action[index], Action::File(_)) {
+            return None;
+        }
+        let store = &self.shared.store;
+        let state = store
+            .action_key(self.tweak, index)
+            .and_then(|key| store.state(&key));
+        return match state {
+            None => Some("nothing saved"),
+            Some(State::Command(state)) if state.applied => Some("already on before winforge"),
+            Some(_) => None,
+        };
+    }
+
+    fn keep(&mut self, index: usize, reason: &str) {
+        let line = format!(
+            "skipped {} {} :: {} ({reason})",
+            self.pack.meta.id,
+            self.tweak.id,
+            action::describe(&self.tweak.action[index])
+        );
+        log::info!("{line}");
+        if let Some(key) = self.shared.store.action_key(self.tweak, index) {
+            self.shared.store.restored(&key);
+        }
+        self.result.skipped += 1;
+        self.send_action(index, Outcome::Skipped, line);
+    }
+
     fn run_actions(&mut self) {
         let actions = &self.tweak.action;
         let mut index = 0usize;
         while index < actions.len() {
+            if let Some(reason) = self.keep_reason(index) {
+                self.keep(index, reason);
+                index += 1;
+                continue;
+            }
             let Some(is_task) = batch_kind(&actions[index], self.mode) else {
                 self.run_single(index);
                 index += 1;
                 continue;
             };
-            let end = actions[index..]
-                .iter()
-                .position(|action| batch_kind(action, self.mode) != Some(is_task))
-                .map_or(actions.len(), |offset| index + offset);
+            let end = (index + 1..actions.len())
+                .find(|at| {
+                    batch_kind(&actions[*at], self.mode) != Some(is_task)
+                        || self.keep_reason(*at).is_some()
+                })
+                .unwrap_or(actions.len());
             self.run_batch(index, &actions[index..end], is_task);
             index = end;
         }
@@ -534,13 +571,8 @@ impl TweakRun<'_> {
 
     fn run_single(&mut self, index: usize) {
         let started = Instant::now();
-        let (outcome, source, created) = run_action(
-            self.shared,
-            self.job,
-            self.mode,
-            self.tweak,
-            &self.tweak.action[index],
-        );
+        let (outcome, source, created) =
+            run_action(self.shared, self.job, self.mode, self.tweak, index);
         let elapsed = started.elapsed();
         self.created.extend(created);
         self.record(index, outcome, source, elapsed);
@@ -551,7 +583,7 @@ impl TweakRun<'_> {
         if is_task && self.mode == Mode::Apply {
             self.capture_batch(actions);
         }
-        let outcomes = if is_task && self.mode == Mode::Reset {
+        let outcomes = if is_task && self.mode != Mode::Apply {
             self.reset_batch(actions)
         } else {
             self.shared
@@ -669,7 +701,7 @@ fn run_tweak(shared: &Shared, job: JobId, target: Target, mode: Mode) {
         },
         created: Vec::new(),
     };
-    if mode == Mode::Reset && tweak.oneway() {
+    if mode != Mode::Apply && tweak.oneway() {
         run.skip_oneway();
     } else {
         run.run_actions();
@@ -715,9 +747,10 @@ fn run_action(
     job: JobId,
     mode: Mode,
     tweak: &Tweak,
-    action: &Action,
+    index: usize,
 ) -> (Outcome, Source, Vec<String>) {
-    let key = shared.store.key(action);
+    let action = &tweak.action[index];
+    let key = shared.store.action_key(tweak, index);
     let _guard = match action.elevation() {
         Some(kind) => match shared.elevation.acquire(kind) {
             Ok(guard) => Some(guard),
@@ -732,7 +765,14 @@ fn run_action(
             }
             (shared.backend.apply(action), Source::Catalog, Vec::new())
         }
-        Mode::Reset => match key {
+        Mode::Reset | Mode::Rollback => match key {
+            Some(key) if matches!(action, Action::Command(_)) => {
+                let outcome = shared.backend.reset(action);
+                if matches!(outcome, Outcome::Done | Outcome::Skipped) {
+                    shared.store.restored(&key);
+                }
+                (outcome, Source::Catalog, Vec::new())
+            }
             Some(key) => restore(shared, job, &key, action),
             None => (shared.backend.reset(action), Source::Catalog, Vec::new()),
         },

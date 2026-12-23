@@ -56,6 +56,7 @@ pub fn full_log_key(code: KeyCode) -> LogScroll {
 pub enum Mode {
     Apply,
     Undo,
+    Rollback,
     Install,
     Update,
     Uninstall,
@@ -66,6 +67,7 @@ impl Mode {
         return match self {
             Mode::Apply => "Apply",
             Mode::Undo => "Undo",
+            Mode::Rollback => "Roll back",
             Mode::Install => "Install",
             Mode::Update => "Update",
             Mode::Uninstall => "Uninstall",
@@ -321,6 +323,10 @@ pub fn help_lines() -> Vec<(String, String)> {
     lines.push((
         String::from("u"),
         String::from("Undo the selection or the highlighted row"),
+    ));
+    lines.push((
+        String::from("U"),
+        String::from("Roll everything back to how it was before winforge changed it"),
     ));
     lines.push((
         String::from("/"),

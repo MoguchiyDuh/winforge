@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use winreg::RegKey;
 use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE};
 
-use crate::action::{Outcome, registry, service, task};
-use crate::schema::{Action, ServiceStart};
+use crate::action::{Outcome, Status, command, registry, service, task};
+use crate::schema::{Action, ServiceStart, Tweak};
 use shared::paths;
 use shared::storage;
 
@@ -42,6 +42,7 @@ pub enum State {
     Registry(RegistryState),
     Service(ServiceState),
     Task(TaskState),
+    Command(CommandState),
 }
 
 impl State {
@@ -109,6 +110,11 @@ pub enum ServiceState {
 pub enum TaskState {
     Present { enabled: bool },
     Absent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandState {
+    pub applied: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -397,11 +403,25 @@ pub fn service_key(name: &str) -> String {
     return format!("svc:{name}").to_lowercase();
 }
 
+pub fn command_key(tweak: &Tweak, index: usize) -> Option<String> {
+    if !matches!(tweak.action.get(index), Some(Action::Command(_))) {
+        return None;
+    }
+    let position = tweak.action[..index]
+        .iter()
+        .filter(|action| matches!(action, Action::Command(_)))
+        .count();
+    return Some(format!("cmd:{}:{position}", tweak.id).to_lowercase());
+}
+
 pub fn capture_action(action: &Action) -> Result<Option<State>, String> {
     return match action {
         Action::Registry(act) => Ok(Some(State::Registry(registry::capture(act)?))),
         Action::Service(act) => Ok(Some(State::Service(service::capture(act)?))),
         Action::Task(act) => Ok(Some(State::Task(task::capture(act)?))),
+        Action::Command(act) if act.reset.is_some() => Ok(Some(State::Command(CommandState {
+            applied: command::current(act).0 == Status::Applied,
+        }))),
         Action::Appx(_) | Action::File(_) | Action::Command(_) => Ok(None),
     };
 }

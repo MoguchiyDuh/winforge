@@ -30,7 +30,8 @@ Everything is built into the exe, with no installer or runtime. Needs Windows 10
 |---|---|
 | `Space` | select |
 | `Enter` | apply, or install in Apps |
-| `u` | undo, or update in Apps |
+| `u` | undo the selection |
+| `U` | roll back everything, or update in Apps |
 | `d` | uninstall (Apps) |
 | `f` | install from the fallback source (Apps) |
 | `r` | check statuses again, or install/repair winget in Apps |
@@ -67,6 +68,8 @@ Each preset includes the one before it. The other 88 tweaks are only ever picked
 **Status:** `●` applied, `○` Windows default, `◐` partly applied, `?` unknown, `─` not available on this PC, `⚠` risky.
 
 **Undo:** the original value is saved before the first change. If there is no saved value, undo sets the Windows default. The 23 one-way tweaks, mostly app removals, can't be undone.
+
+**Roll back everything:** `U` returns the PC to how it was before winforge changed it. Each apply adds newly touched values to the saved state and never overwrites older ones. Tweaks that were already on before winforge stay on, and one-way tweaks stay applied. Script-based tweaks applied with 0.3.4 or older weren't recorded; undo those with `u`.
 
 ## Command line
 

@@ -245,6 +245,8 @@ pub fn log_style(line: &str) -> Style {
         || lower.starts_with("done")
         || lower.starts_with("apply ")
         || lower.starts_with("undo ")
+        || lower.starts_with("restored ")
+        || lower.starts_with("rollback ")
     {
         return Style::default().fg(GREEN);
     }

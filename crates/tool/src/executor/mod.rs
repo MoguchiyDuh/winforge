@@ -37,6 +37,7 @@ pub struct Target {
 pub enum Mode {
     Apply,
     Reset,
+    Rollback,
 }
 
 impl Mode {
@@ -44,6 +45,7 @@ impl Mode {
         return match self {
             Mode::Apply => "apply",
             Mode::Reset => "reset",
+            Mode::Rollback => "rollback",
         };
     }
 }
@@ -282,6 +284,10 @@ impl Executor {
 
     pub fn submit(&self, mode: Mode, targets: &[Target]) -> JobId {
         return submit_tweaks(&self.shared, mode, targets);
+    }
+
+    pub fn captured(&self) -> Vec<Target> {
+        return self.shared.store.targets(&self.shared.packs);
     }
 
     pub fn submit_apps(&self, ops: &[AppOp]) -> JobId {

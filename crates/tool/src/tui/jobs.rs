@@ -11,8 +11,14 @@ use crate::winget::{self, AppTask, OpResult, ScanReport, WingetStatus};
 
 #[derive(Debug, Clone)]
 pub enum Request {
-    Tweaks { apply: bool, items: Vec<TweakRef> },
-    App { app: Box<App>, task: AppTask },
+    Tweaks {
+        mode: executor::Mode,
+        items: Vec<TweakRef>,
+    },
+    App {
+        app: Box<App>,
+        task: AppTask,
+    },
     Repair,
     InstallWinget,
     Scan,
@@ -250,7 +256,7 @@ impl Jobs {
 
     pub fn submit(&mut self, request: Request) {
         match request {
-            Request::Tweaks { apply, items } => self.submit_tweaks(apply, &items),
+            Request::Tweaks { mode, items } => self.submit_tweaks(mode, &items),
             Request::App { app, task } => self.submit_app(*app, task),
             other => {
                 if let Some(service) = service_of(&other) {
@@ -264,19 +270,33 @@ impl Jobs {
         return self.journal_error.as_deref();
     }
 
-    fn submit_tweaks(&mut self, apply: bool, items: &[TweakRef]) {
+    pub fn captured(&self) -> Vec<TweakRef> {
+        let Some(executor) = self.executor.as_ref() else {
+            return Vec::new();
+        };
+        return executor
+            .captured()
+            .into_iter()
+            .map(|target| TweakRef {
+                pack: target.pack,
+                tweak: target.tweak,
+                id: self.packs[target.pack].tweak[target.tweak].id.clone(),
+            })
+            .collect();
+    }
+
+    fn submit_tweaks(&mut self, mode: executor::Mode, items: &[TweakRef]) {
         let targets = targets_of(&self.packs, items);
         let ids: Vec<String> = targets
             .iter()
             .map(|target| self.packs[target.pack].tweak[target.tweak].id.clone())
             .collect();
-        let label = String::from(if apply { "apply" } else { "undo" });
+        let label = String::from(match mode {
+            executor::Mode::Apply => "apply",
+            executor::Mode::Reset => "undo",
+            executor::Mode::Rollback => "rollback",
+        });
         let _ = self.tx.send(Event::Queued { ids: ids.clone() });
-        let mode = if apply {
-            executor::Mode::Apply
-        } else {
-            executor::Mode::Reset
-        };
         match self.executor.as_ref() {
             Some(executor) if !targets.is_empty() => {
                 let job = executor.submit(mode, &targets);
@@ -747,7 +767,7 @@ reset = 0
         assert_eq!(service_of(&Request::Mas), Some(Service::Mas));
         assert_eq!(
             service_of(&Request::Tweaks {
-                apply: true,
+                mode: executor::Mode::Apply,
                 items: vec![item(0, "a")],
             }),
             None
@@ -812,7 +832,7 @@ reset = 0
     fn a_tweak_job_with_no_valid_targets_finishes_without_work() {
         let mut jobs = offline(Arc::new(Vec::new()), "empty");
         jobs.submit(Request::Tweaks {
-            apply: true,
+            mode: executor::Mode::Apply,
             items: vec![item(0, "missing")],
         });
         let mut finished = false;
@@ -853,7 +873,7 @@ reset = 0
     fn a_tweak_job_reports_every_tweak_and_its_counts() {
         let mut jobs = offline(packs(), "tweaks");
         jobs.submit(Request::Tweaks {
-            apply: true,
+            mode: executor::Mode::Apply,
             items: vec![item(0, "a"), item(0, "b")],
         });
         let (events, summary) = wait_for_finished(&mut jobs);
@@ -890,7 +910,7 @@ reset = 0
     fn undo_reports_the_undo_label() {
         let mut jobs = offline(packs(), "undo");
         jobs.submit(Request::Tweaks {
-            apply: false,
+            mode: executor::Mode::Reset,
             items: vec![item(0, "a")],
         });
         let (_, summary) = wait_for_finished(&mut jobs);

@@ -1,3 +1,4 @@
+use crate::executor;
 use crate::schema::{App as AppEntry, AppSource};
 use crate::tui::apps::WingetEntry;
 use crate::tui::jobs::Request;
@@ -98,6 +99,42 @@ impl App {
         self.modal = Some(Modal::confirm(
             Plan::Tweak {
                 mode: Mode::Undo,
+                items,
+            },
+            lines,
+            false,
+        ));
+    }
+
+    pub(super) fn request_rollback(&mut self) {
+        if let Some(message) = self.jobs.journal_error().map(str::to_owned) {
+            self.modal = Some(Modal::Unavailable {
+                lines: modal::journal_lines(&message),
+            });
+            return;
+        }
+        if self.jobs.pending() > 0 {
+            self.notice = Some(String::from(
+                "Wait for the running jobs to finish before rolling back.",
+            ));
+            return;
+        }
+        let items = self.jobs.captured();
+        if items.is_empty() {
+            self.notice = Some(String::from(
+                "Nothing to roll back. No saved values from before a tweak.",
+            ));
+            return;
+        }
+        let summary = modal::summarize(&self.tweaks.packs, &items);
+        let mut lines = modal::body("Roll back", &summary, 58);
+        lines.push(String::from(
+            "Puts back the values saved before each first change.",
+        ));
+        lines.push(String::from("Removed apps don't come back."));
+        self.modal = Some(Modal::confirm(
+            Plan::Tweak {
+                mode: Mode::Rollback,
                 items,
             },
             lines,
@@ -291,8 +328,12 @@ impl App {
         }
         match plan {
             Plan::Tweak { mode, items } => {
-                let apply = mode == Mode::Apply;
-                self.jobs.submit(Request::Tweaks { apply, items });
+                let mode = match mode {
+                    Mode::Undo => executor::Mode::Reset,
+                    Mode::Rollback => executor::Mode::Rollback,
+                    _ => executor::Mode::Apply,
+                };
+                self.jobs.submit(Request::Tweaks { mode, items });
             }
             Plan::App { apps, task, .. } => {
                 for app in apps {

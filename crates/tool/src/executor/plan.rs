@@ -248,7 +248,7 @@ pub fn plan_units(
             let ordered = order_by_waits(ordered, &mut wait_for);
             (ordered, wait_for)
         }
-        Mode::Reset => {
+        Mode::Reset | Mode::Rollback => {
             for target in &owners {
                 let Some((_, owner_prefixes)) = info.get(target) else {
                     continue;

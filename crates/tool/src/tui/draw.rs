@@ -735,7 +735,7 @@ fn footer(frame: &mut Frame, area: Rect, app: &mut App) {
             }
             Screen::Activate => "Enter open MAS  p USB  ? help  q quit",
             Screen::Category(_) => {
-                "Space toggle  a all  A everywhere  Enter apply  u undo  p USB  ? help"
+                "Space toggle  a all  A everywhere  Enter apply  u/U undo/all  p USB  ? help"
             }
         };
         (keys.to_string(), theme::dimmed())

@@ -99,11 +99,11 @@ impl App {
                     self.jobs.submit(Request::Repair);
                 }
             }
-            Command::UpdateApps => {
-                if self.screen == Screen::Apps {
-                    self.request_app(Mode::Update);
-                }
-            }
+            Command::RollbackOrUpdate => match self.screen {
+                Screen::Apps => self.request_app(Mode::Update),
+                Screen::Category(_) => self.request_rollback(),
+                Screen::Activate => {}
+            },
             Command::UninstallApps => {
                 if self.screen == Screen::Apps {
                     self.request_app(Mode::Uninstall);

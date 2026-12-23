@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 
-use crate::executor::lock;
+use crate::executor::{Target, lock};
 use crate::journal::{self, Entry, State};
-use crate::schema::Action;
+use crate::schema::{Action, Pack, Tweak};
 use crate::sys;
 
 pub(super) struct Store {
@@ -151,6 +151,37 @@ impl Store {
 
     pub(super) fn key(&self, action: &Action) -> Option<String> {
         return journal::key_for_sid(action, self.sid.as_deref());
+    }
+
+    pub(super) fn action_key(&self, tweak: &Tweak, index: usize) -> Option<String> {
+        return self
+            .key(tweak.action.get(index)?)
+            .or_else(|| journal::command_key(tweak, index));
+    }
+
+    pub(super) fn targets(&self, packs: &[Pack]) -> Vec<Target> {
+        let entries = lock(&self.entries);
+        let mut owners: BTreeMap<String, Target> = BTreeMap::new();
+        for (pack, entry) in packs.iter().enumerate() {
+            for (index, tweak) in entry.tweak.iter().enumerate() {
+                if tweak.oneway() {
+                    continue;
+                }
+                let target = Target { pack, tweak: index };
+                for key in (0..tweak.action.len()).filter_map(|at| self.action_key(tweak, at)) {
+                    let Some(captured) = entries.get(&key) else {
+                        continue;
+                    };
+                    if captured.tweak == tweak.id {
+                        owners.insert(key, target);
+                    } else {
+                        owners.entry(key).or_insert(target);
+                    }
+                }
+            }
+        }
+        let targets: BTreeSet<Target> = owners.into_values().collect();
+        return targets.into_iter().collect();
     }
 
     pub(super) fn contains(&self, key: &str) -> bool {

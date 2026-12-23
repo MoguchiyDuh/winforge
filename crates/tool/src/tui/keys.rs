@@ -33,7 +33,7 @@ pub enum Command {
     Quit,
     ForceQuit,
     RepairWinget,
-    UpdateApps,
+    RollbackOrUpdate,
     UninstallApps,
     InstallFallback,
     PrepareUsb,
@@ -110,7 +110,7 @@ impl Keymap {
             KeyCode::Char('L') => Some(Command::FullLog),
             KeyCode::Char('I') => Some(Command::FullAbout),
             KeyCode::Char('r') => Some(Command::RepairWinget),
-            KeyCode::Char('U') => Some(Command::UpdateApps),
+            KeyCode::Char('U') => Some(Command::RollbackOrUpdate),
             KeyCode::Char('D') => Some(Command::UninstallApps),
             KeyCode::Char('F') => Some(Command::InstallFallback),
             KeyCode::Char('p') => Some(Command::PrepareUsb),
@@ -268,7 +268,7 @@ mod tests {
         );
         assert_eq!(
             feed(&mut keymap, KeyCode::Char('U')),
-            Some(Command::UpdateApps)
+            Some(Command::RollbackOrUpdate)
         );
         assert_eq!(
             feed(&mut keymap, KeyCode::Char('D')),

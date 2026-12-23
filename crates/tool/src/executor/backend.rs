@@ -85,7 +85,7 @@ impl Backend for Real {
     }
 
     fn restart_notes(&self, mode: Mode, tweaks: &[&str]) -> Vec<PostLine> {
-        if mode != Mode::Reset
+        if mode == Mode::Apply
             || !tweaks.contains(&"defender-mppreference")
             || !std::path::Path::new(r"C:\ProgramData\winforge\prefs-restore.ps1").exists()
         {
