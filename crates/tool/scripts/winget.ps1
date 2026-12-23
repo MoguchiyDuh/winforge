@@ -63,6 +63,14 @@ function Repair-ViaModule {
     }
 }
 
+function Register-Newest {
+    $pkg = Get-AppxPackage -AllUsers:$isAdmin -Name 'Microsoft.DesktopAppInstaller' |
+        Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
+    if (-not $pkg) { return }
+    Write-Output "registering App Installer $($pkg.Version)"
+    Add-AppxPackage -DisableDevelopmentMode -Register (Join-Path $pkg.InstallLocation 'AppxManifest.xml') -ForceApplicationShutdown -ErrorAction Stop
+}
+
 function Install-FromGitHub {
     $headers = @{ 'User-Agent' = 'winforge' }
     $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/microsoft/winget-cli/releases/latest' -Headers $headers -TimeoutSec 60
@@ -71,7 +79,7 @@ function Install-FromGitHub {
     $deps = $null
     foreach ($asset in $release.assets) {
         $name = $asset.name
-        if ($name -like 'Microsoft.DesktopAppInstaller_*_8wekyb3d8bbwe.msixbundle') { $bundle = $asset.browser_download_url }
+        if ($name -like 'Microsoft.DesktopAppInstaller_*8wekyb3d8bbwe.msixbundle') { $bundle = $asset.browser_download_url }
         elseif ($name -like '*License*.xml') { $license = $asset.browser_download_url }
         elseif ($name -eq 'DesktopAppInstaller_Dependencies.zip') { $deps = $asset.browser_download_url }
     }
@@ -99,12 +107,13 @@ function Install-FromGitHub {
         $dependencyFiles = Get-ChildItem -LiteralPath $archDir -Filter '*.appx' | Sort-Object Name
         foreach ($file in $dependencyFiles) {
             Write-Output "installing dependency $($file.Name)"
-            Add-AppxPackage -Path $file.FullName -ErrorAction Stop
+            Add-AppxPackage -Path $file.FullName -ForceApplicationShutdown -ErrorAction Stop
         }
     }
     if ($allUsers) {
         try {
             Add-AppxProvisionedPackage -Online -PackagePath $bundlePath -LicensePath $licensePath -ErrorAction Stop | Out-Null
+            Register-Newest
         } catch {
             Write-Output "provisioning failed: $_"
             Add-AppxPackage -Path $bundlePath -ForceApplicationShutdown -ErrorAction Stop
@@ -136,20 +145,25 @@ if ($installType -eq 'Server Core') {
     exit 1
 }
 
-$repaired = $false
 try {
     Repair-ViaModule
-    $repaired = Test-Winget
 } catch {
     Write-Output "module repair failed: $_"
 }
-if (-not $repaired) {
+if (-not $isSystem -and -not (Test-Winget)) {
+    try {
+        Register-Newest
+    } catch {
+        Write-Output "registering the newest App Installer failed: $_"
+    }
+}
+if (-not (Test-Winget)) {
     Write-Output 'falling back to the direct Microsoft WinGet package'
     try {
         Install-FromGitHub
     } catch {
         Write-Output "direct package install failed: $_"
-        exit 1
+        if (-not (Test-Winget)) { exit 1 }
     }
 }
 
