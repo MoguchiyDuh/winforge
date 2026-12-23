@@ -605,6 +605,31 @@ apply = 0
 reset = { delete = true }
 
 [[tweak]]
+id = "standby-network-off"
+name = "Sleep: no network during modern standby"
+group = "Sleep & hibernation"
+desc = "Disconnects the network while a laptop with modern standby sleeps, so it drains less battery. Mail, messages and downloads wait until you wake it. PCs with classic sleep are unaffected."
+needs = "reboot"
+preset = "manual"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9'
+name = "ACSettingIndex"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9'
+name = "DCSettingIndex"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
 id = "fast-startup-off"
 name = "Fast Startup off"
 group = "Sleep & hibernation"

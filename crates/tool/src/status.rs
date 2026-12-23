@@ -886,6 +886,7 @@ mod tests {
 
     fn command_action(check: &str) -> Action {
         return Action::Command(crate::schema::CommandAction {
+            apps: Vec::new(),
             os: None,
             build: None,
             apply: String::from("exit 0"),

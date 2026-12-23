@@ -779,6 +779,23 @@ apply = 0
 reset = { delete = true }
 
 [[tweak]]
+id = "taskbar-last-active-window"
+name = "Taskbar click opens the last used window"
+group = "Taskbar & Start layout"
+desc = "Clicking the taskbar button of an app with several windows goes straight to the one you used last instead of showing thumbnails. Click again to cycle; hovering still shows the thumbnails."
+needs = "explorer"
+preset = "manual"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "LastActiveClick"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
+
+[[tweak]]
 id = "clock-seconds"
 name = "Seconds in the tray clock"
 group = "Taskbar & Start layout"
@@ -1082,6 +1099,23 @@ name = "KeyboardDelay"
 regtype = "sz"
 apply = "0"
 reset = "1"
+
+[[tweak]]
+id = "capslock-escape"
+name = "Caps Lock works as Escape"
+group = "Input"
+desc = "Turns the Caps Lock key into a second Escape key for every user, which suits Vim. Caps Lock itself is no longer available, and other key remaps stored in the same place are replaced."
+needs = "reboot"
+preset = "manual"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layout'
+name = "Scancode Map"
+regtype = "binary"
+apply = [0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 58, 0, 0, 0, 0, 0]
+reset = { delete = true }
 
 [[tweak]]
 id = "numlock-at-boot"

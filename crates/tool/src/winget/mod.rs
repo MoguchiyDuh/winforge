@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::catalog;
-use crate::schema::{App, AppSource};
+use crate::schema::{App, AppSource, RequiredApp};
 use crate::sys;
 use crate::winget::github::execute_github;
 use crate::winget::post::run_post;
@@ -161,6 +161,31 @@ pub fn ensure() -> Result<(), String> {
         return Ok(());
     }
     return Err(String::from("winget is still unavailable after bootstrap"));
+}
+
+pub fn ensure_app(required: &RequiredApp) -> Result<(), String> {
+    let file = PathBuf::from(expand_percent(&required.file, &|name| env::var(name).ok()));
+    if file.is_file() {
+        return Ok(());
+    }
+    let Some(app) = catalog::app_groups()
+        .into_iter()
+        .flat_map(|group| group.app)
+        .find(|app| app.id == required.id)
+    else {
+        return Err(format!("Unknown app '{}'.", required.id));
+    };
+    log::info!(target: "winget", "Installing {} (needs internet).", app.name);
+    ensure().map_err(|err| format!("{} was not installed: {err}", app.name))?;
+    let result = install(&app, &mut |_| {});
+    if file.is_file() {
+        return Ok(());
+    }
+    return Err(format!(
+        "{} was not installed: {}",
+        app.name,
+        result.label()
+    ));
 }
 
 pub fn repair() -> Result<String, String> {

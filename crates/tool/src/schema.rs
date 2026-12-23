@@ -417,10 +417,19 @@ pub struct CommandAction {
         skip_serializing_if = "Option::is_none"
     )]
     pub build: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<RequiredApp>,
     pub apply: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<String>,
     pub check: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequiredApp {
+    pub id: String,
+    pub file: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1487,6 +1496,7 @@ offline_safe = true
                 apply: AppxMode::Both,
             }),
             Action::Command(CommandAction {
+                apps: Vec::new(),
                 os: None,
                 build: None,
                 apply: String::from("echo"),

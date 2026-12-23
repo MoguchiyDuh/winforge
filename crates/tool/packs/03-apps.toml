@@ -161,6 +161,30 @@ apply = 0
 reset = { delete = true }
 
 [[tweak]]
+id = "edge-startup-off"
+name = "Edge: no preloading or opening at sign-in"
+group = "Edge settings"
+desc = "Stops Edge from loading in the background before you open it, from opening by itself at sign-in and from asking to do so. The first Edge window after a restart may open slightly slower."
+preset = "min"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "StartupBoostEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "LaunchEdgeOnWindowsStartupEnabled"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
 id = "edge-desktop-shortcut"
 name = "Edge: no desktop shortcut on install or update"
 group = "Edge settings"
@@ -821,6 +845,69 @@ apply = "both"
 type = "appx"
 pattern = 'Microsoft.XboxSpeechToTextOverlay'
 apply = "both"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Classes\ms-gamebar'
+name = ""
+regtype = "sz"
+apply = "URL:ms-gamebar"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Classes\ms-gamebar'
+name = "URL Protocol"
+regtype = "sz"
+apply = ''
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Classes\ms-gamebar'
+name = "NoOpenWith"
+regtype = "sz"
+apply = ''
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Classes\ms-gamebar\shell\open\command'
+name = ""
+regtype = "sz"
+apply = 'C:\Windows\System32\systray.exe'
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Classes\ms-gamebarservices'
+name = ""
+regtype = "sz"
+apply = "URL:ms-gamebarservices"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Classes\ms-gamebarservices'
+name = "URL Protocol"
+regtype = "sz"
+apply = ''
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Classes\ms-gamebarservices'
+name = "NoOpenWith"
+regtype = "sz"
+apply = ''
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Classes\ms-gamebarservices\shell\open\command'
+name = ""
+regtype = "sz"
+apply = 'C:\Windows\System32\systray.exe'
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\GameBar'
+name = "UseNexusForGameBarEnabled"
+regtype = "dword"
+apply = 0
 
 [[tweak]]
 id = "appx-widgets"

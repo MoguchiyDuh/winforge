@@ -3,6 +3,7 @@ use std::process::Output;
 use super::{Outcome, Status};
 use crate::schema::CommandAction;
 use crate::sys;
+use crate::winget;
 
 const STATUS_MARK: &str = "---WF-STATUS---|";
 
@@ -171,6 +172,11 @@ fn apply_combined_with(
 }
 
 pub fn apply(act: &CommandAction) -> Outcome {
+    for app in &act.apps {
+        if let Err(err) = winget::ensure_app(app) {
+            return Outcome::Failed(err);
+        }
+    }
     return apply_combined_with(&act.apply, &act.check, &|text| {
         sys::run_script(text, sys::TIMEOUT_SCRIPT)
     });

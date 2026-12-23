@@ -9,9 +9,9 @@ Everything is built into the exe, with no installer or runtime. Needs Windows 10
 
 ## Features
 
-- 227 tweaks in 11 categories, with three presets and live status for each tweak
+- 245 tweaks in 11 categories, with three presets and live status for each tweak
 - Undo that restores the values your PC had before
-- 107 apps from winget, the Microsoft Store and GitHub releases
+- 108 apps from winget, the Microsoft Store and GitHub releases
 - Windows installs from a [Ventoy](https://www.ventoy.net) stick, guided or fully unattended
 - Reinstall without losing files: the old ones move to `C:\Windows.old`, even from a BitLocker disk
 - Fast or secure wipe
@@ -54,15 +54,15 @@ Everything is built into the exe, with no installer or runtime. Needs Windows 10
 | Background services | unneeded services and scheduled tasks |
 | Security | Defender, SmartScreen, UAC, firewall |
 | Personal | theme, wallpaper, cursor, taskbar layout, input |
-| Dev & services | WSL2, OpenSSH server, long paths |
+| Dev & services | WSL2, Hyper-V, Windows Sandbox, OpenSSH server, long paths, UTC clock |
 
-Each preset includes the one before it. The other 77 tweaks are only ever picked by hand.
+Each preset includes the one before it. The other 88 tweaks are only ever picked by hand.
 
 | preset | tweaks | for |
 |---|---|---|
-| Minimal | 47 | any PC: telemetry, ads, Recall and Copilot policies, obvious bloat |
-| Standard | 110 | everyday use and gaming; also removes Edge, OneDrive, Teams, Outlook and the Xbox app |
-| Maximum | 150 | performance above all; also turns off Defender, VBS, automatic updates, restore points and recovery |
+| Minimal | 52 | any PC: telemetry, ads, Recall and Copilot policies, obvious bloat |
+| Standard | 117 | everyday use and gaming; also removes Edge, OneDrive, Teams, Outlook and the Xbox app |
+| Maximum | 157 | performance above all; also turns off Defender, VBS, automatic updates, restore points and recovery |
 
 **Status:** `●` applied, `○` Windows default, `◐` partly applied, `?` unknown, `─` not available on this PC, `⚠` risky.
 
@@ -210,7 +210,7 @@ The result is `target/x86_64-pc-windows-gnu/release/winforge.exe`. In an existin
 - Preserve removes the old Windows before copying the new one when less than 32 GB is free. It can't be put back then, but your files stay.
 - Keep the recovery key file somewhere safe. The stick may hold the only copy.
 - `deploy-config.toml` stores passwords in plain text. Delete it after the install.
-- Windows 11 Home still needs internet to finish setup, as do WSL, OpenSSH server and other tweaks that download Windows components.
+- Windows 11 Home still needs internet to finish setup, as do WSL, OpenSSH server and other tweaks that download Windows components or install apps, such as Everything and 7-Zip.
 - BitLocker can't be turned on while a bootable DVD is in the PC. If setting it up fails, the drive is decrypted again and a note appears on the desktop.
 - BitLocker needs `WinPE-WMI` and `WinPE-SecureStartup` in `boot.wim`. This is checked before the wipe.
 

@@ -209,6 +209,7 @@ fn elevated_registry(path: &str, name: &str) -> Action {
 
 fn command(script: &str) -> Action {
     return Action::Command(CommandAction {
+        apps: Vec::new(),
         os: None,
         build: None,
         apply: script.to_owned(),
@@ -219,6 +220,7 @@ fn command(script: &str) -> Action {
 
 fn command_with_reset(apply: &str, reset: &str) -> Action {
     return Action::Command(CommandAction {
+        apps: Vec::new(),
         os: None,
         build: None,
         apply: apply.to_owned(),

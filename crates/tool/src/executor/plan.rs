@@ -21,7 +21,9 @@ pub fn lane_of(tweak: &Tweak) -> Lane {
         let servicing = match action {
             Action::Appx(_) => true,
             Action::Command(act) => {
-                has_marker(&act.apply) || act.reset.as_deref().is_some_and(has_marker)
+                !act.apps.is_empty()
+                    || has_marker(&act.apply)
+                    || act.reset.as_deref().is_some_and(has_marker)
             }
             _ => false,
         };

@@ -76,3 +76,8 @@ name = "WinDirStat"
 desc = "Disk usage statistics viewer"
 id = "WinDirStat.WinDirStat"
 fallback = { source = "github", repo = "windirstat/windirstat", asset = "WinDirStat.zip", portable = true, bin = "x64" }
+
+[[app]]
+name = "Windhawk"
+desc = "Community mods for the taskbar, Start and File Explorer"
+id = "RamenSoftware.Windhawk"

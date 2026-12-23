@@ -845,6 +845,7 @@ reset = 0
                 to: String::from(r"C:\Temp\b.ps1"),
             }),
             Action::Command(crate::schema::CommandAction {
+                apps: Vec::new(),
                 os: None,
                 build: None,
                 apply: String::from("do it\nmore"),

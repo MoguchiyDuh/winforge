@@ -1,4 +1,4 @@
-meta = { id = "dev", title = "Dev & services", description = "Developer machine setup, hand-picked only, never in a preset: WSL 2 features and its default version, the OpenSSH server capability with auto-start and firewall, and Win32 long paths" }
+meta = { id = "dev", title = "Dev & services", description = "Developer machine setup, hand-picked only, never in a preset: WSL 2 features and its default version, Hyper-V, Windows Sandbox, the OpenSSH server capability with auto-start and firewall, Win32 long paths and a UTC hardware clock" }
 
 [[tweak]]
 id = "wsl2-features"
@@ -74,6 +74,84 @@ check = '''
 $v = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -Name DefaultVersion -ErrorAction SilentlyContinue).DefaultVersion
 if ($v -eq 2) { exit 0 }
 if ($v -eq 1 -or $null -eq $v) { exit 1 }
+exit 2
+'''
+
+[[tweak]]
+id = "hyper-v"
+name = "Hyper-V on"
+group = "Virtualization"
+desc = "Turns on Hyper-V with its management tools, so you can run virtual machines. Needs Windows Pro or higher, virtualization enabled in the firmware and a reboot. Some anti-cheat and other hypervisors conflict with it."
+needs = "reboot"
+conflicts = ["vbs-hvci-off"]
+preset = "manual"
+stage = "firstboot"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$ErrorActionPreference = 'Stop'
+if (-not (Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All)) { Write-Output 'not available on this Windows edition'; exit 1 }
+dism.exe /Online /Enable-Feature /FeatureName:Microsoft-Hyper-V-All /All /NoRestart | Out-Null
+$code = $LASTEXITCODE
+if ($code -ne 0 -and $code -ne 3010) { exit 1 }
+if ($code -eq 3010) { Write-Output 'reboot required to finish' }
+exit 0
+'''
+reset = '''
+$ErrorActionPreference = 'Stop'
+$state = (Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All).State
+if ($state -eq 'Enabled' -or $state -eq 'EnablePending') {
+    dism.exe /Online /Disable-Feature /FeatureName:Microsoft-Hyper-V-All /NoRestart | Out-Null
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and $code -ne 3010) { exit 1 }
+    if ($code -eq 3010) { Write-Output 'reboot required to finish' }
+}
+exit 0
+'''
+check = '''
+$state = (Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -ErrorAction SilentlyContinue).State
+if ($state -eq 'Enabled' -or $state -eq 'EnablePending') { exit 0 }
+if ($state -eq 'Disabled' -or $state -eq 'DisablePending' -or $state -eq 'DisabledWithPayloadRemoved') { exit 1 }
+exit 2
+'''
+
+[[tweak]]
+id = "windows-sandbox"
+name = "Windows Sandbox on"
+group = "Virtualization"
+desc = "Turns on Windows Sandbox, a throwaway Windows desktop for trying files you don't trust. Everything in it is gone when you close it. Needs Windows Pro or higher, virtualization enabled in the firmware and a reboot."
+needs = "reboot"
+conflicts = ["vbs-hvci-off"]
+preset = "manual"
+stage = "firstboot"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$ErrorActionPreference = 'Stop'
+if (-not (Get-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM)) { Write-Output 'not available on this Windows edition'; exit 1 }
+dism.exe /Online /Enable-Feature /FeatureName:Containers-DisposableClientVM /All /NoRestart | Out-Null
+$code = $LASTEXITCODE
+if ($code -ne 0 -and $code -ne 3010) { exit 1 }
+if ($code -eq 3010) { Write-Output 'reboot required to finish' }
+exit 0
+'''
+reset = '''
+$ErrorActionPreference = 'Stop'
+$state = (Get-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM).State
+if ($state -eq 'Enabled' -or $state -eq 'EnablePending') {
+    dism.exe /Online /Disable-Feature /FeatureName:Containers-DisposableClientVM /NoRestart | Out-Null
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and $code -ne 3010) { exit 1 }
+    if ($code -eq 3010) { Write-Output 'reboot required to finish' }
+}
+exit 0
+'''
+check = '''
+$state = (Get-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -ErrorAction SilentlyContinue).State
+if ($state -eq 'Enabled' -or $state -eq 'EnablePending') { exit 0 }
+if ($state -eq 'Disabled' -or $state -eq 'DisablePending' -or $state -eq 'DisabledWithPayloadRemoved') { exit 1 }
 exit 2
 '''
 
@@ -175,3 +253,20 @@ name = "LongPathsEnabled"
 regtype = "dword"
 apply = 1
 reset = 0
+
+[[tweak]]
+id = "clock-utc"
+name = "Hardware clock in UTC"
+group = "Dual boot"
+desc = "Makes Windows read the hardware clock as UTC, so the time stays right when you also start Linux on this PC. Without a second system it brings nothing."
+needs = "reboot"
+preset = "manual"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation'
+name = "RealTimeIsUniversal"
+regtype = "qword"
+apply = 1
+reset = { delete = true }

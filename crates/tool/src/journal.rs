@@ -608,6 +608,7 @@ mod tests {
             reset: None,
         });
         let command = Action::Command(crate::schema::CommandAction {
+            apps: Vec::new(),
             os: None,
             build: None,
             apply: String::from("echo"),
@@ -943,6 +944,7 @@ mod tests {
     #[test]
     fn dispatchers_ignore_uncapturable_actions() {
         let command = Action::Command(crate::schema::CommandAction {
+            apps: Vec::new(),
             os: None,
             build: None,
             apply: String::from("echo"),

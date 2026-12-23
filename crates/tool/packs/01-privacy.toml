@@ -788,6 +788,48 @@ apply = 0
 reset = { delete = true }
 
 [[tweak]]
+id = "suggestions-share-phone-off"
+name = "Ads: Share window and phone-linking suggestions off"
+group = "Ads & suggestions"
+desc = "Removes suggested apps from the Windows 11 Share window and stops suggestions to link a phone to this PC. Sharing to apps you have installed still works."
+needs = "logoff"
+preset = "min"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\CDP'
+name = "EnablePromotionalAppsForShare"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Mobility'
+name = "OptedIn"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "settings-online-tips-off"
+name = "Settings: online tips off"
+group = "Ads & suggestions"
+desc = "Stops the Settings app from contacting Microsoft to download tips and help links. The settings themselves are unchanged."
+preset = "min"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "AllowOnlineTips"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
 id = "cortana-user-search"
 name = "Search: web results, cloud search and Cortana off"
 group = "Search & typing"
@@ -903,6 +945,22 @@ name = "RestrictImplicitInkCollection"
 regtype = "dword"
 apply = 1
 reset = 0
+
+[[tweak]]
+id = "language-list-websites-off"
+name = "Privacy: language list hidden from websites"
+group = "Search & typing"
+desc = "Stops Windows from giving websites the list of languages you have installed. Sites may show their default language instead of yours until you pick one there."
+preset = "min"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Control Panel\International\User Profile'
+name = "HttpAcceptLanguageOptOut"
+regtype = "dword"
+apply = 1
+reset = { delete = true }
 
 [[tweak]]
 id = "clipboard-cloud-off"

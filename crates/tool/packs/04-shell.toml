@@ -249,6 +249,38 @@ exit 2
 '''
 
 [[tweak]]
+id = "explorer-usb-drives-once"
+name = "File Explorer: USB drives listed once"
+group = "File Explorer"
+desc = "USB drives appear only under This PC in the File Explorer navigation pane, not a second time below it. The drives themselves work as before."
+needs = "explorer"
+preset = "std"
+stage = "firstboot"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+$ErrorActionPreference = 'Stop'
+foreach ($p in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\DelegateFolders\{F5FB2C77-0E2F-4A16-A381-3E560C68BC83}', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\DelegateFolders\{F5FB2C77-0E2F-4A16-A381-3E560C68BC83}')) {
+    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+}
+exit 0
+'''
+reset = '''
+$ErrorActionPreference = 'Stop'
+foreach ($p in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\DelegateFolders\{F5FB2C77-0E2F-4A16-A381-3E560C68BC83}', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\DelegateFolders\{F5FB2C77-0E2F-4A16-A381-3E560C68BC83}')) {
+    if (-not (Test-Path -LiteralPath $p)) { New-Item -Path $p -Value 'Removable Drives' -Force | Out-Null }
+}
+exit 0
+'''
+check = '''
+$found = @(@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\DelegateFolders\{F5FB2C77-0E2F-4A16-A381-3E560C68BC83}', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\DelegateFolders\{F5FB2C77-0E2F-4A16-A381-3E560C68BC83}') | Where-Object { Test-Path -LiteralPath $_ }).Count
+if ($found -eq 0) { exit 0 }
+if ($found -eq 2) { exit 1 }
+exit 2
+'''
+
+[[tweak]]
 id = "folder-type-discovery"
 name = "File Explorer: folder type auto discovery off"
 desc = "Stops File Explorer from guessing a folder's type from its contents, so folders no longer switch themselves into a photos or music layout. Every saved folder view is wiped: column widths, sort order, grouping and icon size return to defaults. Cannot be undone."
@@ -273,6 +305,185 @@ check = '''
 $v = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell' -Name FolderType -ErrorAction SilentlyContinue).FolderType
 if ($v -eq 'NotSpecified') { exit 0 }
 exit 1
+'''
+
+[[tweak]]
+id = "everything-in-explorer"
+name = "File Explorer: instant search with Everything"
+group = "File Explorer"
+desc = "Windows 11: the File Explorer search box shows instant Everything results and accepts regex: searches, through a Windhawk mod loaded into Explorer. Windows 10: adds Search Everything to the folder menu. Installs Everything, and Windhawk on 11, which needs internet. Undo keeps both apps."
+needs = "logoff"
+preset = "manual"
+stage = "user"
+
+[[tweak.action]]
+type = "command"
+os = "11"
+build = "22621"
+apps = [
+    { id = "voidtools.Everything", file = '%ProgramFiles%\Everything\Everything.exe' },
+    { id = "RamenSoftware.Windhawk", file = '%ProgramFiles%\Windhawk\windhawk.exe' },
+]
+apply = '''
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+$everything = Join-Path $env:ProgramFiles 'Everything\Everything.exe'
+if (-not (Get-Service -Name 'Everything*' -ErrorAction SilentlyContinue)) { Start-Process $everything '-install-service' -Wait }
+Start-Process $everything '-install-run-on-system-startup' -Wait
+$id = 'everything-in-explorer'
+$version = '1.1.1'
+$url = "https://mods.windhawk.net/mods/$id"
+$data = Join-Path $env:ProgramData 'Windhawk'
+$library = "${id}_${version}_100001.dll"
+$files = @(
+    @("$url/$version.wh.cpp", "$data\ModsSource\$id.wh.cpp", 'EDE19B99A90743E6EB08EE05244A17EB4BBA1A6DC00A187895980C0FEDD63120'),
+    @("$url/${version}_64.dll", "$data\Engine\Mods\64\$library", '36C82AA47166A225531A5E224C15D306A18B358B79472924D8BF1491357285E3')
+)
+$targets = @(, @('64', 'x86_64-w64-mingw32'))
+if ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE -eq 'ARM64') {
+    $files += , @("$url/${version}_arm64.dll", "$data\Engine\Mods\arm64\$library", '221FCAEE8647A398BA179F4F2A0DCA65DC634FC6A84CCA72E3C787DC4BA5CF88')
+    $targets += , @('arm64', 'aarch64-w64-mingw32')
+}
+foreach ($file in $files) {
+    New-Item -ItemType Directory -Path (Split-Path $file[1]) -Force | Out-Null
+    if ((Test-Path -LiteralPath $file[1]) -and (Get-FileHash -LiteralPath $file[1]).Hash -eq $file[2]) { continue }
+    Invoke-WebRequest -Uri $file[0] -OutFile "$($file[1]).tmp" -UseBasicParsing
+    if ((Get-FileHash -LiteralPath "$($file[1]).tmp").Hash -ne $file[2]) {
+        Remove-Item -LiteralPath "$($file[1]).tmp" -Force
+        Write-Output "$($file[0]) does not match the expected checksum"
+        exit 1
+    }
+    Move-Item -LiteralPath "$($file[1]).tmp" -Destination $file[1] -Force
+}
+foreach ($target in $targets) {
+    foreach ($name in 'libc++', 'libunwind') {
+        $to = "$data\Engine\Mods\$($target[0])\$name.whl"
+        if (-not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath "$env:ProgramFiles\Windhawk\Compiler\$($target[1])\bin\$name.dll" -Destination $to }
+    }
+}
+$key = "HKLM:\SOFTWARE\Windhawk\Engine\Mods\$id"
+if (-not (Test-Path -LiteralPath "$key\Settings")) {
+    New-Item -Path "$key\Settings" -Force | Out-Null
+    Set-ItemProperty -LiteralPath "$key\Settings" -Name searchScope -Value 'currentFolder' -Type String
+    foreach ($setting in @{ maxResults = 0; includeFolders = 1; includeSystemFiles = 0; enableLogging = 0 }.GetEnumerator()) {
+        Set-ItemProperty -LiteralPath "$key\Settings" -Name $setting.Key -Value $setting.Value -Type DWord
+    }
+}
+foreach ($value in @{ Include = 'explorer.exe'; Exclude = ''; Architecture = 'x86-64'; Version = $version }.GetEnumerator()) {
+    Set-ItemProperty -LiteralPath $key -Name $value.Key -Value $value.Value -Type String
+}
+Set-ItemProperty -LiteralPath $key -Name Disabled -Value 0 -Type DWord
+Set-ItemProperty -LiteralPath $key -Name SettingsChangeTime -Value ([int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -Type DWord
+Set-ItemProperty -LiteralPath $key -Name LibraryFileName -Value $library -Type String
+exit 0
+'''
+reset = '''
+$ErrorActionPreference = 'Stop'
+$id = 'everything-in-explorer'
+$data = Join-Path $env:ProgramData 'Windhawk'
+foreach ($path in "HKLM:\SOFTWARE\Windhawk\Engine\Mods\$id", "HKLM:\SOFTWARE\Windhawk\Engine\ModsWritable\$id") {
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+}
+Start-Sleep -Seconds 2
+Remove-Item -Path "$data\Engine\Mods\*\${id}_*.dll", "$data\ModsSource\$id.wh.cpp" -Force -ErrorAction SilentlyContinue
+exit 0
+'''
+check = '''
+$id = 'everything-in-explorer'
+$mod = Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Windhawk\Engine\Mods\$id" -ErrorAction SilentlyContinue
+if (-not $mod.LibraryFileName) { exit 1 }
+if ($mod.Disabled -ne 0) { exit 2 }
+foreach ($path in "$env:ProgramData\Windhawk\Engine\Mods\64\$($mod.LibraryFileName)", "$env:ProgramFiles\Windhawk\windhawk.exe", "$env:ProgramFiles\Everything\Everything.exe") {
+    if (-not (Test-Path -LiteralPath $path)) { exit 2 }
+}
+exit 0
+'''
+
+[[tweak.action]]
+type = "command"
+os = "10"
+apps = [{ id = "voidtools.Everything", file = '%ProgramFiles%\Everything\Everything.exe' }]
+apply = '''
+$ErrorActionPreference = 'Stop'
+$exe = Join-Path $env:ProgramFiles 'Everything\Everything.exe'
+if (-not (Get-Service -Name 'Everything*' -ErrorAction SilentlyContinue)) { Start-Process $exe '-install-service' -Wait }
+Start-Process $exe '-install-run-on-system-startup' -Wait
+Start-Process $exe '-install-folder-context-menu' -Wait
+exit 0
+'''
+reset = '''
+$ErrorActionPreference = 'Stop'
+$exe = Join-Path $env:ProgramFiles 'Everything\Everything.exe'
+if (Test-Path -LiteralPath $exe) { Start-Process $exe '-uninstall-folder-context-menu' -Wait }
+exit 0
+'''
+check = '''
+if (-not (Test-Path -LiteralPath "$env:ProgramFiles\Everything\Everything.exe")) { exit 1 }
+if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Classes\Folder\shell\Search Everything...') { exit 0 }
+exit 1
+'''
+
+[[tweak]]
+id = "zip-7zip"
+name = "File Explorer: zip files open in 7-Zip"
+group = "File Explorer"
+desc = "Double-clicking a zip file opens it in 7-Zip instead of as a folder, for your account. Installs 7-Zip if it is missing, which needs internet. Undo gives zip files back to File Explorer and keeps 7-Zip installed."
+preset = "manual"
+stage = "user"
+
+[[tweak.action]]
+type = "command"
+apps = [{ id = "7zip.7zip", file = '%ProgramFiles%\7-Zip\7zFM.exe' }]
+apply = '''
+$ErrorActionPreference = 'Stop'
+$ext = 'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.zip'
+$native = Add-Type -Namespace Winforge -Name ZipApply -PassThru -MemberDefinition @'
+[DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern int RegDeleteKeyEx(IntPtr key, string subkey, int access, int reserved);
+[DllImport("shell32.dll")] public static extern void SHChangeNotify(int id, uint flags, IntPtr first, IntPtr second);
+'@
+foreach ($choice in 'UserChoiceLatest\ProgId', 'UserChoiceLatest', 'UserChoice') {
+    if (-not (Test-Path -LiteralPath "HKCU:\$ext\$choice")) { continue }
+    $code = $native::RegDeleteKeyEx([IntPtr]::new(-2147483647), "$ext\$choice", 0x100, 0)
+    if ($code -ne 0) { Write-Output "Windows kept the current zip app (error $code): choose 7-Zip in Settings > Apps > Default apps"; exit 1 }
+}
+$fm = Join-Path $env:ProgramFiles '7-Zip\7zFM.exe'
+$class = 'HKLM:\SOFTWARE\Classes\7-Zip.zip'
+New-Item -Path "$class\shell\open\command" -Value "`"$fm`" `"%1`"" -Force | Out-Null
+New-Item -Path "$class\DefaultIcon" -Value "$env:ProgramFiles\7-Zip\7z.dll,1" -Force | Out-Null
+Set-Item -LiteralPath $class -Value 'zip Archive'
+foreach ($key in 'HKLM:\SOFTWARE\Classes\.zip\OpenWithProgids', "HKCU:\$ext\OpenWithProgids") {
+    if (Test-Path -LiteralPath $key) { Remove-ItemProperty -LiteralPath $key -Name CompressedFolder -ErrorAction SilentlyContinue }
+}
+$class = 'HKCU:\Software\Classes\.zip'
+if (-not (Test-Path -LiteralPath $class)) { New-Item -Path $class -Force | Out-Null }
+Set-Item -LiteralPath $class -Value '7-Zip.zip'
+$native::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+exit 0
+'''
+reset = '''
+$ErrorActionPreference = 'Stop'
+$class = 'HKCU:\Software\Classes\.zip'
+if ((Test-Path -LiteralPath $class) -and (Get-Item -LiteralPath $class).GetValue('') -eq '7-Zip.zip') { Remove-Item -LiteralPath $class -Recurse -Force }
+$key = 'HKLM:\SOFTWARE\Classes\.zip\OpenWithProgids'
+if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+Set-ItemProperty -LiteralPath $key -Name CompressedFolder -Value '' -Type String
+$native = Add-Type -Namespace Winforge -Name ZipReset -PassThru -MemberDefinition @'
+[DllImport("shell32.dll")] public static extern void SHChangeNotify(int id, uint flags, IntPtr first, IntPtr second);
+'@
+$native::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+exit 0
+'''
+check = '''
+if (-not (Test-Path -LiteralPath "$env:ProgramFiles\7-Zip\7zFM.exe")) { exit 1 }
+$class = Get-Item -LiteralPath 'HKCU:\Software\Classes\.zip' -ErrorAction SilentlyContinue
+if (-not $class -or $class.GetValue('') -ne '7-Zip.zip') { exit 1 }
+$ext = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.zip'
+foreach ($choice in 'UserChoiceLatest\ProgId', 'UserChoice') {
+    $id = (Get-ItemProperty -LiteralPath "$ext\$choice" -ErrorAction SilentlyContinue).ProgId
+    if ($id -and $id -ne '7-Zip.zip') { exit 1 }
+}
+exit 0
 '''
 
 [[tweak]]
@@ -631,6 +842,75 @@ exit 0
 '''
 
 [[tweak]]
+id = "context-menu-extract-all-off"
+name = "Context menu: Extract All removed"
+group = "Context menu"
+desc = "Removes the built-in Extract All entry for zip files from the right-click menu and the File Explorer toolbar. Install 7-Zip or another archiver first, because unpacking then goes through it."
+needs = "explorer"
+preset = "manual"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
+name = '{b8cdcb65-b1bf-4b42-9428-1dfdb7ee92af}'
+regtype = "sz"
+apply = ''
+reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
+name = '{EE07CEF5-3441-4CFB-870A-4002C724783A}'
+regtype = "sz"
+apply = ''
+reset = { delete = true }
+
+[[tweak]]
+id = "context-menu-share-library-off"
+name = "Context menu: Share, library and Cast removed"
+group = "Context menu"
+desc = "Removes Share, Include in library and Cast to Device from the right-click menu of files and folders. Libraries and casting from inside apps keep working. The new Windows 11 menu keeps its own Share with entry; the classic menu has none."
+needs = "explorer"
+preset = "manual"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+os = "10"
+path = 'HKLM\SOFTWARE\Classes\*\shellex\ContextMenuHandlers\ModernSharing'
+name = ""
+regtype = "sz"
+apply = '-{e2bf9676-5f8f-435c-97eb-11607a5bedf7}'
+reset = '{e2bf9676-5f8f-435c-97eb-11607a5bedf7}'
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKLM\SOFTWARE\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers\ModernSharing'
+name = ""
+regtype = "sz"
+apply = '-{e2bf9676-5f8f-435c-97eb-11607a5bedf7}'
+reset = '{e2bf9676-5f8f-435c-97eb-11607a5bedf7}'
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Classes\Folder\ShellEx\ContextMenuHandlers\Library Location'
+name = ""
+regtype = "sz"
+apply = '-{3dad6c5d-2167-4cae-9914-f99e41c12cfa}'
+reset = '{3dad6c5d-2167-4cae-9914-f99e41c12cfa}'
+
+[[tweak.action]]
+type = "registry"
+path = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked'
+name = '{7AD84985-87B4-4a16-BE58-8B72A5B390F7}'
+regtype = "sz"
+apply = ''
+reset = { delete = true }
+
+[[tweak]]
 id = "taskbar-icon-clutter"
 name = "Taskbar: Meet Now and Cortana buttons off"
 desc = "Removes the Meet Now and Cortana buttons from the Windows 10 taskbar, leaving more room for app icons. Both are leftovers from features Microsoft has retired."
@@ -898,6 +1178,22 @@ apply = "50"
 reset = "62"
 
 [[tweak]]
+id = "f1-help-off"
+name = "F1 web help off"
+group = "Popups & hotkeys"
+desc = "Pressing F1 on the desktop or in File Explorer no longer opens a web page with Windows help. F1 inside other apps still opens their own help."
+preset = "std"
+stage = "offline"
+
+[[tweak.action]]
+type = "registry"
+path = 'HKCU\Software\Classes\TypeLib\{8cec5860-07a1-11d9-b15e-000d56bfe6ee}\1.0\0\win64'
+name = ""
+regtype = "sz"
+apply = ''
+reset = { delete = true }
+
+[[tweak]]
 id = "autoplay-off"
 name = "AutoPlay: no prompt on media insert"
 desc = "Inserting a disc, USB drive or memory card no longer opens the AutoPlay prompt or starts a program for its contents. The drive still appears in File Explorer and opens when you double-click it."
@@ -1046,6 +1342,38 @@ name = "StartupDelayInMSec"
 regtype = "dword"
 apply = 0
 reset = { delete = true }
+
+[[tweak.action]]
+type = "registry"
+os = "11"
+path = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize'
+name = "WaitForIdleState"
+regtype = "dword"
+apply = 0
+reset = { delete = true }
+
+[[tweak]]
+id = "boot-menu-f8"
+name = "Startup: F8 opens the boot options"
+group = "Sign-in & startup"
+desc = "Brings back the text boot menu, so pressing F8 while the PC starts offers Safe Mode and other repair options. With more than one Windows installed, the boot choice also appears as text."
+preset = "manual"
+stage = "firstboot"
+
+[[tweak.action]]
+type = "command"
+apply = '''
+bcdedit /set '{current}' bootmenupolicy legacy
+'''
+reset = '''
+bcdedit /set '{current}' bootmenupolicy standard
+'''
+check = '''
+$entry = & "$env:SystemRoot\System32\bcdedit.exe" /enum '{current}'
+if ($LASTEXITCODE -ne 0) { exit 2 }
+if ($entry -match 'bootmenupolicy\s+legacy') { exit 0 }
+exit 1
+'''
 
 [[tweak]]
 id = "bsod-display-parameters"
