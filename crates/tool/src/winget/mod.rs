@@ -330,7 +330,8 @@ fn execute_winget(app: &App, task: AppTask) -> OpResult {
             Err(err) => return OpResult::Failed(err),
         }
     }
-    if code != 0
+    let result = classify(task, code);
+    if matches!(result, OpResult::Failed(_))
         && let Some(line) = text.lines().rev().find(|line| !line.trim().is_empty())
     {
         log::error!(
@@ -349,7 +350,7 @@ fn execute_winget(app: &App, task: AppTask) -> OpResult {
         app.id,
         app.package_id()
     );
-    return classify(task, code);
+    return result;
 }
 
 fn retry_machine_scope(app: &App, task: AppTask, code: i32) -> bool {

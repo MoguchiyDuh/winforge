@@ -5,11 +5,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
+use crate::deploy::backend;
 use crate::deploy::config::{
     Credentials, DeployConfig, DiskSelection, Edition, EncryptionMode, Layout, LayoutMode,
     WifiConfig,
 };
-use crate::deploy::backend;
 use crate::sys;
 use crate::unattend;
 
@@ -85,7 +85,6 @@ impl StickPaths {
     pub fn ventoy_json(&self) -> PathBuf {
         return self.path(VENTOY_JSON_REL);
     }
-
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,9 +122,9 @@ pub fn parse_args(args: &[String]) -> Result<PrepareOptions, String> {
     while index < args.len() {
         match args[index].as_str() {
             "--iso" => {
-                let value = args
-                    .get(index + 1)
-                    .ok_or_else(|| String::from("--iso needs an ISO file path or folder path on the stick."))?;
+                let value = args.get(index + 1).ok_or_else(|| {
+                    String::from("--iso needs an ISO file path or folder path on the stick.")
+                })?;
                 matcher = parse_iso_matcher(value);
                 index += 2;
             }
@@ -179,9 +178,7 @@ pub fn parse_iso_matcher(value: &str) -> IsoMatcher {
         format!("/{trimmed}")
     };
     let lowered = path.to_ascii_lowercase();
-    let is_file = lowered.ends_with(".iso")
-        || lowered.ends_with(".esd")
-        || path.contains('*');
+    let is_file = lowered.ends_with(".iso") || lowered.ends_with(".esd") || path.contains('*');
     if is_file {
         return IsoMatcher::Image(path);
     }
@@ -198,15 +195,21 @@ pub fn normalize_drive(raw: &str) -> Result<String, String> {
         return Err(String::from("Enter the USB stick drive letter."));
     };
     if !letter.is_ascii_alphabetic() {
-        return Err(format!("Invalid drive '{raw}'. Use a drive letter such as D:."));
+        return Err(format!(
+            "Invalid drive '{raw}'. Use a drive letter such as D:."
+        ));
     }
     for ch in chars {
         if ch != ':' && ch != '\\' && ch != '/' {
-            return Err(format!("Invalid drive '{raw}'. Use a drive letter such as D:."));
+            return Err(format!(
+                "Invalid drive '{raw}'. Use a drive letter such as D:."
+            ));
         }
     }
     if trimmed.len() > 3 {
-        return Err(format!("Invalid drive '{raw}'. Use a drive letter such as D:."));
+        return Err(format!(
+            "Invalid drive '{raw}'. Use a drive letter such as D:."
+        ));
     }
     return Ok(format!("{}:\\", letter.to_ascii_uppercase()));
 }
@@ -229,7 +232,7 @@ pub fn launch_script() -> String {
         "if not defined WF_ROOT exit /b 1",
         "if not exist \"%WF_ROOT%\\ventoy\\winforge\\logs\" mkdir \"%WF_ROOT%\\ventoy\\winforge\\logs\"",
         "set \"WF_LOG=%WF_ROOT%\\ventoy\\winforge\\logs\\winforge.log\"",
-        "echo [%date% %time%] INFO  launcher: launch root=%WF_ROOT%>>\"%WF_LOG%\"",
+        "\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --log INFO launcher \"launch root=%WF_ROOT%\"",
         "if not exist \"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" echo [%date% %time%] ERROR launcher: Can't find %WF_ROOT%\\ventoy\\winforge\\winforge.exe>>\"%WF_LOG%\"",
         "if not exist \"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" echo [winforge] Can't find %WF_ROOT%\\ventoy\\winforge\\winforge.exe.",
         "if not exist \"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" pause",
@@ -241,16 +244,16 @@ pub fn launch_script() -> String {
         "for %%D in (C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if not defined WF_IMG if exist \"%%D:\\sources\\install.esd\" set \"WF_IMG=%%D:\\sources\\install.esd\"",
         "if not exist \"%WF_CFG%\" goto :winforge_tui",
         "if not defined WF_IMG goto :winforge_tui",
-        "echo [%date% %time%] INFO  launcher: mode=config image=%WF_IMG%>>\"%WF_LOG%\"",
+        "\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --log INFO launcher \"mode=config image=%WF_IMG%\"",
         "\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --from-config \"%WF_CFG%\" --image \"%WF_IMG%\"",
         "set \"WF_EXIT=%errorlevel%\"",
         "goto :winforge_done",
         ":winforge_tui",
-        "echo [%date% %time%] INFO  launcher: mode=tui>>\"%WF_LOG%\"",
+        "\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --log INFO launcher \"mode=tui\"",
         "\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --winpe",
         "set \"WF_EXIT=%errorlevel%\"",
         ":winforge_done",
-        "echo [%date% %time%] INFO  launcher: exit=%WF_EXIT%>>\"%WF_LOG%\"",
+        "\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\" --log INFO launcher \"exit=%WF_EXIT%\"",
         "echo [winforge] winforge exited with code %WF_EXIT%",
         "echo [winforge] Log: %WF_LOG%",
         "pause",
@@ -277,12 +280,15 @@ pub fn ventoy_json(
     matcher: &IsoMatcher,
     inject_drivers: bool,
 ) -> Result<String, String> {
-    let mut root: Map<String, Value> = match existing.map(str::trim).filter(|text| !text.is_empty()) {
+    let mut root: Map<String, Value> = match existing.map(str::trim).filter(|text| !text.is_empty())
+    {
         Some(text) => {
             let parsed = serde_json::from_str::<Value>(text)
                 .map_err(|err| format!("Can't read the existing ventoy.json: {err}."))?;
             let Some(object) = parsed.as_object() else {
-                return Err(String::from("The existing ventoy.json must contain a JSON object."));
+                return Err(String::from(
+                    "The existing ventoy.json must contain a JSON object.",
+                ));
             };
             object.clone()
         }
@@ -337,7 +343,11 @@ fn patch_plugin_array(
 ) -> Result<Value, String> {
     let mut items: Vec<Value> = match existing {
         Some(Value::Array(list)) => list.clone(),
-        Some(_) => return Err(format!("The ventoy.json plugin field '{field}' must be a list.")),
+        Some(_) => {
+            return Err(format!(
+                "The ventoy.json plugin field '{field}' must be a list."
+            ));
+        }
         None => Vec::new(),
     };
     items.retain(|item| !entry_references(item, field, needle));
@@ -374,7 +384,10 @@ pub fn collect_driver_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String
     let meta = fs::metadata(dir)
         .map_err(|err| format!("Can't read the drivers folder {}: {err}.", dir.display()))?;
     if !meta.is_dir() {
-        return Err(format!("The drivers path isn't a folder: {}.", dir.display()));
+        return Err(format!(
+            "The drivers path isn't a folder: {}.",
+            dir.display()
+        ));
     }
     let mut entries = Vec::new();
     collect_driver_dir(dir, "", &mut entries)?;
@@ -395,8 +408,7 @@ fn collect_driver_dir(
     } else {
         base.join(prefix)
     };
-    let read = fs::read_dir(&dir)
-        .map_err(|err| format!("Can't list {}: {err}.", dir.display()))?;
+    let read = fs::read_dir(&dir).map_err(|err| format!("Can't list {}: {err}.", dir.display()))?;
     let mut names: Vec<String> = Vec::new();
     for item in read {
         let item = item.map_err(|err| format!("Can't list {}: {err}.", dir.display()))?;
@@ -419,8 +431,8 @@ fn collect_driver_dir(
         if !meta.is_file() {
             continue;
         }
-        let data = fs::read(&path)
-            .map_err(|err| format!("Can't read {}: {err}.", path.display()))?;
+        let data =
+            fs::read(&path).map_err(|err| format!("Can't read {}: {err}.", path.display()))?;
         entries.push((format!("winforge/drivers/{relative}"), data));
     }
     return Ok(());
@@ -639,7 +651,10 @@ pub fn parse_timezone(output: &str) -> Option<String> {
 }
 
 fn first_line(output: &str) -> Option<String> {
-    let line = output.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let line = output
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
     if line.is_empty() {
         return None;
     }
@@ -715,8 +730,7 @@ fn clean_option(value: Option<&str>) -> Option<String> {
 pub fn render_config(config: &DeployConfig) -> Result<String, String> {
     let mut display = config.clone();
     display.locale = display_locale(display.locale.as_deref());
-    display.keyboard =
-        display_keyboard(config.locale.as_deref(), config.keyboard.as_deref());
+    display.keyboard = display_keyboard(config.locale.as_deref(), config.keyboard.as_deref());
     return toml::to_string_pretty(&display)
         .map_err(|err| format!("Can't write the deploy config: {err}."));
 }
@@ -774,10 +788,7 @@ fn capture_wifi() -> Option<WifiConfig> {
     )
     .and_then(|text| parse_current_ssid(&text));
     let nanos = nanos_now();
-    let dir = env::temp_dir().join(format!(
-        "winforge-wifi-{}-{nanos}",
-        std::process::id()
-    ));
+    let dir = env::temp_dir().join(format!("winforge-wifi-{}-{nanos}", std::process::id()));
     if fs::create_dir_all(&dir).is_err() {
         return None;
     }
@@ -845,7 +856,10 @@ pub fn execute(options: &PrepareOptions) -> Result<PrepareReport, String> {
     let paths = StickPaths::new(&options.drive);
     let root = Path::new(&options.drive);
     if !root.exists() {
-        return Err(format!("Drive {} was not found. Plug in the USB stick and check the drive letter.", options.drive));
+        return Err(format!(
+            "Drive {} was not found. Plug in the USB stick and check the drive letter.",
+            options.drive
+        ));
     }
     let mut report = PrepareReport::default();
     if options.scrub {
@@ -1001,13 +1015,28 @@ mod tests {
         assert!(options.capture);
 
         let dir = parse_args(&args(&["E:", "--iso", "/ISO/Windows/"])).unwrap();
-        assert_eq!(dir.matcher, IsoMatcher::Parent(String::from("/ISO/Windows")));
+        assert_eq!(
+            dir.matcher,
+            IsoMatcher::Parent(String::from("/ISO/Windows"))
+        );
         let root = parse_args(&args(&["E:", "--scrub"])).unwrap();
         assert!(root.scrub);
         assert!(parse_args(&args(&[])).unwrap_err().contains("drive"));
-        assert!(parse_args(&args(&["E:", "--bogus"])).unwrap_err().contains("--bogus"));
-        assert!(parse_args(&args(&["E:", "--iso"])).unwrap_err().contains("--iso"));
-        assert!(parse_args(&args(&["E:", "F:"])).unwrap_err().contains("Unexpected"));
+        assert!(
+            parse_args(&args(&["E:", "--bogus"]))
+                .unwrap_err()
+                .contains("--bogus")
+        );
+        assert!(
+            parse_args(&args(&["E:", "--iso"]))
+                .unwrap_err()
+                .contains("--iso")
+        );
+        assert!(
+            parse_args(&args(&["E:", "F:"]))
+                .unwrap_err()
+                .contains("Unexpected")
+        );
     }
 
     #[test]
@@ -1024,8 +1053,14 @@ mod tests {
     #[test]
     fn stick_layout_maps_every_file_under_the_stick_root() {
         let paths = StickPaths::new(r"E:\");
-        assert_eq!(paths.exe(), PathBuf::from(r"E:\ventoy\winforge\winforge.exe"));
-        assert_eq!(paths.launch(), PathBuf::from(r"E:\ventoy\winforge\launch.cmd"));
+        assert_eq!(
+            paths.exe(),
+            PathBuf::from(r"E:\ventoy\winforge\winforge.exe")
+        );
+        assert_eq!(
+            paths.launch(),
+            PathBuf::from(r"E:\ventoy\winforge\launch.cmd")
+        );
         assert_eq!(
             paths.unattend(),
             PathBuf::from(r"E:\ventoy\winforge\autounattend.xml")
@@ -1038,21 +1073,20 @@ mod tests {
             paths.drivers_zip(),
             PathBuf::from(r"E:\ventoy\winforge\drivers.zip")
         );
-        assert_eq!(
-            paths.ventoy_json(),
-            PathBuf::from(r"E:\ventoy\ventoy.json")
-        );
+        assert_eq!(paths.ventoy_json(), PathBuf::from(r"E:\ventoy\ventoy.json"));
         return;
     }
 
     #[test]
     fn launcher_command_scans_drive_letters_and_runs_winforge() {
         let command = winpe_launch_command();
-        assert!(command.starts_with(r#"X:\Windows\System32\cmd.exe /v:on /c "(for %D in (C D E F"#));
+        assert!(
+            command.starts_with(r#"X:\Windows\System32\cmd.exe /v:on /c "(for %D in (C D E F"#)
+        );
         assert!(command.contains(r"%D:\ventoy\winforge\winforge.exe"));
-        assert!(command.contains(
-            r"(call %D:\ventoy\winforge\launch.cmd %D: & exit /b !errorlevel!)"
-        ));
+        assert!(
+            command.contains(r"(call %D:\ventoy\winforge\launch.cmd %D: & exit /b !errorlevel!)")
+        );
         assert!(command.contains(" Z)"));
         assert!(command.contains("No USB stick found"));
         assert!(command.len() < 256, "{}", command.len());
@@ -1069,7 +1103,7 @@ mod tests {
         assert!(script.contains(r#"set "WF_LOG=%WF_ROOT%\ventoy\winforge\logs\winforge.log""#));
         assert!(script.contains(r#"if not exist "%WF_ROOT%\ventoy\winforge\logs" mkdir "%WF_ROOT%\ventoy\winforge\logs""#));
         assert!(script.contains(r#"drvload "%%I" >>"%WF_LOG%" 2>&1"#));
-        assert!(script.contains(r#"INFO  launcher: exit=%WF_EXIT%>>"%WF_LOG%""#));
+        assert!(script.contains(r#"--log INFO launcher "exit=%WF_EXIT%""#));
         assert!(script.contains(r#""%WF_ROOT%\ventoy\winforge\winforge.exe" --winpe"#));
         assert!(script.contains("exit /b 1"));
         assert!(script.contains("Can't find the USB stick"));
@@ -1078,15 +1112,22 @@ mod tests {
         assert!(script.contains("echo [winforge] Log: %WF_LOG%"));
         assert!(!script.contains("launch.log"));
         assert!(script.contains("pause\r\n"));
-        assert!(!script.contains(">>\"%WF_LOG%\" 2>&1\r\n\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\""));
+        assert!(
+            !script
+                .contains(">>\"%WF_LOG%\" 2>&1\r\n\"%WF_ROOT%\\ventoy\\winforge\\winforge.exe\"")
+        );
     }
 
     #[test]
     fn launch_script_runs_from_config_when_present_else_falls_back_to_tui() {
         let script = launch_script();
         assert!(script.contains(r#"set "WF_CFG=%WF_ROOT%\ventoy\winforge\deploy-config.toml""#));
-        assert!(script.contains(r#"if exist "%%D:\sources\install.wim" set "WF_IMG=%%D:\sources\install.wim""#));
-        assert!(script.contains(r#"if exist "%%D:\sources\install.esd" set "WF_IMG=%%D:\sources\install.esd""#));
+        assert!(script.contains(
+            r#"if exist "%%D:\sources\install.wim" set "WF_IMG=%%D:\sources\install.wim""#
+        ));
+        assert!(script.contains(
+            r#"if exist "%%D:\sources\install.esd" set "WF_IMG=%%D:\sources\install.esd""#
+        ));
         assert!(script.contains(r#"if not exist "%WF_CFG%" goto :winforge_tui"#));
         assert!(script.contains(r#"if not defined WF_IMG goto :winforge_tui"#));
         assert!(script.contains(r#""%WF_ROOT%\ventoy\winforge\winforge.exe" --from-config "%WF_CFG%" --image "%WF_IMG%""#));
@@ -1095,7 +1136,10 @@ mod tests {
         assert!(!script.contains("  exit /b %errorlevel%"));
         let from_config = script.find("--from-config").unwrap();
         let fallback = script.rfind("--winpe").unwrap();
-        assert!(from_config < fallback, "from-config branch precedes TUI fallback");
+        assert!(
+            from_config < fallback,
+            "from-config branch precedes TUI fallback"
+        );
     }
 
     #[test]
@@ -1114,7 +1158,10 @@ mod tests {
             .nth(1)
             .and_then(|text| text.split("</Value>").next())
             .expect("password value");
-        assert_eq!(encoded, "ZABlAGMAbwB5AC0AcwBlAGMAcgBlAHQALQAxAFAAYQBzAHMAdwBvAHIAZAA=");
+        assert_eq!(
+            encoded,
+            "ZABlAGMAbwB5AC0AcwBlAGMAcgBlAHQALQAxAFAAYQBzAHMAdwBvAHIAZAA="
+        );
         assert!(!xml.contains("decoy-secret-1"));
         let orders: Vec<&str> = xml.matches("<Order>").collect();
         assert_eq!(orders.len(), 6);
@@ -1164,7 +1211,14 @@ mod tests {
         let parsed: Value = serde_json::from_str(&fresh).unwrap();
         assert_eq!(parsed["auto_install"][0]["parent"], "/");
         assert_eq!(parsed["injection"][0]["parent"], "/");
-        assert!(ventoy_json(Some("not json"), &IsoMatcher::Parent(String::from("/")), false).is_err());
+        assert!(
+            ventoy_json(
+                Some("not json"),
+                &IsoMatcher::Parent(String::from("/")),
+                false
+            )
+            .is_err()
+        );
         assert!(ventoy_json(Some("[]"), &IsoMatcher::Parent(String::from("/")), false).is_err());
         assert!(
             ventoy_json(
@@ -1179,8 +1233,14 @@ mod tests {
     #[test]
     fn zip_store_writes_stored_entries_with_crc() {
         let files = vec![
-            (String::from("winforge/drivers/a.inf"), b"[Version]\r\n".to_vec()),
-            (String::from("winforge/drivers/sub/b.sys"), vec![1u8, 2, 3, 4]),
+            (
+                String::from("winforge/drivers/a.inf"),
+                b"[Version]\r\n".to_vec(),
+            ),
+            (
+                String::from("winforge/drivers/sub/b.sys"),
+                vec![1u8, 2, 3, 4],
+            ),
         ];
         let zip = zip_store(&files);
         assert_eq!(&zip[0..4], b"PK\x03\x04");
@@ -1201,10 +1261,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|diff| diff.as_nanos())
             .unwrap_or(0);
-        let dir = env::temp_dir().join(format!(
-            "winforge-drivers-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir = env::temp_dir().join(format!("winforge-drivers-{}-{nanos}", std::process::id()));
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("z.inf"), b"z").unwrap();
         fs::write(dir.join("a.inf"), b"a").unwrap();
@@ -1232,10 +1289,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|diff| diff.as_nanos())
             .unwrap_or(0);
-        let base = env::temp_dir().join(format!(
-            "winforge-stick-{}-{nanos}",
-            std::process::id()
-        ));
+        let base = env::temp_dir().join(format!("winforge-stick-{}-{nanos}", std::process::id()));
         let source = base.join("source").join("winforge.exe");
         fs::create_dir_all(source.parent().unwrap()).unwrap();
         fs::write(&source, b"EXE").unwrap();
@@ -1253,7 +1307,10 @@ mod tests {
         assert_eq!(fs::read(paths.exe()).unwrap(), b"EXE");
         assert_eq!(fs::read_to_string(paths.launch()).unwrap(), launch_script());
         assert_eq!(fs::read_to_string(paths.unattend()).unwrap(), "<unattend/>");
-        assert_eq!(fs::read_to_string(paths.config()).unwrap(), "pc_name = \"PC\"\n");
+        assert_eq!(
+            fs::read_to_string(paths.config()).unwrap(),
+            "pc_name = \"PC\"\n"
+        );
         assert_eq!(fs::read(paths.drivers_zip()).unwrap(), vec![b'P', b'K']);
         assert_eq!(fs::read_to_string(paths.ventoy_json()).unwrap(), "{}\n");
         assert_eq!(
@@ -1268,13 +1325,7 @@ mod tests {
     fn capture_command_generation_matches_documented_forms() {
         assert_eq!(
             netsh_export_args(r"C:\wifi"),
-            vec![
-                "wlan",
-                "export",
-                "profile",
-                "key=clear",
-                r"folder=C:\wifi"
-            ]
+            vec!["wlan", "export", "profile", "key=clear", r"folder=C:\wifi"]
         );
         assert_eq!(netsh_interfaces_args(), vec!["wlan", "show", "interfaces"]);
         assert_eq!(TZUTIL_ARGS, ["/g"]);

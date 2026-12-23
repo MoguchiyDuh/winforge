@@ -1,14 +1,19 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::panic;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::thread;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
+pub const LOG_FLAG: &str = "--log";
 const LOG_FILE_NAME: &str = "winforge.log";
 const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 const LOG_RING_LINES: usize = 500;
@@ -50,7 +55,21 @@ pub fn format_line(level: Level, component: &str, message: &str) -> String {
         timestamp(),
         level.as_str(),
         component,
+        single_line(message)
+    );
+}
+
+fn single_line(message: &str) -> Cow<'_, str> {
+    if !message.contains(['\n', '\r']) {
+        return Cow::Borrowed(message);
+    }
+    return Cow::Owned(
         message
+            .split(['\n', '\r'])
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<&str>>()
+            .join(" | "),
     );
 }
 
@@ -173,6 +192,7 @@ fn component(target: &str) -> String {
 
 struct LogState {
     file: Option<File>,
+    path: Option<PathBuf>,
     ring: VecDeque<String>,
 }
 
@@ -183,6 +203,7 @@ struct Logger {
 static LOGGER: Logger = Logger {
     state: Mutex::new(LogState {
         file: None,
+        path: None,
         ring: VecDeque::new(),
     }),
 };
@@ -215,13 +236,16 @@ impl Log for Logger {
             Some(file) => file.write_all(format!("{line}\n").as_bytes()).err(),
             None => None,
         };
-        if let Some(err) = failure {
+        if failure.is_some() {
             state.file = None;
-            eprintln!("{}: Couldn't write the log: {err}.", crate_name());
         }
         state.ring.push_back(line);
         if state.ring.len() > LOG_RING_LINES {
             state.ring.pop_front();
+        }
+        drop(state);
+        if let Some(err) = failure {
+            eprintln!("{}: Couldn't write the log: {err}.", crate_name());
         }
     }
 
@@ -235,7 +259,32 @@ impl Log for Logger {
 }
 
 pub fn log_file_path() -> Option<PathBuf> {
-    return Some(log_dir()?.join(LOG_FILE_NAME));
+    return LOGGER.lock().path.clone();
+}
+
+fn fallback_path() -> PathBuf {
+    return crate::journal::user_path()
+        .with_file_name("logs")
+        .join(LOG_FILE_NAME);
+}
+
+fn use_log(path: PathBuf, file: File) {
+    let mut state = LOGGER.lock();
+    state.file = Some(file);
+    state.path = Some(path);
+}
+
+pub fn log_panics() {
+    let previous = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        let thread = thread::current();
+        log::error!(
+            target: "panic",
+            "thread '{}' {info}",
+            thread.name().unwrap_or("unnamed")
+        );
+        previous(info);
+    }));
 }
 
 fn open_log(path: &Path) -> io::Result<File> {
@@ -261,18 +310,36 @@ pub fn init_log(logger_config: LoggerConfig, verbose: bool) {
     if log::set_logger(&LOGGER).is_err() {
         return;
     }
-    let Some(path) = log_file_path() else {
+    let Some(path) = log_dir().map(|dir| dir.join(LOG_FILE_NAME)) else {
         eprintln!("{}: Can't find the log folder.", crate_name());
         return;
     };
-    match open_log(&path) {
-        Ok(file) => LOGGER.lock().file = Some(file),
-        Err(err) => eprintln!(
-            "{}: Couldn't write the log {}: {err}.",
+    let err = match open_log(&path) {
+        Ok(file) => return use_log(path, file),
+        Err(err) => err,
+    };
+    let fallback = fallback_path();
+    match open_log(&fallback) {
+        Ok(file) => {
+            use_log(fallback, file);
+            log::info!(target: "main", "logging here because {} can't be written: {err}", path.display());
+        }
+        Err(second) => eprintln!(
+            "{}: Couldn't write the log {}: {err}. Couldn't write {} either: {second}.",
             crate_name(),
-            path.display()
+            path.display(),
+            fallback.display()
         ),
     }
+}
+
+pub fn log_from_script(level: &str, component: &str, text: &str) -> ExitCode {
+    let Ok(level) = level.parse::<Level>() else {
+        eprintln!("{}: Unknown log level '{level}'.", crate_name());
+        return ExitCode::from(2);
+    };
+    log::log!(target: component, level, "{text}");
+    return ExitCode::SUCCESS;
 }
 
 pub fn log_tail(max: usize) -> Vec<String> {

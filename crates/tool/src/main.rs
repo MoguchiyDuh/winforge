@@ -26,15 +26,28 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     sys::cleanup_stale_err_logs();
-    sys::init_log(std::env::args().skip(1).any(|arg| arg == "--verbose"));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    sys::init_log(args.iter().any(|arg| arg == "--verbose"));
+    logger::log_panics();
+    if let [flag, level, component, text] = args.as_slice()
+        && flag == logger::LOG_FLAG
+    {
+        return logger::log_from_script(level, component, text);
+    }
     log::info!(
         target: "main",
-        "winforge start v{} pid {}",
+        "winforge start v{} pid {} windows {} admin {} mode {}",
         env!("CARGO_PKG_VERSION"),
-        std::process::id()
+        std::process::id(),
+        sys::current_build().map_or_else(
+            || String::from("unknown"),
+            |build| format!("{}.{}", build.number, build.ubr)
+        ),
+        if sys::is_admin() { "yes" } else { "no" },
+        cli::mode_name(&args)
     );
-    if std::env::args()
-        .nth(1)
+    if args
+        .first()
         .is_some_and(|arg| arg == unattend::FORGET_AUTOLOGON_FLAG)
     {
         return match deploy::autologon::forget_password() {

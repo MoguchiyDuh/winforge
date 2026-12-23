@@ -3,6 +3,8 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use log::Level;
+
 use crate::action::{self, Outcome};
 use crate::elevation::Elevator;
 use crate::executor::backend::{Backend, Post, ResetItem};
@@ -12,9 +14,9 @@ use crate::executor::plan::{
 use crate::executor::store::{Held, Locks, Store};
 use crate::executor::{AppOp, Event, JobId, Lane, Mode, Target, TweakResult, lock};
 use crate::journal::{self, State};
-use crate::schema::{Action, Pack, Tweak};
+use crate::schema::{Action, AppSource, Pack, Tweak};
 use crate::sys;
-use crate::winget::{self};
+use crate::winget::{self, OpResult};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Source {
@@ -280,6 +282,7 @@ pub(super) fn cancel_job(shared: &Shared, job: JobId) {
         }
     }
     for unit in dropped {
+        log_cancelled(shared, &unit);
         match unit {
             Unit::Tweak { job, target, .. } => {
                 mark_finished(shared, job, target);
@@ -302,6 +305,21 @@ pub(super) fn cancel_job(shared: &Shared, job: JobId) {
     }
 }
 
+pub(super) fn log_cancelled(shared: &Shared, unit: &Unit) {
+    match unit {
+        Unit::Tweak { target, mode, .. } => log_cancelled_tweak(shared, *target, *mode),
+        Unit::App { op, .. } => {
+            log::info!(target: "apps", "cancelled {} {}", op.task.verb(), op.app.id);
+        }
+    }
+}
+
+fn log_cancelled_tweak(shared: &Shared, target: Target, mode: Mode) {
+    if let Some(tweak) = find_tweak(&shared.packs, target) {
+        log::info!(target: "executor", "cancelled {} {}", mode.verb(), tweak.id);
+    }
+}
+
 fn did_work(meta: &JobMeta) -> bool {
     return meta.counts.values().any(|counts| counts.0 > 0);
 }
@@ -316,8 +334,14 @@ fn finish_job(shared: &Shared, job: JobId, meta: &JobMeta) {
         let Some(entry) = shared.packs.get(*pack) else {
             continue;
         };
-        log::info!(
+        let level = if counts.2 > 0 {
+            Level::Error
+        } else {
+            Level::Info
+        };
+        log::log!(
             target: "executor",
+            level,
             "== {} {} done: {} done, {} skipped, {} failed",
             meta.mode.verb(),
             entry.meta.id,
@@ -360,6 +384,7 @@ pub(super) fn worker(shared: &Shared, lane: Lane) {
             } => {
                 let _held = hold_turn(shared, job, &keys, &wait_for);
                 if stopped(shared, job) {
+                    log_cancelled_tweak(shared, target, mode);
                     send(&shared.tx, Event::TweakCancelled { job, target });
                 } else {
                     run_tweak(shared, job, target, mode);
@@ -490,7 +515,7 @@ impl TweakRun<'_> {
         let desc = action::describe(&self.tweak.action[index]);
         let pack = &self.pack.meta.id;
         let line = action_line(self.mode, source, pack, &self.tweak.id, &desc, &outcome);
-        let line = log_timed(&line, elapsed);
+        let line = log_timed(&outcome, &line, elapsed);
         record_outcome(&mut self.result, pack, &self.tweak.id, &desc, &outcome);
         self.send_action(index, outcome, line);
     }
@@ -647,11 +672,13 @@ impl TweakRun<'_> {
             && self.result.done > 0
             && let Err(err) = self.shared.store.sync()
         {
-            self.result.failed += 1;
-            self.result.failures.push(format!(
+            let line = format!(
                 "{} {}: applied, but undo information couldn't be saved: {err}",
                 self.pack.meta.id, self.tweak.id
-            ));
+            );
+            log::error!("{line}");
+            self.result.failed += 1;
+            self.result.failures.push(line);
         }
         self.result.outcome = roll_up(&self.result);
         let (done, skipped, failed) = (self.result.done, self.result.skipped, self.result.failed);
@@ -717,9 +744,13 @@ fn batch_kind(action: &Action, mode: Mode) -> Option<bool> {
     };
 }
 
-fn log_timed(line: &str, elapsed: Duration) -> String {
+fn log_timed(outcome: &Outcome, line: &str, elapsed: Duration) -> String {
     let timed = format!("{line} [{} ms]", elapsed.as_millis());
-    log::info!("{timed}");
+    let level = match outcome {
+        Outcome::Failed(_) => Level::Error,
+        Outcome::Done | Outcome::Skipped => Level::Info,
+    };
+    log::log!(level, "{timed}");
     return timed;
 }
 
@@ -865,7 +896,23 @@ fn run_app(shared: &Shared, job: JobId, op: AppOp) {
             fallback: op.app.via_fallback,
         },
     );
+    let source = op.app.source.map_or("winget", AppSource::label);
+    let name = format!("{} {} from {source}", op.task.verb(), op.app.id);
+    log::info!(target: "apps", "{name} started");
+    let started = Instant::now();
     let result = winget::run(&op.app, op.task, &mut |_| {});
+    let level = match &result {
+        OpResult::Failed(_) => Level::Error,
+        OpResult::Partial(_) => Level::Warn,
+        _ => Level::Info,
+    };
+    log::log!(
+        target: "apps",
+        level,
+        "{name}: {} [{} ms]",
+        result.label(),
+        started.elapsed().as_millis()
+    );
     send(
         &shared.tx,
         Event::AppFinished {

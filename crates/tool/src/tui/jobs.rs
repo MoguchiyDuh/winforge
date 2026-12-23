@@ -361,6 +361,9 @@ impl Jobs {
 
     pub fn cancel_pending(&mut self) {
         let drained = self.services.drain();
+        for service in &drained {
+            log::info!(target: "executor", "cancelled {service:?}");
+        }
         if !drained.is_empty() {
             let _ = self.tx.send(Event::Cancelled { ids: Vec::new() });
             let _ = self.tx.send(Event::ServicesCancelled {

@@ -19,8 +19,6 @@ use crate::deploy::run::{Run, Undo};
 use crate::offline::{self, OfflineImage};
 use crate::unattend;
 
-const BITLOCKER_RESUME_FAILED_LINE: &str = "if errorlevel 1 echo [%date% %time%] ERROR bitlocker: couldn't turn BitLocker protection back on>>\"%WINFORGE_LOG%\"";
-
 pub(super) enum Step {
     CarryOver,
     PruneOld,
@@ -438,7 +436,14 @@ fn first_logon_setup(
         && prepared.carry.as_ref().is_some_and(|carry| carry.protected)
     {
         lines.push(bitlocker_resume_command("%SystemDrive%").render_batch());
-        lines.push(String::from(BITLOCKER_RESUME_FAILED_LINE));
+        lines.push(format!(
+            "if errorlevel 1 {}",
+            unattend::log_command(
+                "ERROR",
+                "bitlocker",
+                "couldn't turn BitLocker protection back on"
+            )
+        ));
     }
     if prepared.carry.is_some() {
         lines.push(String::from(

@@ -21,7 +21,7 @@ pub(crate) use answer::base64;
 pub use answer::{DeployAnswer, deploy_answer, setup_answer};
 pub use scripts::{
     BOOT_WINDOWS_NEXT_ARGS, FIRSTBOOT_SCRIPT_RELATIVE, FORGET_AUTOLOGON_FLAG,
-    firstboot_logon_command, firstboot_script,
+    firstboot_logon_command, firstboot_script, log_command,
 };
 pub use xml::{Element, document};
 
@@ -330,9 +330,7 @@ mod tests {
         assert!(script.starts_with("@echo off\r\n"));
         assert!(script.contains("set \"WINFORGE_EXE=C:\\ProgramData\\winforge\\winforge.exe\""));
         assert!(script.contains("set \"WINFORGE_LOG=%WINFORGE_LOG_DIR%\\winforge.log\""));
-        assert!(
-            script.contains(">>\"%WINFORGE_LOG%\" echo [%date% %time%] INFO  first logon: start")
-        );
+        assert!(script.contains("'Z INFO  first logon: start')\""));
         let setup = script.find("echo setup line").expect("setup line");
         let apply = script
             .find("\"%WINFORGE_EXE%\" --select nagle-off folder-type-discovery --apply --yes")

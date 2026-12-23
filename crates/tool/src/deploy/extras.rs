@@ -6,7 +6,7 @@ use windows_sys::Win32::Security::Cryptography::{
 use crate::deploy::intl::{resolve_keyboard_value, resolve_locale_value};
 use crate::deploy::letters::normalize_volume;
 use crate::sys::ps_quote;
-use crate::unattend::{Element, document};
+use crate::unattend::{Element, document, log_command};
 
 pub const WIFI_PROFILE_RELATIVE: &str = r"ProgramData\winforge\wifi.xml";
 pub const WIFI_FOLDER_RELATIVE: &str = r"ProgramData\winforge\wifi";
@@ -307,8 +307,13 @@ fn bitlocker_firstboot_lines() -> Vec<String> {
             "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%SystemRoot%\\Setup\\Scripts\\winforge-bitlocker.ps1\"",
         ),
         String::from("if errorlevel 1 set \"WINFORGE_BITLOCKER_FAILED=1\""),
-        String::from(
-            "if defined WINFORGE_BITLOCKER_FAILED echo [%date% %time%] ERROR bitlocker: BitLocker setup failed at first sign-in, turning BitLocker off>>\"%ProgramData%\\winforge\\logs\\winforge.log\"",
+        format!(
+            "if defined WINFORGE_BITLOCKER_FAILED {}",
+            log_command(
+                "ERROR",
+                "bitlocker",
+                "BitLocker setup failed at first sign-in, turning BitLocker off"
+            )
         ),
         String::from(
             "if defined WINFORGE_BITLOCKER_FAILED manage-bde -off %SystemDrive% >>\"%ProgramData%\\winforge\\logs\\winforge.log\" 2>&1",

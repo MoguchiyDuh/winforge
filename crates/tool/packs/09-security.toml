@@ -315,26 +315,28 @@ $lines = @(
     '@echo off',
     'setlocal enabledelayedexpansion',
     'set LOG=C:\ProgramData\winforge\logs\winforge.log',
-    'set FAILED=',
+    'set "FAILED="',
+    'set "STATE="',
     '(',
-    'echo [!date! !time!] INFO  defender-off: start',
-    'bcdedit /deletevalue {current} safeboot'
+    'bcdedit /deletevalue {current} safeboot || set "FAILED=!FAILED! safeboot-flag"'
 )
 foreach ($s in $present) {
     $svcKey = 'HKLM\SYSTEM\CurrentControlSet\Services\' + $s.Name
     $lines += 'reg add "' + $svcKey + '" /v Start /t REG_DWORD /d 4 /f'
     $lines += 'set "VAL="'
     $lines += 'for /f "tokens=3" %%A in (''reg query "' + $svcKey + '" /v Start 2^>nul ^| findstr /i "REG_DWORD"'') do set "VAL=%%A"'
-    $lines += 'echo [!date! !time!] INFO  defender-off: ' + $s.Name + '=!VAL!'
+    $lines += 'set "STATE=!STATE! ' + $s.Name + '=!VAL!"'
     $lines += 'if /i not "!VAL!"=="0x4" set "FAILED=!FAILED! ' + $s.Name + '"'
 }
 $lines += 'reg delete "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\winforge-defoff" /f'
 $lines += 'sc delete winforge-defoff'
-$lines += 'if defined FAILED echo [!date! !time!] ERROR defender-off: failed:!FAILED!'
-$lines += 'if not defined FAILED echo [!date! !time!] INFO  defender-off: ok'
-$lines += 'echo [!date! !time!] INFO  defender-off: done'
-$lines += ') >> "%LOG%" 2>&1'
 $lines += 'shutdown /r /t 20 /c "winforge: finishing Defender disable"'
+$lines += ') >nul 2>&1'
+$lines += 'set "STAMP="'
+$lines += 'for /f "usebackq" %%T in (`powershell.exe -NoProfile -NonInteractive -Command "[DateTime]::UtcNow.ToString(''s'') + ''Z''"`) do set "STAMP=%%T"'
+$lines += '>>"%LOG%" echo !STAMP! INFO  defender-off: start values:!STATE!'
+$lines += 'if defined FAILED >>"%LOG%" echo !STAMP! ERROR defender-off: failed:!FAILED!'
+$lines += 'if not defined FAILED >>"%LOG%" echo !STAMP! INFO  defender-off: ok'
 Set-Content -LiteralPath "$dir\defender-off.cmd" -Value $lines -Encoding Ascii
 function Test-CbsPending {
     $cbs = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'

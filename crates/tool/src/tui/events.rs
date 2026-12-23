@@ -168,7 +168,12 @@ impl App {
     }
 
     fn job_finished(&mut self, summary: &RunSummary) {
-        log::info!(target: "executor", "{}", banner_text(summary, self.needs_of(&summary.touched)));
+        let level = if summary.failed > 0 {
+            log::Level::Error
+        } else {
+            log::Level::Info
+        };
+        log::log!(target: "executor", level, "{}", banner_text(summary, self.needs_of(&summary.touched)));
         match summary.kind {
             jobs::Kind::Tweaks => {
                 let touched = self.touched_targets(&summary.touched);

@@ -23,6 +23,7 @@ use crate::schema::Preset;
 use crate::status;
 use crate::sys;
 use crate::tui;
+use crate::unattend;
 use crate::winget;
 
 pub use crate::cli::console::{maybe_wait, report_error};
@@ -147,6 +148,33 @@ pub fn run() -> ExitCode {
         return code;
     }
     return execute(&packs, &selection, &cli);
+}
+
+pub fn mode_name(args: &[String]) -> &'static str {
+    const MODES: [(&str, &str); 12] = [
+        (unattend::FORGET_AUTOLOGON_FLAG, "forget sign-in password"),
+        ("--help", "help"),
+        ("--own", "take ownership"),
+        ("--prepare-usb", "prepare usb"),
+        ("deploy", "deploy"),
+        ("--from-config", "deploy"),
+        ("--winpe", "deploy"),
+        ("--dump", "dump"),
+        ("--list", "list"),
+        ("--winget-repair", "winget repair"),
+        ("--apply", "apply"),
+        ("--reset", "reset"),
+    ];
+    if let Some((_, name)) = MODES
+        .iter()
+        .find(|(flag, _)| args.iter().any(|arg| arg == flag))
+    {
+        return name;
+    }
+    let tui = args
+        .first()
+        .is_none_or(|arg| arg == "--origin-sid" || arg == "--verbose");
+    return if tui { "tui" } else { "unknown" };
 }
 
 fn solo_extra(args: &[String]) -> Option<&str> {

@@ -16,7 +16,8 @@ use crate::elevation::{Elevator, TrustedInstaller};
 use crate::executor::backend::{Post, Real};
 use crate::executor::store::{Locks, Store, elevated_user_path};
 use crate::executor::worker::{
-    Sched, Shared, Unit, cancel_job, mark_finished, submit_apps, submit_tweaks, worker,
+    Sched, Shared, Unit, cancel_job, log_cancelled, mark_finished, submit_apps, submit_tweaks,
+    worker,
 };
 use crate::journal::{self};
 use crate::schema::{App, Pack};
@@ -313,6 +314,7 @@ impl Executor {
             let units = std::mem::take(&mut state.units);
             units
                 .into_iter()
+                .inspect(|unit| log_cancelled(&self.shared, unit))
                 .filter_map(|unit| match unit {
                     Unit::Tweak { job, target, .. } => Some((job, target)),
                     Unit::App { .. } => None,

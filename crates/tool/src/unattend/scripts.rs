@@ -21,11 +21,15 @@ pub fn firstboot_logon_command() -> LogonCommand {
     );
 }
 
-fn log_line(out: &mut String, text: &str) {
-    let _ = writeln!(
-        out,
-        ">>\"%WINFORGE_LOG%\" echo [%date% %time%] INFO  first logon: {text}"
+pub fn log_command(level: &str, component: &str, text: &str) -> String {
+    let text = text.replace('\'', "''");
+    return format!(
+        "powershell.exe -NoProfile -NonInteractive -Command \"Add-Content -LiteralPath $env:WINFORGE_LOG -Encoding Ascii -Value ([DateTime]::UtcNow.ToString('s') + 'Z {level:<5} {component}: {text}')\""
     );
+}
+
+fn log_line(out: &mut String, text: &str) {
+    let _ = writeln!(out, "{}", log_command("INFO", "first logon", text));
 }
 
 fn remove_auto_logon(out: &mut String) {
@@ -61,7 +65,12 @@ pub fn firstboot_script(
     let _ = writeln!(out, "\"%WINFORGE_EXE%\" {FORGET_AUTOLOGON_FLAG} >nul 2>&1");
     let _ = writeln!(
         out,
-        "if errorlevel 1 echo [%date% %time%] ERROR first logon: couldn't erase the stored sign-in password>>\"%WINFORGE_LOG%\""
+        "if errorlevel 1 {}",
+        log_command(
+            "ERROR",
+            "first logon",
+            "couldn't erase the stored sign-in password"
+        )
     );
     for line in setup_lines {
         let _ = writeln!(out, "{line}");

@@ -223,8 +223,11 @@ The result is `target/x86_64-pc-windows-gnu/release/winforge.exe`. In an existin
 |---|---|
 | `C:\ProgramData\winforge\logs\winforge.log` | log on an installed system |
 | `ventoy\winforge\logs\winforge.log` | log on the USB stick |
+| `%LOCALAPPDATA%\winforge\logs\winforge.log` | log when the usual one can't be written, e.g. without admin rights |
 | `C:\ProgramData\winforge\journal.json` | original values used by undo |
 | `%LOCALAPPDATA%\winforge\journal.json` | the same, from runs without admin rights |
+
+Each log line has a UTC time, level, component and message. A log over 2 MB is renamed to `winforge.log.old` at the next start. Set `WINFORGE_LOG_DIR` to log to another folder, or `WINFORGE_LOG_LEVEL=debug` to log the output of every tool, like `--verbose`.
 
 ## Credits
 
